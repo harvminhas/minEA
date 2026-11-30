@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  addActivityRow,
+  addCapabilityRow,
+  addDomainRow,
   addRowAfter,
   canIndent,
+  emptyOutline,
   indentRow,
   outdentRow,
   parsePastedText,
@@ -142,10 +146,34 @@ test("preview asks for a capability when only a domain is typed", () => {
   assert.match(preview.error ?? "", /capability/i);
 });
 
-test("empty paste yields one blank domain row", () => {
+test("empty paste yields a starter domain, capability and activity", () => {
   reset();
   const rows = parsePastedText("   \n\n", id);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0]!.text, "");
+  assert.deepEqual(texts(rows), ["0:", "1:", "2:"]);
   assert.equal(previewFromRows(rows).domains, 0);
+});
+
+test("a new outline starts with a visible domain, capability and activity", () => {
+  reset();
+  const rows = emptyOutline(id);
+  assert.deepEqual(texts(rows), ["0:", "1:", "2:"]);
+});
+
+test("buttons add a capability under a domain, an activity under a capability, and another domain", () => {
+  reset();
+  let rows: OutlineRow[] = [
+    { id: "d", level: 0, text: "Finance" },
+    { id: "c", level: 1, text: "Payroll" },
+    { id: "a", level: 2, text: "Run payroll" },
+  ];
+  const cap = addCapabilityRow(rows, 0, id);
+  assert.equal(cap.rows[3]!.level, 1);
+  assert.equal(cap.rows[3]!.text, "");
+  const act = addActivityRow(cap.rows, 1, id);
+  assert.equal(act.rows[3]!.level, 2);
+  const domain = addDomainRow(act.rows, id);
+  assert.deepEqual(
+    domain.rows.slice(-3).map((row) => row.level),
+    [0, 1, 2],
+  );
 });

@@ -9,6 +9,9 @@ import { useTenancy } from "@/lib/tenancy";
 import { SUPPORT_TYPES, SUPPORTED_BY } from "@/lib/capabilities";
 import { isActivity } from "@/lib/capability-tree";
 import {
+  addActivityRow,
+  addCapabilityRow,
+  addDomainRow,
   addRowAfter,
   emptyOutline,
   indentRow,
@@ -21,6 +24,7 @@ import {
   type OutlineLevel,
   type OutlineRow,
 } from "@/lib/capability-outline";
+import { Dialog } from "@/components/ui/Dialog";
 import { applyCatalogWrite, catalogQueryKey, shapeCatalog, type WorkspaceCatalog } from "@/lib/use-model-catalog";
 import { cn } from "@/lib/utils";
 
@@ -28,9 +32,9 @@ export type AddPanelMode = "area" | "capability";
 
 const KIND: Record<OutlineLevel, string> = { 0: "Domain", 1: "Capability", 2: "Activity" };
 const PLACEHOLDER: Record<OutlineLevel, string> = {
-  0: "Domain name",
-  1: "Capability name",
-  2: "Activity name",
+  0: "Customer service",
+  1: "Handle complaints",
+  2: "Log a complaint",
 };
 
 const norm = (value: string) => value.trim().replace(/\s+/g, " ");
@@ -294,21 +298,49 @@ export function CapabilityAddPanel({
   const areaDisabled = busy || Boolean(preview.error) || preview.capabilities === 0;
   const capDisabled = busy || !capReady;
 
+  const addUnder = (kind: "capability" | "activity" | "domain", index?: number) => {
+    setRows((current) => {
+      const next =
+        kind === "capability"
+          ? addCapabilityRow(current, index ?? 0)
+          : kind === "activity"
+            ? addActivityRow(current, index ?? 0)
+            : addDomainRow(current);
+      setFocus(next.focus);
+      return next.rows;
+    });
+  };
+
   return (
-    <div className="mb-4 rounded-xl border border-[#e6e8ee] bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]" data-testid="capability-add-panel">
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-[15px] font-semibold text-[#1c2230]">Add to the map</h2>
-          <p className="mt-0.5 text-[13px] text-[#6b7289]">
-            {mode === "area"
-              ? "Write the domain, its capabilities and their activities together. Nothing is saved until you add it."
-              : "Add the capability and what happens under it together. You can link apps now, or later from Map apps."}
-          </p>
-        </div>
-        <button type="button" onClick={onCancel} aria-label="Close" className="px-1 text-[16px] leading-none text-[#8b90a0]">
-          ×
-        </button>
-      </div>
+    <Dialog
+      title="Add to the map"
+      labelledBy="capability-add-title"
+      testId="capability-add-panel"
+      size="lg"
+      onClose={onCancel}
+      description={
+        mode === "area"
+          ? "Write the domain, its capabilities and their activities together. Nothing is saved until you add it."
+          : "Add the capability and what happens under it together. You can link apps now, or later from Map apps."
+      }
+      footer={
+        <>
+          {error ? <p className="mr-auto text-[12.5px] text-[#b42318]">{error}</p> : null}
+          <button type="button" onClick={onCancel} className="h-8 px-2 text-[13px] text-[#6b7289]">
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-testid="capability-add-save"
+            disabled={mode === "area" ? areaDisabled : capDisabled}
+            onClick={() => void save()}
+            className="h-8 rounded-lg bg-[#5b4ce6] px-3 text-[13px] font-semibold text-white disabled:opacity-50"
+          >
+            {busy ? "Adding…" : mode === "area" ? "Add to the map" : "Add this capability"}
+          </button>
+        </>
+      }
+    >
       <div className="mb-3 inline-flex rounded-lg bg-[#f3f4f8] p-0.5 text-[12.5px]" role="tablist" aria-label="What to add">
         {([
           ["area", "A whole area"],
@@ -331,16 +363,23 @@ export function CapabilityAddPanel({
       {mode === "area" ? (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(220px,1fr)]">
           <div>
-            <div className="rounded-lg border border-[#e6e8ee]">
+            <div className="overflow-hidden rounded-lg border border-[#e6e8ee]">
               {rows.map((row, index) => (
                 <div
                   key={row.id}
-                  className="flex items-center gap-2 border-t border-[#f3f4f8] first:border-t-0 px-2 py-1"
-                  style={{ paddingLeft: 8 + row.level * 20 }}
+                  className="flex items-center gap-2 border-t border-[#f3f4f8] first:border-t-0 py-1 pr-2"
+                  style={{ paddingLeft: 10 + row.level * 22 }}
                   data-testid="capability-outline-row"
                   data-level={row.level}
                 >
-                  <span className="w-[72px] shrink-0 text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#8b90a0]">{KIND[row.level]}</span>
+                  <span
+                    className={cn(
+                      "w-[92px] shrink-0 text-[10.5px] font-medium uppercase tracking-[0.04em] text-[#8b90a0]",
+                      row.level > 0 && "border-l border-[#d7dbe6] pl-2",
+                    )}
+                  >
+                    {KIND[row.level]}
+                  </span>
                   <input
                     ref={(node) => {
                       rowRefs.current[index] = node;
@@ -352,23 +391,50 @@ export function CapabilityAddPanel({
                     onFocus={() => setFocus(index)}
                     onKeyDown={(event) => onRowKey(index, event)}
                     onPaste={onRowPaste}
-                    className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1c2230] outline-none placeholder:text-[#b0b4c0]"
+                    className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1c2230] outline-none placeholder:text-[#9aa0ae]"
                   />
+                  {row.level === 0 ? (
+                    <button
+                      type="button"
+                      data-testid="outline-add-capability"
+                      className="shrink-0 text-[12px] font-medium text-[#5b4ce6] hover:underline"
+                      onClick={() => addUnder("capability", index)}
+                    >
+                      + Capability
+                    </button>
+                  ) : null}
+                  {row.level === 1 ? (
+                    <button
+                      type="button"
+                      data-testid="outline-add-activity"
+                      className="shrink-0 text-[12px] font-medium text-[#5b4ce6] hover:underline"
+                      onClick={() => addUnder("activity", index)}
+                    >
+                      + Activity
+                    </button>
+                  ) : null}
                 </div>
               ))}
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#8b90a0]">
-              <span>
-                <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Enter</kbd> new row
-              </span>
-              <span>
-                <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Tab</kbd> indent ·{" "}
-                <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Shift+Tab</kbd> outdent
-              </span>
-              <button type="button" className="text-[#5b4ce6]" onClick={() => { setPasteOpen(true); window.setTimeout(() => pasteRef.current?.focus(), 0); }}>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <button
+                type="button"
+                data-testid="outline-add-domain"
+                className="text-[13px] font-medium text-[#5b4ce6] hover:underline"
+                onClick={() => addUnder("domain")}
+              >
+                + Another domain
+              </button>
+              <button type="button" className="text-[12.5px] text-[#5b4ce6]" onClick={() => { setPasteOpen(true); window.setTimeout(() => pasteRef.current?.focus(), 0); }}>
                 Paste a list or spreadsheet columns
               </button>
             </div>
+            <p className="mt-1.5 text-[11px] text-[#8b90a0]">
+              Or press{" "}
+              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Enter</kbd> for a new row,{" "}
+              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Tab</kbd> to indent,{" "}
+              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Shift+Tab</kbd> to outdent.
+            </p>
             {pasteOpen ? (
               <textarea
                 ref={pasteRef}
@@ -394,10 +460,10 @@ export function CapabilityAddPanel({
           <Preview
             title="Will be added"
             summary={`${plural(preview.domains, "domain", "domains")} · ${plural(preview.capabilities, "capability", "capabilities")} · ${plural(preview.activities, "activity", "activities")}`}
-            error={preview.error}
+            hint={preview.tree.length === 0 ? "As you add names, the area appears here." : preview.error}
             tree={preview.tree.map((domainRow) => ({
               name: domainRow.name,
-              items: domainRow.capabilities.map((cap) => ({ name: cap.name, detail: plural(cap.activities.length, "activity", "activities") })),
+              items: domainRow.capabilities.map((cap) => ({ name: cap.name, activities: cap.activities })),
             }))}
           />
         </div>
@@ -507,72 +573,57 @@ export function CapabilityAddPanel({
           <Preview
             title="Will be added"
             summary={`${plural(1, "capability", "capabilities")} · ${plural(capActivities.length, "activity", "activities")}${selectedApps.length ? ` · linked to ${selectedApps.map((app) => app.name).join(", ")}` : ""}`}
-            error={!norm(capName) ? "Add a capability name." : capActivities.length === 0 ? "Add at least one activity." : null}
+            hint={!norm(capName) ? "Add a capability name." : capActivities.length === 0 ? "Add at least one activity." : null}
             tree={[
               {
                 name: norm(domain) || "No domain yet",
-                items: [{ name: norm(capName) || "Capability", detail: capActivities.join(" · ") || "Activities" }],
+                items: [{ name: norm(capName) || "Capability", activities: capActivities }],
               },
             ]}
           />
         </div>
       )}
-
-      {error ? <p className="mt-3 text-[12.5px] text-[#b42318]">{error}</p> : null}
-      <div className="mt-4 flex items-center justify-end gap-3">
-        <button type="button" onClick={onCancel} className="h-8 px-2 text-[13px] text-[#6b7289]">
-          Cancel
-        </button>
-        <button
-          type="button"
-          data-testid="capability-add-save"
-          disabled={mode === "area" ? areaDisabled : capDisabled}
-          onClick={() => void save()}
-          className="h-8 rounded-lg bg-[#5b4ce6] px-3 text-[13px] font-semibold text-white disabled:opacity-50"
-        >
-          {busy ? "Adding…" : mode === "area" ? "Add to the map" : "Add this capability"}
-        </button>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
 function Preview({
   title,
   summary,
-  error,
+  hint,
   tree,
 }: {
   title: string;
   summary: string;
-  error: string | null;
-  tree: { name: string; items: { name: string; detail: string }[] }[];
+  hint: string | null;
+  tree: { name: string; items: { name: string; activities: string[] }[] }[];
 }) {
   return (
     <div className="rounded-lg border border-[#eef0f4] bg-[#fafafb] p-3" data-testid="capability-add-preview">
       <h3 className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#8b90a0]">{title}</h3>
-      {error ? (
-        <p className="mt-2 text-[13px] text-[#9a3412]">{error}</p>
+      <p className="mt-1.5 text-[13px] text-[#1c2230]">{summary}</p>
+      {tree.length === 0 ? (
+        <p className="mt-2 text-[12.5px] text-[#8b90a0]">{hint}</p>
       ) : (
-        <>
-          <p className="mt-1.5 text-[13px] text-[#1c2230]">
-            {summary}
-          </p>
-          <div className="mt-2 space-y-1 text-[12.5px]">
-            {tree.map((domain) => (
-              <div key={domain.name}>
-                <div className="font-semibold text-[#1c2230]">{domain.name}</div>
-                {domain.items.map((item) => (
-                  <div key={item.name} className="pl-3">
-                    <div className="text-[#3c4254]">{item.name}</div>
-                    <div className="pl-3 text-[#8b90a0]">{item.detail}</div>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </>
+        <div className="mt-2 space-y-1 text-[12.5px]">
+          {tree.map((domain) => (
+            <div key={domain.name}>
+              <div className="font-semibold text-[#1c2230]">{domain.name}</div>
+              {domain.items.map((item) => (
+                <div key={item.name} className="border-l border-[#d7dbe6] pl-3">
+                  <div className="text-[#3c4254]">{item.name}</div>
+                  {item.activities.map((activity) => (
+                    <div key={activity} className="border-l border-[#e6e8ee] pl-3 text-[#6b7289]">
+                      {activity}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
       )}
+      {hint && tree.length > 0 ? <p className="mt-2 text-[12.5px] text-[#9a3412]">{hint}</p> : null}
     </div>
   );
 }

@@ -24,8 +24,12 @@ export function nextOutlineId(): string {
   return `outline-${rowSeq}`;
 }
 
-export function emptyOutline(): OutlineRow[] {
-  return [{ id: nextOutlineId(), level: 0, text: "" }];
+export function emptyOutline(makeId: () => string = nextOutlineId): OutlineRow[] {
+  return [
+    { id: makeId(), level: 0, text: "" },
+    { id: makeId(), level: 1, text: "" },
+    { id: makeId(), level: 2, text: "" },
+  ];
 }
 
 function leadingIndent(line: string): number {
@@ -109,7 +113,7 @@ function rowsFromTable(lines: string[], makeId: () => string): OutlineRow[] {
 }
 
 function emptyOutlineWith(makeId: () => string): OutlineRow[] {
-  return [{ id: makeId(), level: 0, text: "" }];
+  return emptyOutline(makeId);
 }
 
 function rowsFromIndented(lines: string[], makeId: () => string): OutlineRow[] {
@@ -263,4 +267,45 @@ export function removeRow(rows: OutlineRow[], index: number): { rows: OutlineRow
   }
   const next = rows.filter((_, i) => i !== index);
   return { rows: repairLevels(next), focus: Math.max(0, index - 1) };
+}
+
+export function lastDescendantIndex(rows: OutlineRow[], index: number): number {
+  const level = rows[index]?.level ?? 0;
+  let end = index;
+  for (let i = index + 1; i < rows.length; i++) {
+    if (rows[i]!.level <= level) break;
+    end = i;
+  }
+  return end;
+}
+
+function enclosingIndex(rows: OutlineRow[], index: number, level: OutlineLevel): number {
+  let i = Math.min(Math.max(index, 0), Math.max(0, rows.length - 1));
+  while (i > 0 && rows[i]!.level > level) i -= 1;
+  return rows[i]?.level === level ? i : -1;
+}
+
+export function addCapabilityRow(rows: OutlineRow[], index: number, makeId: () => string = nextOutlineId): { rows: OutlineRow[]; focus: number } {
+  const domain = enclosingIndex(rows, index, 0);
+  if (domain < 0) return { rows, focus: index };
+  const after = lastDescendantIndex(rows, domain);
+  const inserted: OutlineRow = { id: makeId(), level: 1, text: "" };
+  const next = [...rows.slice(0, after + 1), inserted, ...rows.slice(after + 1)];
+  return { rows: next, focus: after + 1 };
+}
+
+export function addActivityRow(rows: OutlineRow[], index: number, makeId: () => string = nextOutlineId): { rows: OutlineRow[]; focus: number } {
+  const cap = enclosingIndex(rows, index, 1);
+  if (cap < 0) return { rows, focus: index };
+  const after = lastDescendantIndex(rows, cap);
+  const inserted: OutlineRow = { id: makeId(), level: 2, text: "" };
+  const next = [...rows.slice(0, after + 1), inserted, ...rows.slice(after + 1)];
+  return { rows: next, focus: after + 1 };
+}
+
+export function addDomainRow(rows: OutlineRow[], makeId: () => string = nextOutlineId): { rows: OutlineRow[]; focus: number } {
+  const domain: OutlineRow = { id: makeId(), level: 0, text: "" };
+  const cap: OutlineRow = { id: makeId(), level: 1, text: "" };
+  const activity: OutlineRow = { id: makeId(), level: 2, text: "" };
+  return { rows: [...rows, domain, cap, activity], focus: rows.length };
 }

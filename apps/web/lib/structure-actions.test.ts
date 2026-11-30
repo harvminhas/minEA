@@ -135,15 +135,34 @@ test("the architect map shows a visible + Activity on each card and + Capability
   assert.match(section, /structure\.setRenamingId\(row\.id\)/);
 });
 
-test("Add to the map stays on the page, uses accept_map, and can add one capability with optional apps", () => {
+test("Add to the map opens in the standard dialog, with a visible outline and accept_map", () => {
   const section = src("components/mvp/CapabilitiesSection.tsx");
   assert.match(section, /CapabilityAddPanel/);
   assert.doesNotMatch(section, /mode !== "add"/);
   const panel = src("components/capability-map/CapabilityAddPanel.tsx");
+  const dialog = src("components/ui/Dialog.tsx");
+  assert.match(dialog, /role="dialog"/);
+  assert.match(dialog, /aria-modal="true"/);
+  assert.match(dialog, /bg-black\/40/);
+  assert.match(dialog, /rounded-xl bg-white shadow-2xl/);
+  assert.match(panel, /<Dialog/);
+  assert.match(panel, /from "@\/components\/ui\/Dialog"/);
+  assert.doesNotMatch(panel, /mb-4 rounded-xl border/);
   assert.match(panel, /A whole area/);
   assert.match(panel, /One capability/);
   assert.match(panel, /Add to the map/);
   assert.match(panel, /Add this capability/);
+  assert.match(panel, /Customer service/);
+  assert.match(panel, /Handle complaints/);
+  assert.match(panel, /Log a complaint/);
+  assert.match(panel, /\+ Capability/);
+  assert.match(panel, /\+ Activity/);
+  assert.match(panel, /\+ Another domain/);
+  assert.match(panel, /outline-add-capability/);
+  assert.match(panel, /outline-add-activity/);
+  assert.match(panel, /outline-add-domain/);
+  assert.match(panel, /As you add names, the area appears here/);
+  assert.match(panel, /item\.activities\.map/);
   assert.match(panel, /capabilityMapApi\.accept/);
   assert.match(panel, /Paste a list or spreadsheet columns/);
   assert.match(panel, /SUPPORTED_BY/);
