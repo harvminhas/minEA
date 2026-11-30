@@ -192,15 +192,40 @@ export function CapabilityHeatMap({
               ) : (
                 <button
                   type="button"
+                  data-testid={`heat-domain-name-${domain.id}`}
                   className="text-left text-[13.5px] font-semibold text-[#1c2230] disabled:cursor-default"
                   disabled={domain.id === "no-domain"}
-                  onClick={() => domain.id !== "no-domain" && onOpenDomain?.(domain.id)}
+                  onClick={() => {
+                    if (domain.id === "no-domain") return;
+                    if (structure?.canEdit) structure.setRenamingId(domain.id);
+                    else onOpenDomain?.(domain.id);
+                  }}
                 >
                   {domain.name}
                 </button>
               )}
               <span className="flex items-center gap-2 text-[11.5px] text-[#8b90a0]">
-                {domain.children.length} {domain.children.length === 1 ? "capability" : "capabilities"}
+                {structure?.canCreate && domain.id !== "no-domain" ? (
+                  <button
+                    type="button"
+                    data-testid={`heat-add-capability-${domain.id}`}
+                    className="font-medium text-[#5b4ce6] hover:underline"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      structure.addCapability(domain.id);
+                    }}
+                  >
+                    + Capability
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="text-[11.5px] text-[#8b90a0] disabled:cursor-default"
+                  disabled={domain.id === "no-domain"}
+                  onClick={() => domain.id !== "no-domain" && onOpenDomain?.(domain.id)}
+                >
+                  {domain.children.length} {domain.children.length === 1 ? "capability" : "capabilities"}
+                </button>
                 {structure && domain.id !== "no-domain" ? (
                   <StructureKebab
                     testId={`structure-menu-domain-${domain.id}`}
@@ -275,37 +300,70 @@ function Tabs<T extends string>({ label, value, options, onChange, testIdPrefix 
 }
 
 function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; metric: HeatMetric; onOpen?: (id: string) => void; focused?: boolean; structure?: HeatStructureActions }) {
+  const addingHere = structure?.draft?.kind === "activity" && structure.draft.parentId === node.id;
   return (
     <div
       id={`heat-node-${node.id}`}
       className={cn("group relative flex min-h-[88px] flex-col rounded-xl border p-3 text-left", TILE[heatClass(node, metric)], focused && "ring-2 ring-[#5b4ce6] ring-offset-2")}
+      onClick={() => onOpen?.(node.id)}
     >
       {structure && structure.renamingId === node.id ? (
-        <InlineRename
-          value={node.name}
-          editing
-          ariaLabel="Capability name"
-          className="text-[13.5px]"
-          onClose={() => structure.setRenamingId(null)}
-          onSave={(name) => structure.rename(node.id, name)}
-        />
+        <div onClick={(event) => event.stopPropagation()}>
+          <InlineRename
+            value={node.name}
+            editing
+            ariaLabel="Capability name"
+            className="text-[13.5px]"
+            onClose={() => structure.setRenamingId(null)}
+            onSave={(name) => structure.rename(node.id, name)}
+          />
+        </div>
       ) : (
-        <button type="button" className="text-left text-[13.5px] font-semibold" onClick={() => onOpen?.(node.id)}>
+        <button
+          type="button"
+          data-testid={`heat-capability-name-${node.id}`}
+          className="pr-7 text-left text-[13.5px] font-semibold"
+          onClick={(event) => {
+            event.stopPropagation();
+            if (structure?.canEdit) structure.setRenamingId(node.id);
+            else onOpen?.(node.id);
+          }}
+        >
           {node.name}
         </button>
       )}
       <div className="mt-0.5 text-[11.5px]">{heatMeta(node, metric)}</div>
-      {structure && (node.children.length > 0 || (structure.draft?.kind === "activity" && structure.draft.parentId === node.id)) ? (
+      {node.children.length > 0 || addingHere || structure?.canCreate ? (
         <ul className="mt-2 space-y-0.5" data-testid={`heat-activities-${node.id}`}>
           {node.children.map((child) => (
-            <li key={child.id} data-testid={`heat-activity-${child.id}`} className="text-[12px] leading-4 text-[#334155]">
-              {child.name}
+            <li key={child.id} data-testid={`heat-activity-${child.id}`} className="text-[12px] leading-4 text-[#334155]" onClick={(event) => event.stopPropagation()}>
+              {structure && structure.renamingId === child.id ? (
+                <InlineRename
+                  value={child.name}
+                  editing
+                  ariaLabel="Activity name"
+                  className="text-[12px]"
+                  onClose={() => structure.setRenamingId(null)}
+                  onSave={(name) => structure.rename(child.id, name)}
+                />
+              ) : structure?.canEdit ? (
+                <button
+                  type="button"
+                  data-testid={`heat-activity-name-${child.id}`}
+                  className="text-left"
+                  onClick={() => structure.setRenamingId(child.id)}
+                >
+                  {child.name}
+                </button>
+              ) : (
+                <span>{child.name}</span>
+              )}
             </li>
           ))}
         </ul>
       ) : null}
-      {structure?.draft?.kind === "activity" && structure.draft.parentId === node.id ? (
-        <div className="mt-2" data-testid="structure-create-activity-slot">
+      {addingHere ? (
+        <div className="mt-2" data-testid="structure-create-activity-slot" onClick={(event) => event.stopPropagation()}>
           <InlineCreate
             ariaLabel="New activity name"
             placeholder="Activity name"
@@ -317,9 +375,21 @@ function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; me
             onSave={(name) => structure.commitDraft(name)}
           />
         </div>
+      ) : structure?.canCreate ? (
+        <button
+          type="button"
+          data-testid={`heat-add-activity-${node.id}`}
+          className="mt-2 self-start text-[12px] font-medium text-[#5b4ce6] hover:underline"
+          onClick={(event) => {
+            event.stopPropagation();
+            structure.addActivity(node.id, node.domainId);
+          }}
+        >
+          + Activity
+        </button>
       ) : null}
       {structure ? (
-        <div className="absolute right-1.5 top-1.5">
+        <div className="absolute right-1.5 top-1.5" onClick={(event) => event.stopPropagation()}>
           <StructureKebab
             testId={`structure-menu-capability-${node.id}`}
             ariaLabel={`Actions for ${node.name}`}

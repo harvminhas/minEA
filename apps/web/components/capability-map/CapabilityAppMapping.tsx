@@ -7,8 +7,9 @@ import { capabilityMapApi, objectsApi, relationshipsApi } from "@/lib/api-client
 import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
 import { applyCatalogWrite, catalogQueryKey } from "@/lib/use-model-catalog";
-import { SUPPORTED_BY } from "@/lib/capabilities";
+import { SUPPORTED_BY, SUPPORT_TYPES } from "@/lib/capabilities";
 import { buildCapabilityTree, flatten } from "@/lib/capability-tree";
+import { AppSupportsPanel } from "@/components/capability-map/AppSupportsPanel";
 
 export function CapabilityAppMapping({
   objects,
@@ -26,6 +27,7 @@ export function CapabilityAppMapping({
   const queryClient = useQueryClient();
   const [newApp, setNewApp] = useState("");
   const [error, setError] = useState("");
+  const [supportingApp, setSupportingApp] = useState<{ id: string; name: string; type: string } | null>(null);
   const tree = useMemo(() => buildCapabilityTree(objects, edges), [objects, edges]);
   const leaves = flatten(tree, "l3");
   const query = useQuery({
@@ -178,28 +180,63 @@ export function CapabilityAppMapping({
           </div>
           <div className="px-3.5 py-3">
             {unmapped.map((app) => (
-              <div key={app.id} className="mb-2.5 flex items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <b className="text-[13px]">{app.name}</b>
+              <div key={app.id} className="mb-2.5">
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <b className="text-[13px]">{app.name}</b>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={`choose-activities-${app.id}`}
+                    onClick={() => setSupportingApp({ id: app.id, name: app.name, type: byId.get(app.id)?.type ?? "application" })}
+                    className="rounded-md border border-dashed border-[#d6d3f0] px-2 py-0.5 text-[12.5px] text-[#5b4ce6]"
+                  >
+                    Choose activities
+                  </button>
                 </div>
-                <LinkPicker
-                  leaves={leaves}
-                  onPick={(id) => {
-                    const cap = byId.get(id);
-                    if (!cap) return;
-                    accept.mutate({
-                      app_id: app.id,
-                      app_name: app.name,
-                      capability_id: id,
-                      capability_name: cap.name,
-                      path: cap.name,
-                      confidence: "medium",
-                    });
-                  }}
-                />
+                {supportingApp?.id === app.id ? (
+                  <div className="mt-2">
+                    <AppSupportsPanel
+                      app={supportingApp}
+                      objects={objects}
+                      edges={edges}
+                      onClose={() => setSupportingApp(null)}
+                      onSaved={() => { setSupportingApp(null); refresh(); }}
+                    />
+                  </div>
+                ) : null}
               </div>
             ))}
             {unmapped.length === 0 && <p className="text-[13px] text-[#8b90a0]">Every app has a suggestion or a link.</p>}
+            <div className="mt-3 border-t border-[#f3f4f8] pt-3">
+              <div className="mb-2 text-[12px] font-semibold text-[#4b5163]">This app supports these activities</div>
+              {objects.filter((object) => SUPPORT_TYPES.includes(object.type)).map((app) => (
+                <div key={`all-${app.id}`} className="mb-2">
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1 text-[13px]">{app.name}</div>
+                    <button
+                      type="button"
+                      data-testid={`choose-activities-all-${app.id}`}
+                      onClick={() => setSupportingApp({ id: app.id, name: app.name, type: app.type })}
+                      className="rounded-md border border-dashed border-[#d6d3f0] px-2 py-0.5 text-[12.5px] text-[#5b4ce6]"
+                    >
+                      Choose activities
+                    </button>
+                  </div>
+                  {supportingApp?.id === app.id && !unmapped.some((item) => item.id === app.id) ? (
+                    <div className="mt-2">
+                      <AppSupportsPanel
+                        app={supportingApp}
+                        objects={objects}
+                        edges={edges}
+                        onClose={() => setSupportingApp(null)}
+                        onSaved={() => { setSupportingApp(null); refresh(); }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -249,30 +286,6 @@ function Kpi({ value, label }: { value: string; label: string }) {
     <div className="rounded-xl border border-[#eef0f4] px-3.5 py-3">
       <div className="text-[20px] font-semibold">{value}</div>
       <div className="mt-0.5 text-[12px] text-[#6b7289]">{label}</div>
-    </div>
-  );
-}
-
-function LinkPicker({ leaves, onPick }: { leaves: { id: string; name: string }[]; onPick: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const matches = leaves.filter((l) => l.name.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
-  return (
-    <div className="relative">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="rounded-md border border-dashed border-[#d6d3f0] px-2 py-0.5 text-[12.5px] text-[#5b4ce6]">
-        + Link or create
-      </button>
-      {open && (
-        <div className="absolute right-0 z-20 mt-1 w-56 rounded-md border border-[#e6e8ee] bg-white p-2 shadow-lg">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search capabilities…" className="mb-1 w-full border-b border-[#eef0f4] px-1 py-1 text-[12.5px] outline-none" />
-          {matches.map((leaf) => (
-            <button key={leaf.id} type="button" className="block w-full rounded px-1 py-1 text-left text-[12.5px] hover:bg-[#f6f5ff]" onClick={() => { onPick(leaf.id); setOpen(false); }}>
-              {leaf.name}
-            </button>
-          ))}
-          {matches.length === 0 && <p className="px-1 text-[12px] text-[#8b90a0]">No matches</p>}
-        </div>
-      )}
     </div>
   );
 }

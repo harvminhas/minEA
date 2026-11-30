@@ -16,8 +16,8 @@ import {
   type CapabilityMapQuery,
 } from "@/lib/capability-detail";
 import { CapabilityExecutiveView, type ExecutiveLens } from "@/components/capability-map/CapabilityExecutiveView";
-import { capabilityMapApi, objectsApi } from "@/lib/api-client";
-import { applyCatalogWrite, catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
+import { capabilityMapApi } from "@/lib/api-client";
+import { catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 import { usePermissions } from "@/lib/use-permissions";
 import { capabilityDomainFrom, capabilityViewFrom, type CapabilityView } from "@/lib/capabilities";
 import {
@@ -25,7 +25,6 @@ import {
   capabilityRows,
   domainSuggestions,
   groupByDomain,
-  resolveDomain,
 } from "@/lib/capabilities";
 import { isActivity } from "@/lib/capability-tree";
 import { l2Capabilities } from "@/lib/capability-assessment";
@@ -33,6 +32,7 @@ import { CapabilityInterview, type InterviewValues } from "@/components/capabili
 import { CapabilityReview } from "@/components/capability-map/CapabilityReview";
 import { CapabilityHeatMap } from "@/components/capability-map/CapabilityHeatMap";
 import { CapabilityAppMapping } from "@/components/capability-map/CapabilityAppMapping";
+import { CapabilityAddPanel, type AddPanelMode } from "@/components/capability-map/CapabilityAddPanel";
 import { CapabilityStructureEditor } from "@/components/capability-map/CapabilityStructureEditor";
 import { InlineCreate, InlineRename, StructureKebab, useStructureActions } from "@/components/capability-map/StructureActions";
 import { scrollAncestorToTop } from "@/lib/scroll-ancestor";
@@ -58,6 +58,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   const groups = useMemo(() => groupByDomain(rows), [rows]);
   const gaps = rows.filter((row) => row.gap).length;
   const [mode, setMode] = useState<Mode>("none");
+  const [addMode, setAddMode] = useState<AddPanelMode>("area");
   const [gapsOnly, setGapsOnly] = useState(false);
   const [view, setView] = useState<CapabilityView>("map");
   const [suggestion, setSuggestion] = useState<SuggestedDomain[]>([]);
@@ -99,25 +100,6 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
     if (!value || !orgSlug || !workspaceSlug) throw new Error("Not signed in");
     return value;
   };
-  const ensureDomain = async (text: string, t: string): Promise<string | null> => {
-    const resolved = resolveDomain(text, queryClient.getQueryData<{ objects: typeof objects }>(catalogQueryKey(orgSlug, workspaceSlug))?.objects ?? objects);
-    if ("clear" in resolved) return null;
-    if ("id" in resolved) return resolved.id;
-    const created = await objectsApi.create(orgSlug, workspaceSlug, { type: "business_domain", name: resolved.create, properties: {} }, t);
-    applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: created });
-    return created.id;
-  };
-  const run = async (work: () => Promise<void>) => {
-    setError("");
-    try {
-      await work();
-      refreshMap();
-      setMode("none");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't save");
-    }
-  };
-
   const suggest = async (values: InterviewValues, existing: boolean) => {
     setError("");
     setBusy(true);
@@ -229,8 +211,10 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
             ) : null}
           </div>
         )}
-        {canCreate && !empty && !focused && (
+        {canCreate && !focused && (
           <div className="flex items-center gap-2">
+            {!empty ? (
+              <>
             <button type="button" onClick={() => { setError(""); setMode("interview"); }} className="rounded-lg border border-[#e6e8ee] px-3 py-1.5 text-[13px] font-medium text-[#3f35b5]">
               Suggest activities
             </button>
@@ -240,7 +224,12 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
             <button type="button" onClick={() => setMode("edit")} className="rounded-lg border border-[#e6e8ee] px-3 py-1.5 text-[13px] font-medium text-[#3f35b5]">
               Edit structure
             </button>
-            <button type="button" onClick={() => setMode(mode === "add" ? "none" : "add")} className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white">
+              </>
+            ) : null}
+            <button type="button" onClick={() => {
+              if (mode === "add") setMode("none");
+              else { setAddMode("area"); setError(""); setMode("add"); }
+            }} className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white">
               + Add
             </button>
           </div>
@@ -248,25 +237,24 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
       </div>
       {error && !interviewVisible && mode !== "review" && <p className="mb-3 text-[12px] text-[#b42318]">{error}</p>}
 
-      {mode === "add" && (
-        <AddCapability
-          suggestions={domainSuggestions(objects)}
+      {mode === "add" && canCreate && (
+        <CapabilityAddPanel
+          objects={objects}
+          domainSuggestions={domainSuggestions(objects)}
+          initialMode={addMode}
           onCancel={() => setMode("none")}
-          onAdd={(name, domain) =>
-            run(async () => {
-              const t = await token();
-              const domainId = await ensureDomain(domain, t);
-              const created = await objectsApi.create(orgSlug, workspaceSlug, { type: "capability", name, properties: domainId ? { domain_id: domainId } : {} }, t);
-              applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: created });
-            })
-          }
+          onSaved={() => {
+            refreshMap();
+            setMode("none");
+          }}
+          onError={setError}
         />
       )}
 
       {empty && mode === "none" && (
         <div data-testid="capabilities-empty">
           {canCreate ? (
-            <CapabilityInterview busy={busy} error={error} onSuggest={(values) => void suggest(values, false)} onAddYourself={() => setMode("add")} />
+            <CapabilityInterview busy={busy} error={error} onSuggest={(values) => void suggest(values, false)} onAddYourself={() => { setAddMode("capability"); setMode("add"); }} />
           ) : (
             <p className="text-[13px] text-[#6b7289]">No capabilities yet.</p>
           )}
@@ -279,7 +267,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
           busy={busy}
           error={error}
           onSuggest={(values) => void suggest(values, !empty)}
-          onAddYourself={canCreate ? () => setMode("add") : undefined}
+          onAddYourself={canCreate ? () => { setAddMode("capability"); setMode("add"); } : undefined}
         />
       )}
 
@@ -308,7 +296,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         <CapabilityStructureEditor objects={objects} onBack={() => setMode("none")} structure={structure} />
       )}
 
-      {rows.length > 0 && !focused && mode !== "add" && (
+      {rows.length > 0 && !focused && (
         <div className="mb-3 flex items-center gap-2 text-[13px] text-[#6b7289]" data-testid="capability-map-breadcrumb">
           {focusDomainName ? (
             <>
@@ -324,7 +312,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         </div>
       )}
 
-      {rows.length > 0 && workspace === "executive" && !focused && mode !== "add" && (
+      {rows.length > 0 && workspace === "executive" && !focused && (
         <div data-testid="capability-map-view">
           <CapabilityExecutiveView
             objects={objects}
@@ -342,7 +330,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         </div>
       )}
 
-      {rows.length > 0 && workspace === "architect" && view === "map" && !focused && mode !== "add" && (
+      {rows.length > 0 && workspace === "architect" && view === "map" && !focused && (
         <div data-testid="capability-map-view">
           <CapabilityHeatMap
             objects={objects}
@@ -356,7 +344,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         </div>
       )}
 
-      {rows.length > 0 && workspace === "architect" && view === "list" && !focused && mode !== "add" && (
+      {rows.length > 0 && workspace === "architect" && view === "list" && !focused && (
         <>
           <div className="mb-2 flex items-center gap-3 text-[12px]">
             {gaps > 0 ? (
@@ -398,11 +386,9 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
                     <tr className="group">
                       <td colSpan={3} className="px-2 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8b90a0]">
                         <span className="inline-flex items-center gap-2">
-                          {group.domain} <span className="font-normal">{group.rows.length}</span>
                           {(() => {
                             const domainObj = objects.find((item) => item.type === "business_domain" && item.name === group.domain);
-                            if (!domainObj) return null;
-                            if (structure.renamingId === domainObj.id) {
+                            if (domainObj && structure.renamingId === domainObj.id) {
                               return (
                                 <InlineRename
                                   value={domainObj.name}
@@ -414,17 +400,47 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
                                 />
                               );
                             }
+                            if (domainObj && structure.canEdit) {
+                              return (
+                                <button
+                                  type="button"
+                                  data-testid={`list-domain-name-${domainObj.id}`}
+                                  className="uppercase tracking-[0.12em]"
+                                  onClick={(event) => { event.stopPropagation(); structure.setRenamingId(domainObj.id); }}
+                                >
+                                  {group.domain}
+                                </button>
+                              );
+                            }
+                            return <span>{group.domain}</span>;
+                          })()}
+                          <span className="font-normal">{group.rows.length}</span>
+                          {(() => {
+                            const domainObj = objects.find((item) => item.type === "business_domain" && item.name === group.domain);
+                            if (!domainObj) return null;
                             return (
-                              <StructureKebab
-                                align="start"
-                                testId={`structure-menu-domain-${domainObj.id}`}
-                                ariaLabel={`Actions for ${domainObj.name}`}
-                                items={[
-                                  { label: "Rename", icon: <Pencil size={14} />, hidden: !structure.canEdit, onClick: () => structure.setRenamingId(domainObj.id) },
-                                  { label: "Add capability", icon: <Plus size={14} />, hidden: !structure.canCreate, onClick: () => structure.addCapability(domainObj.id) },
-                                  { label: "Delete domain…", icon: <Trash2 size={14} />, variant: "danger", hidden: !structure.canDelete, onClick: () => structure.openDelete({ id: domainObj.id, kind: "domain", name: domainObj.name }) },
-                                ]}
-                              />
+                              <>
+                                {structure.canCreate ? (
+                                  <button
+                                    type="button"
+                                    data-testid={`list-add-capability-${domainObj.id}`}
+                                    className="normal-case tracking-normal font-medium text-[#5b4ce6] hover:underline"
+                                    onClick={(event) => { event.stopPropagation(); structure.addCapability(domainObj.id); }}
+                                  >
+                                    + Capability
+                                  </button>
+                                ) : null}
+                                <StructureKebab
+                                  align="start"
+                                  testId={`structure-menu-domain-${domainObj.id}`}
+                                  ariaLabel={`Actions for ${domainObj.name}`}
+                                  items={[
+                                    { label: "Rename", icon: <Pencil size={14} />, hidden: !structure.canEdit, onClick: () => structure.setRenamingId(domainObj.id) },
+                                    { label: "Add capability", icon: <Plus size={14} />, hidden: !structure.canCreate, onClick: () => structure.addCapability(domainObj.id) },
+                                    { label: "Delete domain…", icon: <Trash2 size={14} />, variant: "danger", hidden: !structure.canDelete, onClick: () => structure.openDelete({ id: domainObj.id, kind: "domain", name: domainObj.name }) },
+                                  ]}
+                                />
+                              </>
                             );
                           })()}
                         </span>
@@ -534,17 +550,38 @@ function ListRow({
       <td className={cn("px-2 py-3 font-medium text-[#1c2230]", indent && "pl-8 font-normal")}>
         <span className="inline-flex items-center gap-2">
           {renaming ? (
-            <InlineRename
-              value={row.name}
-              editing
-              ariaLabel={activity ? "Activity name" : "Capability name"}
-              className="text-[13px]"
-              onClose={() => structure.setRenamingId(null)}
-              onSave={(name) => structure.rename(row.id, name)}
-            />
+            <span onClick={(event) => event.stopPropagation()}>
+              <InlineRename
+                value={row.name}
+                editing
+                ariaLabel={activity ? "Activity name" : "Capability name"}
+                className="text-[13px]"
+                onClose={() => structure.setRenamingId(null)}
+                onSave={(name) => structure.rename(row.id, name)}
+              />
+            </span>
+          ) : structure.canEdit ? (
+            <button
+              type="button"
+              data-testid={activity ? `list-activity-name-${row.id}` : `list-capability-name-${row.id}`}
+              className="text-left"
+              onClick={(event) => { event.stopPropagation(); structure.setRenamingId(row.id); }}
+            >
+              {row.name}
+            </button>
           ) : (
             <span>{row.name}</span>
           )}
+          {!activity && structure.canCreate ? (
+            <button
+              type="button"
+              data-testid={`list-add-activity-${row.id}`}
+              className="text-[12px] font-medium text-[#5b4ce6] hover:underline"
+              onClick={(event) => { event.stopPropagation(); structure.addActivity(row.id, domainId); }}
+            >
+              + Activity
+            </button>
+          ) : null}
           <StructureKebab
             align="start"
             testId={activity ? `structure-menu-activity-${row.id}` : `structure-menu-capability-${row.id}`}
@@ -579,47 +616,5 @@ function ListRow({
       </td>
       <td className="px-2 py-3">{row.owner || <span className="text-[#b0b4c0]">—</span>}</td>
     </tr>
-  );
-}
-
-function AddCapability({ suggestions, onAdd, onCancel }: { suggestions: string[]; onAdd: (name: string, domain: string) => void; onCancel: () => void }) {
-  const [name, setName] = useState("");
-  const [domain, setDomain] = useState("");
-  return (
-    <form
-      className="mb-4 flex flex-wrap items-center gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (name.trim()) onAdd(name.trim(), domain);
-      }}
-    >
-      <input
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="Capability name"
-        aria-label="Capability name"
-        autoFocus
-        className="h-8 w-56 rounded-lg border border-[#e6e8ee] px-2.5 text-[13px] outline-none focus:border-[#5b4ce6]"
-      />
-      <input
-        value={domain}
-        onChange={(e) => setDomain(e.target.value)}
-        placeholder="Domain (optional)"
-        aria-label="Domain"
-        list="capability-domain-suggestions"
-        className="h-8 w-44 rounded-lg border border-[#e6e8ee] px-2.5 text-[13px] outline-none focus:border-[#5b4ce6]"
-      />
-      <datalist id="capability-domain-suggestions">
-        {suggestions.map((item) => (
-          <option key={item} value={item} />
-        ))}
-      </datalist>
-      <button type="submit" disabled={!name.trim()} className="h-8 rounded-lg bg-[#5b4ce6] px-3 text-[13px] font-semibold text-white disabled:opacity-50">
-        Add
-      </button>
-      <button type="button" onClick={onCancel} className="h-8 px-2 text-[13px] text-[#6b7289]">
-        Cancel
-      </button>
-    </form>
   );
 }

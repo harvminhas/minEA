@@ -117,3 +117,50 @@ test("deleting the open capability from its detail page returns to the Architect
   assert.match(page, /capability-detail-leaving/);
   assert.match(page, /useStructureActions\(objects, \{ onDeleted \}\)/);
 });
+
+test("the architect map shows a visible + Activity on each card and + Capability in each domain, and names rename on click", () => {
+  const heat = src("components/capability-map/CapabilityHeatMap.tsx");
+  assert.match(heat, /\+ Capability/);
+  assert.match(heat, /\+ Activity/);
+  assert.match(heat, /heat-add-capability-/);
+  assert.match(heat, /heat-add-activity-/);
+  assert.match(heat, /structure\.setRenamingId\(domain\.id\)/);
+  assert.match(heat, /structure\.setRenamingId\(node\.id\)/);
+  assert.match(heat, /structure\.setRenamingId\(child\.id\)/);
+  const section = src("components/mvp/CapabilitiesSection.tsx");
+  assert.match(section, /\+ Capability/);
+  assert.match(section, /\+ Activity/);
+  assert.match(section, /list-add-capability-/);
+  assert.match(section, /list-add-activity-/);
+  assert.match(section, /structure\.setRenamingId\(row\.id\)/);
+});
+
+test("Add to the map stays on the page, uses accept_map, and can add one capability with optional apps", () => {
+  const section = src("components/mvp/CapabilitiesSection.tsx");
+  assert.match(section, /CapabilityAddPanel/);
+  assert.doesNotMatch(section, /mode !== "add"/);
+  const panel = src("components/capability-map/CapabilityAddPanel.tsx");
+  assert.match(panel, /A whole area/);
+  assert.match(panel, /One capability/);
+  assert.match(panel, /Add to the map/);
+  assert.match(panel, /Add this capability/);
+  assert.match(panel, /capabilityMapApi\.accept/);
+  assert.match(panel, /Paste a list or spreadsheet columns/);
+  assert.match(panel, /SUPPORTED_BY/);
+  assert.doesNotMatch(panel, /Start from a typical/);
+  assert.doesNotMatch(panel, /we'll suggest this area/i);
+});
+
+test("an app can link many activities from Map apps and from the app record, without a new dialog or table", () => {
+  const mapping = src("components/capability-map/CapabilityAppMapping.tsx");
+  assert.match(mapping, /AppSupportsPanel/);
+  assert.match(mapping, /Choose activities/);
+  assert.doesNotMatch(mapping, /function LinkPicker/);
+  const panel = src("components/capability-map/AppSupportsPanel.tsx");
+  assert.match(panel, /Tick the activities this app supports/);
+  assert.match(panel, /relationshipsApi\.create/);
+  assert.match(panel, /SUPPORTED_BY/);
+  const detail = src("components/mvp/ModelDetailPanel.tsx");
+  assert.match(detail, /AppSupportsPanel/);
+  assert.match(detail, /THIS APP SUPPORTS THESE ACTIVITIES/);
+});

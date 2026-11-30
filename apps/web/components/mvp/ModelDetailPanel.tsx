@@ -29,6 +29,8 @@ import { planTypeSwitch, readableTypeConflict, type TypeSwitchPlan } from "@/lib
 import { isAiObjectType } from "@/lib/diagram-node-styles";
 import { ObjectRelationshipsTab } from "@/components/objects/ObjectRelationshipsTab";
 import { RelationshipForm } from "@/components/objects/RelationshipForm";
+import { AppSupportsPanel } from "@/components/capability-map/AppSupportsPanel";
+import { SUPPORT_TYPES } from "@/lib/capabilities";
 import { toast } from "@/hooks/use-toast";
 import { HostLink } from "@/components/mvp/HostLink";
 import { AppLocationEditor } from "@/components/hosting/AppLocationEditor";
@@ -540,9 +542,17 @@ function Relationships({ row, canEdit, highlight }: { row: CatalogRow; canEdit: 
   );
   // The connections list below already names every link from this record's side ("Hosts
   // Salesforce"), so servers and platforms no longer repeat those items in a list above it.
+  const supportType = SUPPORT_TYPES.includes(row.object.type);
+
   return (
     <div className="space-y-6">
       {map}
+      {supportType && canEdit && storedObject ? (
+        <div data-testid="app-supports-section">
+          <h3 className="mb-2 text-[11px] font-semibold tracking-[0.12em] text-[#8b90a0]">THIS APP SUPPORTS THESE ACTIVITIES</h3>
+          <AppSupportsPanel app={{ id: row.id, name: row.name, type: row.object.type }} objects={objects} edges={rels} />
+        </div>
+      ) : null}
       <ObjectRelationshipsTab
         objectId={row.id}
         objectName={row.name}
