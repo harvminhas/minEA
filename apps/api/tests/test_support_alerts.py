@@ -224,6 +224,67 @@ def test_bad_signature_alerts_once_per_window_without_secrets(monkeypatch, alert
     assert "signature" in mail[0]["subject"]
 
 
+def test_missing_signature_header_is_reported_as_missing(monkeypatch, alerts, mail, caplog):
+    monkeypatch.setattr(settings, "stripe_webhook_secret", "whsec_unit")
+
+    class _Req:
+        headers = {"user-agent": "curl/8.5.0"}
+
+        async def body(self):
+            return b"{}"
+
+    with caplog.at_level("WARNING", logger="app.routers.webhooks"):
+        with pytest.raises(HTTPException) as exc:
+            run(webhooks.stripe_webhook(_Req(), db=FakeDb()))
+    assert exc.value.status_code == 400
+    assert len(mail) == 1
+    text = mail[0]["text"]
+    assert "Stripe signature header  missing" in text
+    assert "Sent by" in text and "curl/8.5.0" in text
+    assert "Event type" in text and "Event id" in text
+    assert "Stripe signature header: missing" in caplog.text
+    assert "Sent by: curl/8.5.0" in caplog.text
+
+
+def test_bad_signature_reports_header_present_and_user_agent(monkeypatch, alerts, mail, caplog):
+    monkeypatch.setattr(settings, "stripe_webhook_secret", "whsec_supersecret")
+    ua = "Stripe/1.0 (+https://stripe.com/docs/webhooks)"
+
+    class _Req:
+        headers = {
+            "stripe-signature": "t=1,v1=deadbeefsig",
+            "user-agent": ua,
+        }
+
+        async def body(self):
+            return b'{"id":"evt_should_not_appear"}'
+
+    with caplog.at_level("WARNING", logger="app.routers.webhooks"):
+        with pytest.raises(HTTPException) as exc:
+            run(webhooks.stripe_webhook(_Req(), db=FakeDb()))
+    assert exc.value.status_code == 400
+    assert len(mail) == 1
+    blob = json.dumps(mail[0]) + caplog.text
+    assert "Stripe signature header  present" in mail[0]["text"]
+    assert ua in mail[0]["text"]
+    assert "Stripe signature header: present" in caplog.text
+    assert f"Sent by: {ua}" in caplog.text
+    for secret in ("whsec_supersecret", "deadbeefsig"):
+        assert secret not in blob
+    # Signature failures still do not fill event type/id.
+    assert "evt_should_not_appear" not in blob
+
+
+def test_user_agent_is_trimmed_and_flattened():
+    long_ua = "Probe/" + ("a" * 200) + "\nsecond-line"
+    cleaned = sa.safe_user_agent(long_ua)
+    assert "\n" not in cleaned
+    assert len(cleaned) <= sa.USER_AGENT_MAX_LENGTH
+    assert cleaned.endswith("...")
+    assert sa.safe_user_agent(None) == "-"
+    assert sa.safe_user_agent("  ") == "-"
+
+
 def test_handler_crash_returns_500_and_alerts(monkeypatch, alerts, mail):
     monkeypatch.setattr(settings, "stripe_webhook_secret", "whsec_unit")
 

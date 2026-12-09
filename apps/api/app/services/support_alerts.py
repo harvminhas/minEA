@@ -81,6 +81,23 @@ def webhook_alert_key(kind: str, now: float | None = None) -> str:
     return f"webhook:{kind}:{bucket}"
 
 
+USER_AGENT_MAX_LENGTH = 120
+
+
+def signature_header_label(present: bool) -> str:
+    return "present" if present else "missing"
+
+
+def safe_user_agent(value: str | None) -> str:
+    """Collapse whitespace (no log/email line breaks) and cap the length. Never a signature."""
+    text = " ".join((value or "").split())
+    if not text:
+        return "-"
+    if len(text) > USER_AGENT_MAX_LENGTH:
+        return text[: USER_AGENT_MAX_LENGTH - 3] + "..."
+    return text
+
+
 async def alert_webhook_failure(
     db: AsyncSession,
     kind: str,
@@ -88,13 +105,25 @@ async def alert_webhook_failure(
     error_type: str,
     event_type: str | None = None,
     event_id: str | None = None,
+    signature_header: str | None = None,
+    sent_by: str | None = None,
 ) -> bool:
     """kind: signature | handler | retryable. Emails at most once per kind per 10 minutes.
 
     The caller rolls back a failed transaction first.
+    signature_header / sent_by are only added for signature failures ("present"/"missing"
+    and a trimmed User-Agent). They are never the signature value or the secret.
     """
     try:
         detail = f"{error_type} {event_type or ''} {event_id or ''}".strip()
+        extra_rows: list[tuple[str, str]] = []
+        if kind == "signature" and signature_header is not None:
+            sender = safe_user_agent(sent_by)
+            detail = f"{detail} | Stripe signature header: {signature_header} | Sent by: {sender}".strip()
+            extra_rows = [
+                ("Stripe signature header", signature_header),
+                ("Sent by", sender),
+            ]
         if not await record_once(db, f"webhook_{kind}", webhook_alert_key(kind), detail=detail):
             return False
         titles = {
@@ -109,6 +138,7 @@ async def alert_webhook_failure(
                 ("Error type", error_type),
                 ("Event type", event_type or "-"),
                 ("Event id", event_id or "-"),
+                *extra_rows,
                 ("Next step", "Check the API logs and Stripe Dashboard > Developers > Webhooks. "
                  "Further alerts of this kind are paused for 10 minutes."),
             ],

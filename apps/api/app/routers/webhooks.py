@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.services.stripe_billing import StripeRetryableError, handle_stripe_event, verify_webhook
-from app.services.support_alerts import alert_webhook_failure
+from app.services.support_alerts import alert_webhook_failure, safe_user_agent, signature_header_label
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +30,21 @@ async def stripe_webhook(request: Request, db: AsyncSession = Depends(get_db)) -
     try:
         event = verify_webhook(body, sig, secret)
     except Exception as exc:
-        logger.warning("Stripe webhook verification failed: %s", type(exc).__name__)
-        await alert_webhook_failure(db, "signature", error_type=type(exc).__name__)
+        header_state = signature_header_label("stripe-signature" in request.headers)
+        sent_by = safe_user_agent(request.headers.get("user-agent"))
+        logger.warning(
+            "Stripe webhook verification failed: %s. Stripe signature header: %s. Sent by: %s",
+            type(exc).__name__,
+            header_state,
+            sent_by,
+        )
+        await alert_webhook_failure(
+            db,
+            "signature",
+            error_type=type(exc).__name__,
+            signature_header=header_state,
+            sent_by=sent_by,
+        )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Stripe signature")
 
     try:
