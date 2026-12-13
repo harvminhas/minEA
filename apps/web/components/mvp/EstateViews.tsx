@@ -1,6 +1,6 @@
 "use client";
 
-import { BackToViews } from "@/components/views/BackToViews";
+import { ViewsNav } from "@/components/views/BackToViews";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -87,7 +87,7 @@ export function EstateViews() {
   return (
     <div className="px-8 py-6">
       <style>{viewsMotionCss}</style>
-      <BackToViews />
+      <ViewsNav />
       <div className="mb-4 flex items-start justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
           <span className="shrink-0 text-[11px] font-semibold tracking-[0.16em] text-[#8b90a0]">VIEWS</span>

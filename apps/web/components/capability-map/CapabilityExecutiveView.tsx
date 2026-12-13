@@ -308,7 +308,7 @@ export function CapabilityExecutiveView({
             edges={edges}
             rows={rows}
             domainName={byId.get(selected.domainId ?? "")?.name ?? ""}
-            architectHref={capabilityDetailPath(basePath, selected.id)}
+            modelHref={capabilityDetailPath(basePath, selected.id, { from: "views", domain: focusDomainId, cap: selected.id, lens })}
             onClose={onClosePanel}
           />
         ) : null}
@@ -384,7 +384,7 @@ function ExecutivePanel({
   edges,
   rows,
   domainName,
-  architectHref,
+  modelHref,
   onClose,
 }: {
   node: TreeNode;
@@ -393,7 +393,8 @@ function ExecutivePanel({
   edges: readonly Relationship[];
   rows: readonly CatalogRow[];
   domainName: string;
-  architectHref: string;
+  /** Capability detail in Model, opened with ?from=views so its back link returns here. */
+  modelHref: string;
   onClose: () => void;
 }) {
   const assessment = assessCapability(object, objects, edges);
@@ -428,9 +429,18 @@ function ExecutivePanel({
             <p className="mt-0.5 text-[12.5px] text-[#6b7289]">Business owner not set</p>
           )}
         </div>
-        <button type="button" onClick={onClose} className="text-[18px] leading-none text-[#8b90a0]" aria-label="Close panel">
-          ×
-        </button>
+        <span className="flex shrink-0 items-center gap-2.5">
+          <Link
+            href={modelHref}
+            data-testid="exec-open-in-model"
+            className="whitespace-nowrap rounded-md border border-[#e6e8ee] px-2.5 py-1 text-[12.5px] font-medium text-[#4a43c9] hover:bg-[#f4f3ff]"
+          >
+            Open in Model →
+          </Link>
+          <button type="button" onClick={onClose} className="text-[18px] leading-none text-[#8b90a0]" aria-label="Close panel">
+            ×
+          </button>
+        </span>
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2">
@@ -477,14 +487,6 @@ function ExecutivePanel({
           ))}
         </ul>
       )}
-
-      <Link
-        href={architectHref}
-        data-testid="exec-open-architect"
-        className="mt-4 inline-flex text-[13px] font-medium text-[#4a43c9]"
-      >
-        Open in Architect workspace
-      </Link>
     </aside>
   );
 }

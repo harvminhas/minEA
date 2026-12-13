@@ -11,8 +11,10 @@ import { applyCatalogWrite, catalogQueryKey, useModelCatalog } from "@/lib/use-m
 import { objectsApi, relationshipsApi } from "@/lib/api-client";
 import { buildCapabilityTree } from "@/lib/capability-tree";
 import {
+  capabilityBackLink,
   capabilityDetailPath,
   capabilityMapHref,
+  capabilityOriginFrom,
   findCapabilityNode,
   asLinkableType,
   isLinkableApp,
@@ -50,6 +52,8 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
   const highlightId = params.get("activity");
   const tab = recordPageTabFromSearch(params.get("tab"), params.get("focus"));
   const focusOwner = params.get("focus") === "owner";
+  // Model › Capabilities or Views › Capability map: carried through tabs and activities for the back link.
+  const origin = useMemo(() => capabilityOriginFrom(params.toString()), [params]);
   const { basePath, orgSlug, workspaceSlug } = useTenancy();
   const { getToken } = useAuth();
   const { canEdit, canCreate } = usePermissions();
@@ -61,14 +65,14 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
     (target: StructureTarget) => {
       if (target.id === capabilityId) {
         setLeaving(true);
-        router.replace(capabilityMapHref(basePath, { workspace: "architect", domain: target.domainId }));
+        router.replace(capabilityMapHref(basePath, { domain: target.domainId }));
         return;
       }
       if (target.id === highlightId) {
-        router.replace(capabilityDetailPath(basePath, capabilityId));
+        router.replace(capabilityDetailPath(basePath, capabilityId, origin));
       }
     },
-    [basePath, capabilityId, highlightId, router],
+    [basePath, capabilityId, highlightId, origin, router],
   );
   const structure = useStructureActions(objects, { onDeleted });
   const edges = (catalog.data?.relationships ?? []) as RelLike[];
@@ -131,7 +135,8 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
     },
   });
   const setTab = (next: RecordPageTab) => {
-    const query: { activity?: string | null; tab?: string; focus?: string | null } = {
+    const query: Parameters<typeof capabilityDetailPath>[2] & { focus?: string | null } = {
+      ...origin,
       activity: highlightId,
       tab: recordPageTabQuery(next),
     };
@@ -290,7 +295,7 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
     if (leaving) {
       return (
         <div className="px-6 py-5" data-testid="capability-detail-leaving">
-          <p className="text-[13px] text-[#8b90a0]">Returning to the map…</p>
+          <p className="text-[13px] text-[#8b90a0]">Returning to Capabilities…</p>
         </div>
       );
     }
@@ -317,6 +322,7 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
   const suggestedPosture = suggestInvestmentPosture(assessment, node, dispositions);
   const relationshipCount = mapped.groups.reduce((sum, group) => sum + group.items.length, 0);
   const historyEntries = history.data?.entries ?? [];
+  const back = capabilityBackLink(basePath, origin, node.domainId);
 
   return (
     <>
@@ -325,11 +331,12 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
       node={viewNode}
       domainName={domainName}
       theme={theme}
-      backHref={capabilityMapHref(basePath, { domain: node.domainId })}
+      backHref={back.href}
+      backLabel={back.label}
       allDomainsHref={capabilityMapHref(basePath)}
-      domainHref={orgSlug && workspaceSlug && node.domainId ? domainDetailPath(orgSlug, workspaceSlug, node.domainId) : null}
+      domainHref={orgSlug && workspaceSlug && node.domainId ? domainDetailPath(orgSlug, workspaceSlug, node.domainId, { fromViews: origin.from === "views" }) : null}
       activityPage={Boolean(activityNode)}
-      parentHref={activityNode ? capabilityDetailPath(basePath, node.id) : undefined}
+      parentHref={activityNode ? capabilityDetailPath(basePath, node.id, origin) : undefined}
       parentName={activityNode ? node.name : undefined}
       moveRoot={node}
       tab={tab}
@@ -366,7 +373,7 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
         />
       }
       onOpenActivity={(activityId) =>
-        router.push(capabilityDetailPath(basePath, node.id, { activity: activityId }))
+        router.push(capabilityDetailPath(basePath, node.id, { ...origin, activity: activityId }))
       }
       highlightId={highlightId}
       linksByTarget={linksByTarget}

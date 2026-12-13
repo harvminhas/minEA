@@ -16,7 +16,7 @@ test("hub report links carry from=views; the flag is read back", () => {
 
 test("/views/impact: Back to Views always, and no Estate map link to the old view", () => {
   const views = src("components/mvp/EstateViews.tsx");
-  assert.match(views, /<BackToViews \/>/);
+  assert.match(views, /<ViewsNav \/>/);
   assert.doesNotMatch(views, /Estate map/);
   assert.doesNotMatch(views, /views\/foundations/);
   // The legacy page itself stays.

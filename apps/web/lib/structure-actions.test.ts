@@ -109,10 +109,11 @@ test("Add activity and Add capability open an inline name field instead of creat
   assert.match(detail, /structure\.addActivity\(node\.id, node\.domainId\)/);
 });
 
-test("deleting the open capability from its detail page returns to the Architect map", () => {
+test("deleting the open capability from its detail page returns to Model › Capabilities, keeping the domain", () => {
   const page = src("components/capability-map/CapabilityDetailPage.tsx");
   assert.match(page, /onDeleted/);
-  assert.match(page, /workspace: "architect"/);
+  assert.match(page, /router\.replace\(capabilityMapHref\(basePath, \{ domain: target\.domainId \}\)\)/);
+  assert.doesNotMatch(page, /workspace: "architect"/);
   assert.match(page, /router\.replace/);
   assert.match(page, /capability-detail-leaving/);
   assert.match(page, /useStructureActions\(objects, \{ onDeleted \}\)/);

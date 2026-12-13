@@ -23,3 +23,26 @@ export function cameFromViews(params: { get(name: string): string | null } | nul
 export function showReportsSidebar(pathname: string, params: { get(name: string): string | null } | null): boolean {
   return /\/reports(\/|$)/.test(pathname) && !cameFromViews(params);
 }
+
+export type ViewsPillId = "capability-map" | "impact" | "ai-landscape" | "single-points" | "hosting" | "all";
+
+/** The Views pill bar under "← Back to Views": the main views, one click apart. */
+export function viewsPills(basePath: string): { id: ViewsPillId; label: string; href: string }[] {
+  return [
+    { id: "capability-map", label: "Capability map", href: `${basePath}/views/capability-map` },
+    { id: "impact", label: "Impact analysis", href: `${basePath}/views/impact` },
+    { id: "ai-landscape", label: "AI landscape", href: withFromViews(`${basePath}/reports/ai-landscape`) },
+    { id: "single-points", label: "Single points of failure", href: withFromViews(`${basePath}/reports/single-points`) },
+    { id: "hosting", label: "Where things run", href: withFromViews(`${basePath}/reports/hosting`) },
+    { id: "all", label: "All views", href: `${basePath}/views` },
+  ];
+}
+
+export function activeViewsPill(pathname: string): ViewsPillId | null {
+  if (/\/views\/capability-map\/?$/.test(pathname)) return "capability-map";
+  if (/\/views\/impact\/?$/.test(pathname)) return "impact";
+  const report = /\/reports\/(ai-landscape|single-points|hosting)\/?$/.exec(pathname);
+  if (report) return report[1] as ViewsPillId;
+  if (/\/views\/?$/.test(pathname)) return "all";
+  return null;
+}

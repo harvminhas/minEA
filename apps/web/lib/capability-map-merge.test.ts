@@ -8,10 +8,10 @@ import { capabilityViewFrom } from "./capabilities.ts";
 const B = "/orgs/o/workspaces/w";
 const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("one 'Capability map' item, default, highlighted on domain pages; no classic item under Advanced", () => {
+test("one 'Capabilities' item, default, highlighted on domain pages; no classic item under Advanced", () => {
   const items = architectureItems(B);
   const maps = items.filter((item) => /capabilit/i.test(item.label) && !/heatmap/i.test(item.label));
-  assert.deepEqual(maps.map((item) => [item.label, item.href, Boolean(item.advanced)]), [["Capability map", `${B}/model/capabilities`, false]]);
+  assert.deepEqual(maps.map((item) => [item.label, item.href, Boolean(item.advanced)]), [["Capabilities", `${B}/model/capabilities`, false]]);
   assert.ok(maps[0]!.match.includes("/business/capabilities"));
   assert.ok(!visibleArchitectureItems(items, true).some((item) => /classic/i.test(item.label)));
 });
@@ -22,8 +22,8 @@ test("Map is the default view, List the secondary one", () => {
   const section = src("components/mvp/CapabilitiesSection.tsx");
   assert.match(section, /capability-view-\$\{item\}/);
   assert.match(section, /<CapabilityHeatMap\b/);
-  assert.match(section, /<CapabilityExecutiveView\b/);
-  assert.match(section, /workspace === "architect" && view === "map"/);
+  assert.doesNotMatch(section, /<CapabilityExecutiveView\b/);
+  assert.match(section, /view === "map" && !focused/);
   assert.match(section, /CapabilityInterview/);
   assert.match(section, /onAddYourself/);
   const interview = src("components/capability-map/CapabilityInterview.tsx");

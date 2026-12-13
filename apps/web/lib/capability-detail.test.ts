@@ -7,8 +7,11 @@ import {
   capabilityDomainMapPath,
   capabilityMapHref,
   capabilityOpenPath,
-  capabilityWorkspaceFrom,
   capabilityPanelFrom,
+  capabilityBackLink,
+  capabilityOriginFrom,
+  executiveMapHref,
+  legacyExecutiveMapRedirect,
   coverageSummary,
   fitnessSummary,
   overlapNote,
@@ -17,6 +20,8 @@ import {
   moveTargetsFor,
   planMoveRelationship,
 } from "./capability-detail";
+
+const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 const o = (id: string, type: string, name: string, properties: Record<string, unknown> = {}) => ({
   id,
@@ -56,21 +61,86 @@ test("opening a business domain focuses the map with ?domain= instead of a detai
   assert.equal(capabilityOpenPath("/ws", "fin", objects), "/ws/model/capabilities?domain=fin");
 });
 
-test("map href encodes workspace, domain and the executive panel cap", () => {
+test("Model › Capabilities href keeps domain and List view; Views › Capability map keeps domain, panel and lens", () => {
   assert.equal(capabilityMapHref("/ws"), "/ws/model/capabilities");
-  assert.equal(capabilityMapHref("/ws", { workspace: "executive", domain: "fin" }), "/ws/model/capabilities?domain=fin");
-  assert.equal(
-    capabilityMapHref("/ws", { workspace: "architect", domain: "fin" }),
-    "/ws/model/capabilities?workspace=architect&domain=fin"
-  );
-  assert.equal(
-    capabilityMapHref("/ws", { domain: "fin", cap: "ap" }),
-    "/ws/model/capabilities?domain=fin&cap=ap"
-  );
-  assert.equal(capabilityWorkspaceFrom("?workspace=architect&domain=fin"), "architect");
-  assert.equal(capabilityWorkspaceFrom(""), "executive");
+  assert.equal(capabilityMapHref("/ws", { domain: "fin" }), "/ws/model/capabilities?domain=fin");
+  assert.equal(capabilityMapHref("/ws", { domain: "fin", view: "list" }), "/ws/model/capabilities?domain=fin&view=list");
+  assert.equal(capabilityMapHref("/ws", { view: "map" }), "/ws/model/capabilities");
+  assert.equal(capabilityDomainMapPath("/ws", "fin"), "/ws/model/capabilities?domain=fin");
+  assert.equal(executiveMapHref("/ws"), "/ws/views/capability-map");
+  assert.equal(executiveMapHref("/ws", { domain: "fin", cap: "ap", lens: "spend" }), "/ws/views/capability-map?domain=fin&cap=ap&lens=spend");
+  assert.equal(executiveMapHref("/ws", { lens: "posture" }), "/ws/views/capability-map");
   assert.equal(capabilityPanelFrom("?cap=ap"), "ap");
-  assert.equal(capabilityDomainMapPath("/ws", "fin", "architect"), "/ws/model/capabilities?workspace=architect&domain=fin");
+});
+
+test("old executive links redirect to Views › Capability map; ?workspace=architect stays in Model", () => {
+  assert.equal(
+    legacyExecutiveMapRedirect("/ws", "?workspace=executive&domain=fin&cap=ap&lens=risk"),
+    "/ws/views/capability-map?domain=fin&cap=ap&lens=risk"
+  );
+  assert.equal(legacyExecutiveMapRedirect("/ws", "?workspace=executive"), "/ws/views/capability-map");
+  assert.equal(legacyExecutiveMapRedirect("/ws", "?cap=ap"), "/ws/views/capability-map?cap=ap");
+  assert.equal(legacyExecutiveMapRedirect("/ws", "?workspace=architect&domain=fin"), null);
+  assert.equal(legacyExecutiveMapRedirect("/ws", "?domain=fin&view=list"), null);
+  assert.equal(legacyExecutiveMapRedirect("/ws", ""), null);
+  const section = src("components/mvp/CapabilitiesSection.tsx");
+  assert.match(section, /legacyExecutiveMapRedirect\(basePath, search\)/);
+  assert.match(section, /router\.replace\(legacyRedirect\)/);
+});
+
+test("detail links carry their origin; the back link returns to Model or to Views", () => {
+  const fromModel = capabilityDetailPath("/ws", "ap", { from: "model", domain: "fin", view: "list" });
+  assert.equal(fromModel, "/ws/model/capabilities/ap?from=model&domain=fin&view=list");
+  const fromViews = capabilityDetailPath("/ws", "ap", { from: "views", domain: "fin", cap: "ap", lens: "spend" });
+  assert.equal(fromViews, "/ws/model/capabilities/ap?from=views&domain=fin&cap=ap&lens=spend");
+  assert.equal(capabilityDetailPath("/ws", "ap", { activity: "x", from: "views", domain: "fin" }), "/ws/model/capabilities/ap?activity=x&from=views&domain=fin");
+  // No origin: plain path (Overview, Reports, Ask links).
+  assert.equal(capabilityDetailPath("/ws", "ap"), "/ws/model/capabilities/ap");
+
+  assert.deepEqual(capabilityBackLink("/ws", capabilityOriginFrom(fromModel.split("?")[1]!)), {
+    href: "/ws/model/capabilities?domain=fin&view=list",
+    label: "Back to Capabilities",
+  });
+  assert.deepEqual(capabilityBackLink("/ws", capabilityOriginFrom(fromViews.split("?")[1]!)), {
+    href: "/ws/views/capability-map?domain=fin&cap=ap&lens=spend",
+    label: "Back to Executive view",
+  });
+  // Opened from elsewhere: Model › Capabilities focused on the capability's domain, never the executive map.
+  assert.deepEqual(capabilityBackLink("/ws", capabilityOriginFrom(""), "fin"), {
+    href: "/ws/model/capabilities?domain=fin",
+    label: "Back to Capabilities",
+  });
+  assert.deepEqual(capabilityOriginFrom("?from=other&domain=fin"), {});
+
+  const objects = [
+    { id: "ap", type: "capability", properties: {} },
+    { id: "inv", type: "capability", properties: { parent_id: "ap", is_activity: true, level: 3 } },
+  ];
+  assert.equal(
+    capabilityOpenPath("/ws", "ap", objects, { from: "model", domain: "fin", view: "map" }),
+    "/ws/model/capabilities/ap?from=model&domain=fin"
+  );
+
+  const page = src("components/capability-map/CapabilityDetailPage.tsx");
+  assert.match(page, /capabilityOriginFrom\(params\.toString\(\)\)/);
+  assert.match(page, /capabilityBackLink\(basePath, origin, node\.domainId\)/);
+  assert.match(page, /capabilityDetailPath\(basePath, node\.id, \{ \.\.\.origin, activity: activityId \}\)/);
+  assert.match(page, /\.\.\.origin,\s*activity: highlightId/);
+  const section = src("components/mvp/CapabilitiesSection.tsx");
+  assert.match(section, /capabilityOpenPath\(basePath, id, objects, \{ from: "model", domain: focusDomainId, view \}\)/);
+  const exec = src("components/capability-map/CapabilityExecutiveView.tsx");
+  assert.match(exec, /Open in Model →/);
+  assert.match(exec, /from: "views", domain: focusDomainId, cap: selected\.id, lens/);
+  assert.doesNotMatch(exec, /Architect workspace/);
+});
+
+test("domain detail goes back to Model, or to Views when opened from there", () => {
+  const page = src("components/capability-map/DomainDetailPage.tsx");
+  assert.match(page, /cameFromViews\(searchParams\)/);
+  assert.match(page, /fromViews \? executiveMapPathFor\(orgSlug, workspaceSlug\) : capabilityMapPath\(orgSlug, workspaceSlug\)/);
+  assert.match(page, /capabilitiesHref: capabilitiesPath/);
+  assert.match(page, /Back to Executive view/);
+  assert.match(page, /Back to Capabilities/);
 });
 
 test("moving a link to a sibling keeps attributes and creates before deleting", () => {
@@ -159,7 +229,9 @@ test("capability detail view and app form picker stay in source", () => {
   const screen = readFileSync(new URL("../components/mvp/ModelScreen.tsx", import.meta.url), "utf8");
   const relSection = readFileSync(new URL("../components/capability-map/CapabilityRelationshipsSection.tsx", import.meta.url), "utf8");
   assert.match(view, /data-testid="capability-detail"/);
-  assert.match(view, /Back to map/);
+  assert.match(view, /backLabel = "Back to Capabilities"/);
+  assert.match(view, /← \{backLabel\}/);
+  assert.doesNotMatch(view, /Back to map/);
   assert.match(relSection, /Add relationship/);
   assert.match(view, /addStyle="button"/);
   assert.doesNotMatch(view, /\+ Link app/);

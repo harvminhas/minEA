@@ -2,9 +2,11 @@ import { aiLandscape, FLAG_LABELS, type FlagId, type LandscapeEdge, type Landsca
 import { catalogStats, moneyLabel, type CatalogRow } from "@/lib/model-catalog";
 import { hostingMap, singlePoints, type HomeEdge } from "@/lib/reports/home";
 import { centsLabel, idleLicences, overlaps } from "@/lib/reports/cio-views";
+import { capabilityCoverage } from "@/lib/reports/capability-coverage";
+import type { MinEAObject, Relationship } from "@minea/types";
 
 export type HubTone = "red" | "amber" | "ok" | "empty";
-export type HubCardId = "ai" | "spof" | "owners" | "hosting" | "impact" | "renewals" | "licences" | "overlaps";
+export type HubCardId = "capmap" | "ai" | "spof" | "owners" | "hosting" | "impact" | "renewals" | "licences" | "overlaps";
 
 type Base = {
   id: HubCardId;
@@ -15,11 +17,16 @@ type Base = {
   unit?: string;
   pill: string;
   line: string;
-  /** Report id (opens /reports/<id>) or "impact" (opens /views/impact). */
-  open: { kind: "report"; reportId: string; label: string } | { kind: "impact"; label: string; sel?: string } | { kind: "model"; section: string; label: string };
+  /** Report id (opens /reports/<id>), "impact" (/views/impact) or "capmap" (/views/capability-map). */
+  open:
+    | { kind: "report"; reportId: string; label: string }
+    | { kind: "impact"; label: string; sel?: string }
+    | { kind: "capmap"; label: string }
+    | { kind: "model"; section: string; label: string };
 };
 
 export type HubCard =
+  | (Base & { id: "capmap"; preview: { name: string; covered: number; total: number }[] })
   | (Base & { id: "ai"; preview: { flags: { id: FlagId; title: string; count: number; high: number }[]; agents: number; models: number; features: number } })
   | (Base & { id: "spof"; preview: { name: string; count: number }[] })
   | (Base & { id: "owners"; preview: { name: string; type: string }[]; more: number })
@@ -43,6 +50,26 @@ export function viewsHub(input: {
 }): HubCard[] {
   const { rows, edges } = input;
   const cards: HubCard[] = [];
+
+  // Capability map (the /views/capability-map screen): same coverage numbers as the Capability coverage report.
+  const coverage = capabilityCoverage(input.objects as unknown as MinEAObject[], input.relationships as unknown as Relationship[], rows);
+  const noApp = coverage.noSystem.length;
+  cards.push({
+    id: "capmap",
+    title: "Capability map",
+    tone: coverage.empty || coverage.total === 0 ? "empty" : "ok",
+    big: coverage.empty || coverage.total === 0 ? "No map yet" : String(coverage.covered),
+    unit: coverage.empty || coverage.total === 0 ? undefined : `of ${coverage.total} covered`,
+    pill: coverage.empty || coverage.total === 0 ? "Get started" : noApp ? `${noApp} with no app` : "All covered",
+    line: coverage.empty || coverage.total === 0
+      ? "Add what the business does to see how well your apps support it."
+      : "How well the estate supports each part of the business.",
+    open: coverage.empty || coverage.total === 0 ? { kind: "model", section: "capabilities", label: "Build the map" } : { kind: "capmap", label: "Open" },
+    preview: coverage.domains
+      .filter((domain) => domain.caps.length > 0)
+      .slice(0, 3)
+      .map((domain) => ({ name: domain.name, covered: domain.caps.filter((cap) => cap.coverage === "covered").length, total: domain.caps.length })),
+  });
 
   // AI landscape (report "ai-landscape").
   const ai = aiLandscape({ objects: input.objects, relationships: input.relationships });

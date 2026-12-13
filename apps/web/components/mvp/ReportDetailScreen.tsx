@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { BackToViews } from "@/components/views/BackToViews";
+import { ViewsPillBar } from "@/components/views/ViewsPillBar";
 import { cameFromViews } from "@/lib/views-hub/routes";
 import { useTenancy } from "@/lib/tenancy";
 import { askPath, modelItemPath, reportsPath, sectionForKind } from "@/lib/mvp-paths";
@@ -336,7 +337,7 @@ function Shell({
   const fromViews = cameFromViews(useSearchParams());
   return (
     <div className="px-8 py-6">
-      <div className="mb-4 flex items-center justify-between">
+      <div className={`${fromViews ? "mb-2" : "mb-4"} flex items-center justify-between`}>
         {fromViews ? (
           <BackToViews className="" />
         ) : (
@@ -352,6 +353,7 @@ function Shell({
           </button>
         )}
       </div>
+      {fromViews && <ViewsPillBar />}
       <h1 className="mb-3 text-[22px] font-semibold text-[#1c2230]">{title}</h1>
       {children}
     </div>

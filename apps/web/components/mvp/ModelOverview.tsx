@@ -11,7 +11,7 @@ import { usePermissions } from "@/lib/use-permissions";
 import { capabilityMapApi, objectsApi } from "@/lib/api-client";
 import { applyCatalogWrite, catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 import { catalogStats, type CatalogRow } from "@/lib/model-catalog";
-import { capabilityOpenPath } from "@/lib/capability-detail";
+import { capabilityOpenPath, executiveMapPath } from "@/lib/capability-detail";
 import { buildCapabilityTree, heatClass } from "@/lib/capability-tree";
 import { domainIdentityColor, orderedDomainIdsFromTree } from "@/lib/capability-assessment";
 import { CapabilityInterview, type InterviewValues } from "@/components/capability-map/CapabilityInterview";
@@ -174,7 +174,7 @@ function PopulatedOverview({
       <div className="mt-2 rounded-xl border border-[#e6e8ee] p-3" data-testid="overview-map-strip">
         <div className="mb-2 flex items-baseline justify-between px-1">
           <h2 className="text-[14px] font-medium text-[#1c2230]">Support by area</h2>
-          <Link href={`${basePath}/model/capabilities`} className="text-[13px] font-medium text-[#5b4ce6]">
+          <Link href={executiveMapPath(basePath)} data-testid="overview-open-map" className="text-[13px] font-medium text-[#5b4ce6]">
             Open map ↗
           </Link>
         </div>

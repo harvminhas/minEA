@@ -14,7 +14,8 @@ import { DomainMappingTab } from "@/components/capability-map/DomainMappingTab";
 import { DomainProcessesTab } from "@/components/capability-map/DomainProcessesTab";
 import { DomainProductsTab } from "@/components/capability-map/DomainProductsTab";
 import { DomainHistoryTab } from "@/components/capability-map/DomainHistoryTab";
-import { capabilityMapPath } from "@/lib/capability-map-paths";
+import { capabilityMapPath, executiveMapPathFor } from "@/lib/capability-map-paths";
+import { cameFromViews } from "@/lib/views-hub/routes";
 import { ArchitectureBreadcrumb } from "@/components/capability-map/ArchitectureBreadcrumb";
 import { architectureRecordCrumbs } from "@/lib/architecture-breadcrumb";
 import { DomainOverviewTab } from "@/components/capability-map/DomainOverviewTab";
@@ -118,7 +119,11 @@ export function DomainDetailPage({ domainId }: Props) {
     };
   }, [domain]);
 
-  const capabilitiesPath = capabilityMapPath(orgSlug, workspaceSlug);
+  // Opened from Views › Capability map: go back there; otherwise Model › Capabilities.
+  const fromViews = cameFromViews(searchParams);
+  const capabilitiesPath = fromViews ? executiveMapPathFor(orgSlug, workspaceSlug) : capabilityMapPath(orgSlug, workspaceSlug);
+  const backHref = domainId ? `${capabilitiesPath}?domain=${encodeURIComponent(domainId)}` : capabilitiesPath;
+  const backLabel = fromViews ? "Back to Executive view" : "Back to Capabilities";
   const DomainIcon = domainIcon(domain?.icon);
 
   const setTab = (tab: RecordPageTab) => {
@@ -164,8 +169,8 @@ export function DomainDetailPage({ domainId }: Props) {
           >
             Retry
           </button>
-          <Link href={capabilitiesPath} className="text-sm text-gray-500 hover:text-gray-700">
-            Back to capability map
+          <Link href={backHref} className="text-sm text-gray-500 hover:text-gray-700">
+            ← {backLabel}
           </Link>
         </div>
       </div>
@@ -176,8 +181,8 @@ export function DomainDetailPage({ domainId }: Props) {
     return (
       <div className="p-8">
         <p className="text-sm text-gray-500">Domain not found.</p>
-        <Link href={capabilitiesPath} className="text-sm text-indigo-600 hover:text-indigo-700 mt-2 inline-block">
-          Back to capability map
+        <Link href={backHref} className="text-sm text-indigo-600 hover:text-indigo-700 mt-2 inline-block">
+          ← {backLabel}
         </Link>
       </div>
     );
@@ -245,6 +250,13 @@ export function DomainDetailPage({ domainId }: Props) {
           </div>
 
           <div className="flex items-center gap-2 flex-shrink-0 mt-6">
+            <Link
+              href={backHref}
+              data-testid="domain-detail-back"
+              className="inline-flex items-center border border-gray-200 rounded-md px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+            >
+              ← {backLabel}
+            </Link>
             <button
               type="button"
               className="inline-flex items-center gap-1.5 border border-gray-200 rounded-md px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"

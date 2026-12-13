@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import type { SuggestedDomain } from "@minea/types";
@@ -8,18 +9,16 @@ import { cn } from "@/lib/utils";
 import { useTenancy } from "@/lib/tenancy";
 import { useAuth } from "@/lib/auth-context";
 import {
-  capabilityLensFrom,
   capabilityMapHref,
   capabilityOpenPath,
-  capabilityPanelFrom,
-  capabilityWorkspaceFrom,
+  executiveMapHref,
+  legacyExecutiveMapRedirect,
   type CapabilityMapQuery,
 } from "@/lib/capability-detail";
-import { CapabilityExecutiveView, type ExecutiveLens } from "@/components/capability-map/CapabilityExecutiveView";
 import { capabilityMapApi } from "@/lib/api-client";
 import { catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 import { usePermissions } from "@/lib/use-permissions";
-import { capabilityDomainFrom, capabilityViewFrom, type CapabilityView } from "@/lib/capabilities";
+import { capabilityDomainFrom, capabilityViewFrom } from "@/lib/capabilities";
 import {
   NO_DOMAIN,
   capabilityRows,
@@ -60,35 +59,31 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   const [mode, setMode] = useState<Mode>("none");
   const [addMode, setAddMode] = useState<AddPanelMode>("area");
   const [gapsOnly, setGapsOnly] = useState(false);
-  const [view, setView] = useState<CapabilityView>("map");
   const [suggestion, setSuggestion] = useState<SuggestedDomain[]>([]);
   const [suggestWarning, setSuggestWarning] = useState<string | null>(null);
   const [suggestExisting, setSuggestExisting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => setView(capabilityViewFrom(window.location.search)), []);
-  const focusDomainId = capabilityDomainFrom(searchParams.toString());
+  const search = searchParams.toString();
+  // Map/List comes from the URL so browser Back/Forward keeps the toggle in sync.
+  const view = capabilityViewFrom(search);
+  const focusDomainId = capabilityDomainFrom(search);
   const focusDomainName = focusDomainId ? objects.find((item) => item.id === focusDomainId)?.name ?? null : null;
-  const workspace = capabilityWorkspaceFrom(searchParams.toString());
-  const panelId = capabilityPanelFrom(searchParams.toString());
-  const lens = capabilityLensFrom(searchParams.toString()) as ExecutiveLens;
+  // Old links to the executive map (?workspace=executive, ?cap=, ?lens=) now live in Views › Capability map.
+  const legacyRedirect = legacyExecutiveMapRedirect(basePath, search);
+  useEffect(() => {
+    if (legacyRedirect) router.replace(legacyRedirect);
+  }, [legacyRedirect, router]);
   const pushMap = (query: CapabilityMapQuery) => router.push(capabilityMapHref(basePath, query));
   const mapQuery = (overrides: CapabilityMapQuery = {}): CapabilityMapQuery => ({
-    workspace,
     domain: focusDomainId,
-    cap: workspace === "executive" ? panelId : null,
-    view: workspace === "architect" && view === "list" ? "list" : undefined,
-    lens: workspace === "executive" ? lens : undefined,
+    view: view === "list" ? "list" : undefined,
     ...overrides,
   });
-  const openCapability = (id: string) => router.push(capabilityOpenPath(basePath, id, objects));
-  const openDomain = (id: string) => pushMap(mapQuery({ domain: id, cap: null }));
-  const openCapPanel = (id: string, domainId: string | null) =>
-    pushMap(mapQuery({ workspace: "executive", domain: focusDomainId || domainId, cap: id }));
-  const closePanel = () => pushMap(mapQuery({ cap: null }));
-  const clearDomainFocus = () => pushMap(mapQuery({ domain: null, cap: null }));
-  const setWorkspace = (next: "executive" | "architect") =>
-    pushMap(mapQuery({ workspace: next, cap: next === "executive" ? panelId : null, view: next === "architect" && view === "list" ? "list" : undefined, lens: next === "executive" ? lens : undefined }));
+  const openCapability = (id: string) =>
+    router.push(capabilityOpenPath(basePath, id, objects, { from: "model", domain: focusDomainId, view }));
+  const openDomain = (id: string) => pushMap(mapQuery({ domain: id }));
+  const clearDomainFocus = () => pushMap(mapQuery({ domain: null }));
   const refreshMap = () => {
     void queryClient.invalidateQueries({ queryKey: ["capability-map", orgSlug, workspaceSlug] });
     void queryClient.invalidateQueries({ queryKey: ["capability-map-status", orgSlug, workspaceSlug] });
@@ -156,6 +151,8 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   // Empty-map interview lives in mode "none"; hide the page-top error so it only appears under the form.
   const interviewVisible = mode === "interview" || (empty && mode === "none" && canCreate);
 
+  if (legacyRedirect) return null;
+
   return (
     <div ref={rootRef} className="px-6 py-5" data-testid="capabilities-section">
       {structure.dialogs}
@@ -163,52 +160,27 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         <div>
           <p className="text-[11px] font-semibold tracking-[0.14em] text-[#8b90a0]">WHAT THE BUSINESS DOES</p>
           <h1 className="text-[22px] font-semibold text-[#1c2230]">
-            Capability map <span className="text-[14px] font-normal text-[#8b90a0]" data-testid="capability-map-count">{l2Count}</span>
+            Capabilities <span className="text-[14px] font-normal text-[#8b90a0]" data-testid="capability-map-count">{l2Count}</span>
           </h1>
-          {workspace === "executive" && !empty && !focused ? (
-            <p className="mt-0.5 text-[13.5px] text-[#6b7289]">How well the estate supports each part of the business</p>
+          {!empty && !focused ? (
+            <p className="mt-0.5 text-[13.5px] text-[#6b7289]">Domains, capabilities, activities and the apps that support them</p>
           ) : null}
         </div>
         {!empty && !focused && (
-          <div className="flex items-center gap-2">
-            <div className="flex rounded-lg bg-[#f3f4f8] p-0.5 text-[12.5px]" role="tablist" aria-label="Capability workspace">
-              {([
-                ["executive", "Executive view"],
-                ["architect", "Architect workspace"],
-              ] as const).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={workspace === id}
-                  data-testid={`capability-workspace-${id}`}
-                  onClick={() => setWorkspace(id)}
-                  className={cn("rounded-md px-2.5 py-1", workspace === id ? "bg-white font-semibold text-[#1c2230] shadow-sm" : "text-[#4b5163]")}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {workspace === "architect" ? (
-              <div className="flex rounded-lg border border-[#e6e8ee] p-0.5 text-[12px]" role="tablist" aria-label="Capability view">
-                {(["map", "list"] as const).map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    role="tab"
-                    aria-selected={view === item}
-                    data-testid={`capability-view-${item}`}
-                    onClick={() => {
-                      setView(item);
-                      pushMap(mapQuery({ view: item }));
-                    }}
-                    className={cn("rounded-md px-2.5 py-1", view === item ? "bg-[#ece9ff] font-semibold text-[#3f35b5]" : "text-[#4b5163]")}
-                  >
-                    {item === "map" ? "Map" : "List"}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+          <div className="flex rounded-lg border border-[#e6e8ee] p-0.5 text-[12px]" role="tablist" aria-label="Capability view">
+            {(["map", "list"] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                aria-selected={view === item}
+                data-testid={`capability-view-${item}`}
+                onClick={() => pushMap(mapQuery({ view: item }))}
+                className={cn("rounded-md px-2.5 py-1", view === item ? "bg-[#ece9ff] font-semibold text-[#3f35b5]" : "text-[#4b5163]")}
+              >
+                {item === "map" ? "Map" : "List"}
+              </button>
+            ))}
           </div>
         )}
         {canCreate && !focused && (
@@ -309,28 +281,17 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
           ) : (
             <strong className="font-semibold text-[#1c2230]">All domains</strong>
           )}
+          <Link
+            href={executiveMapHref(basePath, { domain: focusDomainId })}
+            data-testid="capabilities-executive-view"
+            className="ml-auto text-[12.5px] text-[#6b7289] hover:text-[#4a43c9]"
+          >
+            Executive view ↗
+          </Link>
         </div>
       )}
 
-      {rows.length > 0 && workspace === "executive" && !focused && (
-        <div data-testid="capability-map-view">
-          <CapabilityExecutiveView
-            objects={objects}
-            edges={edges}
-            rows={catalogRows}
-            basePath={basePath}
-            focusDomainId={focusDomainId}
-            selectedId={panelId}
-            lens={lens}
-            onLens={(next) => pushMap(mapQuery({ lens: next }))}
-            onOpenCap={openCapPanel}
-            onOpenDomain={openDomain}
-            onClosePanel={closePanel}
-          />
-        </div>
-      )}
-
-      {rows.length > 0 && workspace === "architect" && view === "map" && !focused && (
+      {rows.length > 0 && view === "map" && !focused && (
         <div data-testid="capability-map-view">
           <CapabilityHeatMap
             objects={objects}
@@ -344,7 +305,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         </div>
       )}
 
-      {rows.length > 0 && workspace === "architect" && view === "list" && !focused && (
+      {rows.length > 0 && view === "list" && !focused && (
         <>
           <div className="mb-2 flex items-center gap-3 text-[12px]">
             {gaps > 0 ? (

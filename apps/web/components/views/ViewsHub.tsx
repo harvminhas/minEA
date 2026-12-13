@@ -2,12 +2,13 @@
 
 import { useMemo } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, CalendarClock, Cloud, Copy, KeyRound, HelpCircle, Monitor, Server, Sparkles, UserX, Waypoints } from "lucide-react";
+import { AlertTriangle, ArrowRight, CalendarClock, LayoutGrid, Cloud, Copy, KeyRound, HelpCircle, Monitor, Server, Sparkles, UserX, Waypoints } from "lucide-react";
 import { useTenancy } from "@/lib/tenancy";
 import { modelPath, reportPath, viewsImpactPath, type ModelSection } from "@/lib/mvp-paths";
 import { useModelCatalog } from "@/lib/use-model-catalog";
 import { useImpactGraph } from "@/lib/impact/use-impact-graph";
 import { withFromViews } from "@/lib/views-hub/routes";
+import { executiveMapPath } from "@/lib/capability-detail";
 import { attentionCount, viewsHub, type HubCard, type HubTone } from "@/lib/views-hub/hub";
 
 const ACCENT: Record<HubTone, string> = {
@@ -23,6 +24,7 @@ const PILL: Record<HubTone, string> = {
   empty: "bg-[#f3f4f8] text-[#6b7289]",
 };
 const ICON: Record<HubCard["id"], React.ReactNode> = {
+  capmap: <LayoutGrid size={16} />,
   ai: <Sparkles size={16} />,
   spof: <Waypoints size={16} />,
   owners: <UserX size={16} />,
@@ -53,6 +55,7 @@ export function ViewsHub() {
     const open = card.open;
     if (open.kind === "report") return withFromViews(reportPath(basePath, open.reportId));
     if (open.kind === "model") return modelPath(basePath, open.section as ModelSection);
+    if (open.kind === "capmap") return executiveMapPath(basePath);
     return viewsImpactPath(basePath, open.sel);
   };
 
@@ -131,6 +134,10 @@ function MiniList({ rows }: { rows: { name: string; tag: string; tone?: "red" | 
 
 function Preview({ card }: { card: HubCard }) {
   switch (card.id) {
+    case "capmap":
+      return card.preview.length ? (
+        <MiniList rows={card.preview.map((domain) => ({ name: domain.name, tag: `${domain.covered} of ${domain.total}`, tone: domain.covered < domain.total ? "amber" : undefined }))} />
+      ) : null;
     case "ai": {
       const p = card.preview;
       if (card.tone === "empty") return null;

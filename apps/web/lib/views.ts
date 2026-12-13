@@ -179,9 +179,9 @@ export function isViewsModePath(pathname: string): boolean {
   return isViewsAreaPath(pathname) && !isModelLayoutViewPath(pathname);
 }
 
-/** The Views hub (/views) and the impact view (/views/impact) use the workspace shell, not the old views sidebar. */
+/** The Views hub (/views), impact (/views/impact) and capability map (/views/capability-map) use the workspace shell, not the old views sidebar. */
 export function isEstateViewsPath(pathname: string): boolean {
-  return /\/workspaces\/[^/]+\/views(\/impact)?\/?$/.test(pathname);
+  return /\/workspaces\/[^/]+\/views(\/impact|\/capability-map)?\/?$/.test(pathname);
 }
 
 /** Resolve a view id from a workspace pathname, if the URL is a view route. */

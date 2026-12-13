@@ -7,12 +7,36 @@ import type { ObjectType } from "@minea/types";
 import { isActivity, parseLinkFitness, type FitnessKind, type TreeNode } from "@/lib/capability-tree";
 import { modelItemPath, modelPath } from "@/lib/mvp-paths";
 
-export type CapabilityDetailQuery = {
+export type ExecutiveLensName = "posture" | "spend" | "risk" | "coverage";
+
+/**
+ * Where a capability page was opened from, so its back link returns there.
+ * "model": Model › Capabilities (keeps domain focus and List view).
+ * "views": Views › Capability map (keeps domain focus, open side panel and lens).
+ */
+export type CapabilityOrigin = {
+  from?: "model" | "views" | null;
+  domain?: string | null;
+  view?: "map" | "list" | null;
+  cap?: string | null;
+  lens?: ExecutiveLensName | null;
+};
+
+export type CapabilityDetailQuery = CapabilityOrigin & {
   activity?: string | null;
   tab?: string | null;
   details?: string | null;
   focus?: string | null;
 };
+
+function setOrigin(params: URLSearchParams, origin: CapabilityOrigin): void {
+  if (origin.from !== "model" && origin.from !== "views") return;
+  params.set("from", origin.from);
+  if (origin.domain && origin.domain !== "no-domain") params.set("domain", origin.domain);
+  if (origin.from === "model" && origin.view === "list") params.set("view", "list");
+  if (origin.from === "views" && origin.cap) params.set("cap", origin.cap);
+  if (origin.from === "views" && origin.lens && origin.lens !== "posture") params.set("lens", origin.lens);
+}
 
 export function capabilityDetailPath(
   basePath: string,
@@ -25,29 +49,38 @@ export function capabilityDetailPath(
   if (opts.tab) params.set("tab", opts.tab);
   if (opts.details) params.set("details", opts.details);
   if (opts.focus) params.set("focus", opts.focus);
+  setOrigin(params, opts);
   const query = params.toString();
   return query ? `${path}?${query}` : path;
+}
+
+/** Read the origin a detail page was opened with (see capabilityDetailPath). */
+export function capabilityOriginFrom(search: string): CapabilityOrigin {
+  const params = new URLSearchParams(search);
+  const from = params.get("from");
+  if (from !== "model" && from !== "views") return {};
+  const domain = params.get("domain")?.trim() || null;
+  if (from === "model") return { from, domain, view: params.get("view") === "list" ? "list" : null };
+  const lens = capabilityLensFrom(search);
+  return { from, domain, cap: capabilityPanelFrom(search), lens: lens === "posture" ? null : lens };
 }
 
 export function capabilityMapPath(basePath: string): string {
   return modelPath(basePath, "capabilities");
 }
 
-export type MapWorkspace = "executive" | "architect";
-
-export type ExecutiveLensName = "posture" | "spend" | "risk" | "coverage";
-
+/** Model › Capabilities: the editing map (heat map or list). */
 export type CapabilityMapQuery = {
-  workspace?: MapWorkspace | null;
   domain?: string | null;
-  cap?: string | null;
   view?: "map" | "list" | null;
-  lens?: ExecutiveLensName | null;
 };
 
-export function capabilityWorkspaceFrom(search: string): MapWorkspace {
-  return new URLSearchParams(search).get("workspace") === "architect" ? "architect" : "executive";
-}
+/** Views › Capability map: the executive map. */
+export type ExecutiveMapQuery = {
+  domain?: string | null;
+  cap?: string | null;
+  lens?: ExecutiveLensName | null;
+};
 
 export function capabilityPanelFrom(search: string): string | null {
   const id = new URLSearchParams(search).get("cap")?.trim() ?? "";
@@ -61,32 +94,69 @@ export function capabilityLensFrom(search: string): ExecutiveLensName {
 
 export function capabilityMapHref(basePath: string, query: CapabilityMapQuery = {}): string {
   const params = new URLSearchParams();
-  if (query.workspace === "architect") params.set("workspace", "architect");
   if (query.domain && query.domain !== "no-domain") params.set("domain", query.domain);
-  if (query.cap) params.set("cap", query.cap);
   if (query.view === "list") params.set("view", "list");
-  if (query.workspace !== "architect" && query.lens && query.lens !== "posture") params.set("lens", query.lens);
   const suffix = params.toString();
   return suffix ? `${capabilityMapPath(basePath)}?${suffix}` : capabilityMapPath(basePath);
 }
 
+export function executiveMapPath(basePath: string): string {
+  return `${basePath}/views/capability-map`;
+}
+
+export function executiveMapHref(basePath: string, query: ExecutiveMapQuery = {}): string {
+  const params = new URLSearchParams();
+  if (query.domain && query.domain !== "no-domain") params.set("domain", query.domain);
+  if (query.cap) params.set("cap", query.cap);
+  if (query.lens && query.lens !== "posture") params.set("lens", query.lens);
+  const suffix = params.toString();
+  return suffix ? `${executiveMapPath(basePath)}?${suffix}` : executiveMapPath(basePath);
+}
+
+/**
+ * Old Model › Capabilities links that meant the executive map (?workspace=executive, or the
+ * executive-only ?cap= / ?lens=) now open Views › Capability map with the same focus.
+ */
+export function legacyExecutiveMapRedirect(basePath: string, search: string): string | null {
+  const params = new URLSearchParams(search);
+  const workspace = params.get("workspace");
+  if (workspace === "architect") return null;
+  if (workspace !== "executive" && !params.get("cap") && !params.get("lens")) return null;
+  const lens = capabilityLensFrom(search);
+  return executiveMapHref(basePath, { domain: params.get("domain"), cap: capabilityPanelFrom(search), lens });
+}
+
+export type CapabilityBackLink = { href: string; label: string };
+
+/** "← Back to Executive view" when opened from Views, else "← Back to Capabilities" (Model). */
+export function capabilityBackLink(basePath: string, origin: CapabilityOrigin, fallbackDomain?: string | null): CapabilityBackLink {
+  if (origin.from === "views") {
+    return { href: executiveMapHref(basePath, origin), label: "Back to Executive view" };
+  }
+  if (origin.from === "model") {
+    return { href: capabilityMapHref(basePath, { domain: origin.domain, view: origin.view }), label: "Back to Capabilities" };
+  }
+  return { href: capabilityMapHref(basePath, { domain: fallbackDomain }), label: "Back to Capabilities" };
+}
+
 /** Heat map focused on one domain. The synthetic "No domain" group has no id to open. */
-export function capabilityDomainMapPath(basePath: string, domainId: string, workspace?: MapWorkspace | null): string {
-  return capabilityMapHref(basePath, { workspace, domain: domainId });
+export function capabilityDomainMapPath(basePath: string, domainId: string): string {
+  return capabilityMapHref(basePath, { domain: domainId });
 }
 
 export function capabilityOpenPath(
   basePath: string,
   id: string,
-  objects: Array<{ id: string; type: string; properties?: Record<string, unknown> | null }>
+  objects: Array<{ id: string; type: string; properties?: Record<string, unknown> | null }>,
+  origin: CapabilityOrigin = {}
 ): string {
   const object = objects.find((item) => item.id === id);
   if (object?.type === "business_domain") return capabilityDomainMapPath(basePath, object.id);
   if (object?.type === "capability" && isActivity(object.properties)) {
     const parentId = String(object.properties?.parent_id ?? "");
-    if (parentId) return capabilityDetailPath(basePath, parentId, { activity: object.id });
+    if (parentId) return capabilityDetailPath(basePath, parentId, { ...origin, activity: object.id });
   }
-  if (object?.type === "capability") return capabilityDetailPath(basePath, object.id);
+  if (object?.type === "capability") return capabilityDetailPath(basePath, object.id, origin);
   return modelItemPath(basePath, "capabilities", id);
 }
 

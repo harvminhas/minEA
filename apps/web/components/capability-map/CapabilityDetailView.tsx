@@ -51,6 +51,8 @@ export type CapabilityDetailViewProps = {
   domainName: string;
   theme?: { accent: string; tint: string; ink: string; icon: string };
   backHref: string;
+  /** "Back to Capabilities" (Model) or "Back to Executive view" (opened from Views). */
+  backLabel?: string;
   allDomainsHref?: string;
   domainHref?: string | null;
   parentHref?: string;
@@ -101,6 +103,7 @@ export function CapabilityDetailView({
   domainName,
   theme = themeForDomain({ name: domainName }),
   backHref,
+  backLabel = "Back to Capabilities",
   allDomainsHref,
   domainHref,
   parentHref,
@@ -160,13 +163,14 @@ export function CapabilityDetailView({
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-semibold tracking-[0.14em] text-[#8b90a0]">WHAT THE BUSINESS DOES</p>
-          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1c2230]">Capability map</h1>
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#1c2230]">Capabilities</h1>
         </div>
         <Link
           href={backHref}
+          data-testid="capability-detail-back"
           className="inline-flex h-8 items-center rounded-md border border-[#e6e8ee] bg-white px-3 text-[12.5px] font-medium text-[#4b5163]"
         >
-          Back to map
+          ← {backLabel}
         </Link>
       </div>
 

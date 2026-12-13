@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { BackToViews } from "@/components/views/BackToViews";
+import { ViewsPillBar } from "@/components/views/ViewsPillBar";
 import { cameFromViews } from "@/lib/views-hub/routes";
 import { ACTS_AS_LABEL, AI_JOBS, type AiFeatureStatus, type MinEAObject } from "@minea/types";
 import { useAuth } from "@/lib/auth-context";
@@ -110,12 +111,13 @@ export function AiLandscapeReport() {
   const header = (
     <>
       {fromViews ? (
-        <BackToViews />
+        <BackToViews className="mb-2" />
       ) : (
         <div className="mb-4 text-[13px] text-[#6b7289]">
           <Link href={reportsPath(basePath)} className="hover:text-[#1c2230]">← Reports</Link>
         </div>
       )}
+      {fromViews && <ViewsPillBar />}
       <h1 className="text-[22px] font-semibold text-[#1c2230]">AI landscape</h1>
       <p className="mb-4 text-[14px] text-[#6b7289]">Where does AI touch the business, and what can it see or change?</p>
     </>
