@@ -11,7 +11,7 @@ def _bag():
              criticality=None, catalog_vendor=catalog_vendor_for(index, "Adobe Photoshop"))
     props = {"hosting_model": "desktop", "is_custom_built": False, "governance_status": "sanctioned"}
     graph = WorkspaceGraph(records={"ps": ps}, edges=[], objects=[{"id": "ps", "type": "application", "name": ps.name, "properties": props}])
-    return ToolBag(graph=graph, seen_ids=set(), numbers=set())
+    return ToolBag(graph=graph, seen_ids=set())
 
 
 def test_catalogue_vendor_is_inferred_from_name_or_alias():

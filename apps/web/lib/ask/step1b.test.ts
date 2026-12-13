@@ -23,7 +23,7 @@ function stub(handler: AskAnswer["handler"], citations = 0): AskAnswer {
 const STEPS = [
   { id: "estate", status: "done" as const, label: "Read your estate: no applications or infrastructure recorded yet" },
   { id: "tool-1", status: "done" as const, label: "Grouped nothing by vendor: 0 vendors" },
-  { id: "check-1", status: "done" as const, label: "Checked every name and number against the lookups" },
+  { id: "check-1", status: "done" as const, label: "Checked the answer" },
 ];
 
 test("empty estate: no-owner and no-vendor say nothing is recorded, not 'every item has'", () => {

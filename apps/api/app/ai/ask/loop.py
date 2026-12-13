@@ -21,7 +21,6 @@ from app.ai.ask.ai_landscape import is_ai_question
 from app.ai.ask.graph import load_graph, load_graph_cached
 from app.ai.ask.context import build_context, log_size
 from app.ai.ask.timing import AskTiming
-from app.ai.ask.grounding import graph_numbers, harvest, is_grounded, ungrounded
 from app.ai.ask.steps import checking_step, estate_step, same_step, step, tool_step
 from app.ai.ask.tools import ToolBag, run_tool, tool_specs
 from app.ai.gemini_client import build_gemini_tools, get_client, is_configured, model_name, thinking_config as model_thinking_config
@@ -50,20 +49,6 @@ def thinking_config(name: str) -> dict:
     return model_thinking_config(name, THINKING_BUDGET)
 # finish reasons that mean the reply was cut or withheld, not a normal stop
 _BLOCKED = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "LANGUAGE"}
-WORDS = {
-    "one": "1",
-    "two": "2",
-    "three": "3",
-    "four": "4",
-    "five": "5",
-    "six": "6",
-    "seven": "7",
-    "eight": "8",
-    "nine": "9",
-    "ten": "10",
-    "twenty": "20",
-}
-
 def _load_strategy() -> dict:
     path = Path(__file__).with_name("answer_strategies.json")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -207,17 +192,6 @@ def partial_headline(text: str) -> str | None:
         return None
     value = " ".join(str(value).split())
     return value[:160] or None
-
-
-def headline_grounded(headline: str, bag: "ToolBag", question: str) -> bool:
-    """Early headline check: every number must already be grounded by the workspace or the question.
-    (The final answer is checked in full; a headline that needs item_ids to ground waits for it.)"""
-    allowed = set(bag.numbers)
-    for token in re.findall(r"\d[\d,]*(?:\.\d+)?", question):
-        allowed.add(_normalize_number(token))
-    if ungrounded(headline, allowed):
-        return False
-    return not any(word != "one" and re.search(rf"\b{word}\b", headline, re.I) and not is_grounded(str(n), allowed) for word, n in WORDS.items())
 
 
 async def _streamed_reply(models: Any, contents: list, config: Any, queue: "asyncio.Queue") -> Any:
@@ -367,14 +341,12 @@ def _schema() -> types.Schema:
 ANSWER_SCHEMA = _schema()
 
 
-def _normalize_number(token: str) -> str:
-    return token.replace("$", "").replace(",", "").replace("%", "").strip()
-
-
 def repair_answer(answer: dict, bag: ToolBag) -> list[str]:
     """Fix structural slips in place, without another model call. Returns what was fixed (for timing).
 
+    - citations or evidence given as something other than a list are treated as empty
     - citations whose id is not in the workspace are dropped (with their [n] markers)
+    - item_ids that are not in the workspace are dropped (the table is built from the rest)
     - [n] markers with no citation are removed from the text
     - evidence citation ids missing from citations are added when they are workspace items, else dropped
     - fix actions and gaps that point nowhere are dropped
@@ -385,7 +357,11 @@ def repair_answer(answer: dict, bag: ToolBag) -> list[str]:
     if citations is None:
         citations = answer["citations"] = []
     if not isinstance(citations, list):
-        return notes
+        notes.append("citations was not a list; ignored")
+        citations = answer["citations"] = []
+    if "evidence" in answer and answer["evidence"] is not None and not isinstance(answer["evidence"], list):
+        notes.append("evidence was not a list; ignored")
+        answer["evidence"] = []
     kept, dropped_n = [], set()
     for item in citations:
         rid = str(item.get("record_id")) if isinstance(item, dict) else ""
@@ -441,6 +417,12 @@ def repair_answer(answer: dict, bag: ToolBag) -> list[str]:
         if len(good) != len(gaps):
             notes.append(f"dropped {len(gaps) - len(good)} gap(s) with unknown ids")
         answer["gaps"] = good
+    item_ids = answer.get("item_ids")
+    if isinstance(item_ids, list):
+        known = [i for i in item_ids if str(i) in bag.graph.records]
+        if len(known) != len(item_ids):
+            notes.append(f"dropped {len(item_ids) - len(known)} item id(s) not in the workspace")
+        answer["item_ids"] = known
     return notes
 
 
@@ -454,12 +436,13 @@ def problem_detail(problem: str, answer: dict | None, bag: ToolBag, text: str, f
         return "inferred verdict with no evidence"
     if problem in {"citations_not_a_list", "evidence_not_a_list"}:
         return f"{problem.split('_')[0]} is not a list"
-    if problem == "vendor_count" and bag.vendor_groups is not None:
-        return f"vendor count differs from the {len(bag.vendor_groups)} vendors looked up"
     return problem.replace("_", " ")
 
 
-def _validate(answer: dict, bag: ToolBag, question: str) -> str | None:
+def _validate(answer: dict, bag: ToolBag) -> str | None:
+    """Structural checks only. Numbers and names in the answer are not checked: the AI's answer is
+    shown with a disclaimer. Ids that aren't in the workspace are dropped by repair_answer first, so
+    a problem here is a shape slip; it gets one correction, and after that the answer is still shown."""
     markdown = str(answer.get("answer_markdown") or "")
     citations = answer.get("citations") or []
     if not isinstance(citations, list):
@@ -469,11 +452,7 @@ def _validate(answer: dict, bag: ToolBag, question: str) -> str | None:
     for marker in markers:
         if marker not in cited:
             return "marker_without_citation"
-    cited_ids = set()
-    for item in citations:
-        if not isinstance(item, dict) or str(item.get("record_id")) not in bag.seen_ids:
-            return "unknown_record"
-        cited_ids.add(str(item.get("record_id")))
+    cited_ids = {str(item.get("record_id")) for item in citations if isinstance(item, dict)}
     verdict = answer.get("verdict") if isinstance(answer.get("verdict"), dict) else {}
     evidence = answer.get("evidence") or []
     if not isinstance(evidence, list):
@@ -486,132 +465,6 @@ def _validate(answer: dict, bag: ToolBag, question: str) -> str | None:
         for record_id in item.get("citation_ids") or []:
             if str(record_id) not in cited_ids:
                 return "evidence_citation"
-    for fix in answer.get("fix_actions") or []:
-        if not isinstance(fix, dict) or str(fix.get("record_id")) not in cited_ids:
-            return "uncited_fix_action"
-        if fix.get("field") not in {"criticality", "owner"}:
-            return "uncited_fix_action"
-    for gap in answer.get("gaps") or []:
-        if isinstance(gap, dict) and str(gap.get("record_id")) not in bag.seen_ids:
-            return "unknown_gap"
-    allowed = set(bag.numbers)
-    picked = [bag.graph.get(str(i)) for i in (answer.get("item_ids") or []) if isinstance(answer.get("item_ids"), list)]
-    picked = [r for r in picked if r is not None]
-    if picked:  # "3 items", "2 Applications and 1 Tool", their total cost
-        harvest([{"kind": r.type_label(), "vendor": r.vendor, "owner": r.owner_team, "annual_cost": r.annual} for r in picked], allowed)
-    for token in re.findall(r"\d[\d,]*(?:\.\d+)?", question):
-        allowed.add(_normalize_number(token))
-    body = re.sub(r"\[\d+\]", "", markdown)
-    for item in evidence:
-        if isinstance(item, dict):
-            body += " " + str(item.get("text") or "")
-    if verdict.get("text"):
-        body += " " + str(verdict.get("text"))
-    if answer.get("headline"):
-        body += " " + str(answer.get("headline"))
-    if ungrounded(body, allowed):
-        return "ungrounded_number"
-    for word, number in WORDS.items():
-        if word == "one":
-            continue
-        if re.search(rf"\b{word}\b", body, re.I) and not is_grounded(str(number), allowed):
-            return "ungrounded_number"
-    vendor_problem = _vendor_count_problem(body, bag)
-    if vendor_problem:
-        return vendor_problem
-    # follow_ups are optional: the screen no longer shows the model's free-text follow-ups.
-    return None
-
-
-_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
-
-
-def _allowed(bag: ToolBag, question: str) -> set[str]:
-    allowed = set(bag.numbers)
-    harvest(question, allowed)
-    return allowed
-
-
-def soften_numbers(answer: dict, bag: ToolBag, question: str) -> tuple[dict | None, list[str]]:
-    """After a failed correction, drop only the sentences with an ungrounded number.
-
-    The rest of the answer (checked names, citations, the table from tool data) still shows. Returns
-    (None, []) when nothing usable is left or another check still fails.
-    """
-    allowed = _allowed(bag, question)
-    dropped: list[str] = []
-
-    def clean(text: str) -> str:
-        kept = []
-        for line in re.split(r"(\n)", text):
-            if line == "\n":
-                kept.append(line)
-                continue
-            parts = re.split(r"(?<=[.!?])\s+", line)
-            good = []
-            for part in parts:
-                bad = ungrounded(re.sub(r"\[\d+\]", "", part), allowed)
-                if bad:
-                    dropped.extend(bad)
-                else:
-                    good.append(part)
-            kept.append(" ".join(good))
-        return re.sub(r"\n{3,}", "\n\n", "".join(kept)).strip()
-
-    out = dict(answer)
-    out["answer_markdown"] = clean(str(answer.get("answer_markdown") or ""))
-    if answer.get("headline"):
-        out["headline"] = clean(str(answer["headline"]))
-    verdict = answer.get("verdict") if isinstance(answer.get("verdict"), dict) else None
-    if verdict and verdict.get("text"):
-        out["verdict"] = {**verdict, "text": clean(str(verdict["text"]))}
-    if isinstance(answer.get("evidence"), list):
-        out["evidence"] = [
-            {**item, "text": clean(str(item.get("text") or ""))} for item in answer["evidence"] if isinstance(item, dict)
-        ]
-        out["evidence"] = [item for item in out["evidence"] if item["text"]]
-    if not out["answer_markdown"]:
-        if not bag.vendor_groups and not bag.renewal_rows:
-            return None, []
-        out["answer_markdown"] = "Here is what the lookups returned."  # the table below is from tool data
-    # Markers in removed sentences may leave citations unused; that's fine. Anything else must pass.
-    if _validate(out, bag, question):
-        return None, []
-    return out, dropped
-
-
-logger = logging.getLogger(__name__)
-_WITH_COST_TAIL = re.compile(r"^\s*(?:that\s+|which\s+)?(?:with|have|has|carry|charge|bill)\s+(?:a\s+|an\s+|any\s+)?(?:recorded\s+|annual\s+)?(?:cost|spend|price|charge)", re.I)
-_NO_COST_TAIL = re.compile(r"^\s*(?:that\s+)?(?:with\s+no|have\s+no|has\s+no|without(?:\s+a)?)\s+(?:recorded\s+|annual\s+)?(?:cost|spend)", re.I)
-_SHARE_LEAD = re.compile(r"(?:\btop|goes to|go to|largest|biggest|first)\s*$", re.I)
-
-
-def _vendor_count_problem(body: str, bag: ToolBag) -> str | None:
-    """After a vendor grouping, "N vendors" must be the full count, which is also the table's rows.
-
-    A share phrase ("the top three vendors", "99% goes to three vendors") may name fewer.
-    """
-    if bag.vendor_groups is None:
-        return None
-    total = len(bag.vendor_groups)
-    word_pattern = "|".join(WORDS)
-    for match in re.finditer(rf"\b(\d+|{word_pattern})\s+(?:named\s+|different\s+|distinct\s+)?vendors?\b", body, re.I):
-        raw = match.group(1).lower()
-        n = int(WORDS.get(raw, raw)) if (raw.isdigit() or raw in WORDS) else None
-        if n is None or n == total:
-            continue
-        lead = body[max(0, match.start() - 14) : match.start()]
-        if n < total and _SHARE_LEAD.search(lead):
-            continue
-        # "4 vendors with a cost" / "2 with no cost recorded" are true sub-counts, not the vendor count.
-        tail = body[match.end() : match.end() + 30].lower()
-        with_cost = sum(1 for group in bag.vendor_groups if group.get("annual_cost"))
-        if n == with_cost and _WITH_COST_TAIL.match(tail):
-            continue
-        if n == total - with_cost and _NO_COST_TAIL.match(tail):
-            continue
-        logger.info("ask check: vendor_count said %s, vendor_count is %s", n, total)
-        return "vendor_count"
     return None
 
 
@@ -654,7 +507,6 @@ def conversation_prompt(question: str, context: list[dict], graph) -> tuple[str,
     return "\n".join(lines), earlier
 
 
-_UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 _SECRETISH = re.compile(r"(AIza[0-9A-Za-z_\-]{10,}|key=[^&\s]+|sk_[a-z]+_[0-9A-Za-z]+|Bearer\s+\S+)")
 
 
@@ -761,9 +613,7 @@ async def run_ask_inner(
         timing.add("workspace", tick() - loaded)
     built = tick()
     estate = estate_step(graph)
-    bag = ToolBag(graph=graph, seen_ids=set(), numbers=set())
-    graph_numbers(graph, bag.numbers)  # the counts the estate step shows
-    harvest([turn for turn in (context or []) if isinstance(turn, dict)], bag.numbers)  # earlier answers
+    bag = ToolBag(graph=graph, seen_ids=set())
     tools_used: list[str] = []
     ai_question = is_ai_question(question)
     prompt, earlier = conversation_prompt(question, context or [], graph)
@@ -778,7 +628,6 @@ async def run_ask_inner(
     log_size(workspace, len(graph.records))
     prompt = f"{workspace}\n\n{prompt}"
     bag.seen_ids.update(graph.records)  # every item is in the context, so any can be cited
-    harvest(_UUID.sub(" ", workspace), bag.numbers)  # numbers the context shows (costs, licences, team counts)
     timing.context_chars = len(prompt)
     timing.add("context", tick() - built)
     yield {"event": "step", "data": {**estate, "label": f"{estate['label']} (all of it sent to the AI)"}}
@@ -830,8 +679,8 @@ async def run_ask_inner(
             call_tick = tick()
             models = get_client().aio.models
             if stream_headline and not headline_sent and hasattr(models, "generate_content_stream"):
-                # Streamed reply: the headline (first JSON key) goes to the screen as soon as it is complete
-                # and its numbers pass the check; the full reply is still checked before the final.
+                # Streamed reply: the headline (first JSON key) goes to the screen as soon as it is complete;
+                # the full reply is still checked for shape before the final.
                 queue: asyncio.Queue = asyncio.Queue()
                 task = asyncio.ensure_future(asyncio.wait_for(_streamed_reply(models, contents, config, queue), timeout=min(CALL_TIMEOUT_SECONDS, remaining)))
                 try:
@@ -844,7 +693,7 @@ async def run_ask_inner(
                         while not queue.empty():
                             pending_headlines.append(queue.get_nowait())
                         for headline in pending_headlines:
-                            if not headline_sent and headline_grounded(headline, bag, question):
+                            if not headline_sent and headline:
                                 headline_sent = True
                                 timing.add("headline", tick() - timing.started)
                                 yield {"event": "headline", "data": {"text": headline}}
@@ -905,11 +754,11 @@ async def run_ask_inner(
                     config = tools_config
                     continue
                 checking = tick()
-                problem = _validate(parsed, bag, question)
+                problem = _validate(parsed, bag)
                 timing.add("check", tick() - checking)
-                # Numbers: soften now (drop the offending sentences), no second model call.
-                # Only structural problems (not JSON, unknown ids...) still get one correction.
-                if problem and not corrected and problem != "ungrounded_number":
+                # Numbers and names are not checked. A structural (shape) problem gets one correction;
+                # if it is still there afterwards, the answer is shown anyway, never thrown away.
+                if problem and not corrected:
                     corrected = True
                     correcting = True
                     next_why = f"correction: {problem_detail(problem, parsed, bag, text, finish)}"
@@ -925,7 +774,6 @@ async def run_ask_inner(
                                 types.Part.from_text(
                                     text=(
                                         f"That answer failed the check ({problem}). "
-                                        + ("Say the vendor count as vendor_count (every named vendor, with or without a cost). " if problem == "vendor_count" else "")
                                         + "Reply with corrected JSON only. Use only items and numbers from the lookups. Name each item by its type_label. Never say record."
                                     )
                                 )
@@ -933,21 +781,8 @@ async def run_ask_inner(
                         )
                     )
                     continue
-                if problem == "ungrounded_number" and parsed:
-                    checking = tick()
-                    softened, dropped = soften_numbers(parsed, bag, question)
-                    timing.add("check", tick() - checking)
-                    if softened is not None:
-                        log.warning("ask softened answer: dropped %s ungrounded number(s): %s", len(dropped), ", ".join(dropped)[:200])
-                        checks += 1
-                        yield {"event": "step", "data": step(f"softened-{checks}", f"Checked the answer against the lookups: left out {len(dropped)} number(s) the lookups didn't return", status="done")}
-                        yield {"event": "final", "data": _present(softened, bag, tools_used, ai_question)}
-                        return
-                if problem or not parsed:
-                    # Never echo the unchecked reply (it must not reach the screen); its size is enough.
-                    for event in give_up(problem or "not_json", f"{problem or 'not_json'} after a correction; {finish_detail}; reply {len(text)} chars"):
-                        yield event
-                    return
+                if problem:
+                    log.info("ask showed answer with a structural slip after a correction: %s", problem)
                 checks += 1
                 yield {"event": "step", "data": checking_step(None, checks)}
                 yield {"event": "final", "data": _present(parsed, bag, tools_used, ai_question)}
@@ -968,7 +803,6 @@ async def run_ask_inner(
                 try:
                     raw = run_tool(bag, name, args) if ai_question or name != "ai_landscape" else NOT_AI
                     result = json.loads(json.dumps(raw, default=str))
-                    harvest(result, bag.numbers)  # values, list lengths, sums, counts per kind
                 except Exception as exc:  # a broken lookup goes back to the model as an error, not a crash
                     detail = error_detail(exc)
                     log.exception("ask tool failed: %s(%s): %s", name, json.dumps(args, default=str)[:300], detail)

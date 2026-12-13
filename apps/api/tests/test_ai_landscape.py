@@ -48,7 +48,7 @@ def _graph(objects=None, relationships=None) -> WorkspaceGraph:
 
 
 def _bag(graph: WorkspaceGraph | None = None) -> ToolBag:
-    return ToolBag(graph=graph or _graph(), seen_ids=set(), numbers=set())
+    return ToolBag(graph=graph or _graph(), seen_ids=set())
 
 
 def test_the_fixture_gives_the_same_output_as_typescript():
@@ -74,7 +74,7 @@ def test_f6_titles_carry_the_group_size():
     assert flag["why"] == "Copilot, Copilot Chat, Sidekick all do writing help."
 
 
-def test_ai_landscape_lookup_returns_counts_flags_spend_and_notes_ids_and_numbers():
+def test_ai_landscape_lookup_returns_counts_flags_spend_and_notes_ids():
     bag = _bag()
     result = run_tool(bag, "ai_landscape", {})
     assert result["counts"] == {
@@ -98,7 +98,6 @@ def test_ai_landscape_lookup_returns_counts_flags_spend_and_notes_ids_and_number
     assert f3 == [{"flag": "F3", "severity": "high", "title": "Agent has no owner", "why": "Nobody is named as its owner.", "items": ["Invoice Reader"], "record_ids": ["agent-invoice"]}]
     assert {"app-m365", "agent-invoice", "agent-sales", "model-claude", "plat-copilot-studio"} <= bag.seen_ids
     assert "app-m365:m365-copilot" not in bag.seen_ids
-    assert {"14", "9", "4", "16980", "16,980", "12,900", "25"} <= bag.numbers
 
 
 def test_group_and_flag_narrow_the_lists_but_not_the_counts():
@@ -109,7 +108,7 @@ def test_group_and_flag_narrow_the_lists_but_not_the_counts():
     assert result["counts"]["flags"] == 14
 
 
-def test_an_answer_built_from_the_lookup_passes_the_validator_and_a_made_up_number_fails():
+def test_an_answer_built_from_the_lookup_passes_the_validator():
     bag = _bag()
     run_tool(bag, "ai_landscape", {})
     answer = {
@@ -121,9 +120,7 @@ def test_an_answer_built_from_the_lookup_passes_the_validator_and_a_made_up_numb
         ],
         "follow_ups": ["Which agents have no owner?"],
     }
-    assert _validate(answer, bag, "What AI do we use and what can it touch?") is None
-    made_up = {**answer, "answer_markdown": answer["answer_markdown"].replace("$16,980", "$17,500")}
-    assert _validate(made_up, bag, "What AI do we use and what can it touch?") == "ungrounded_number"
+    assert _validate(answer, bag) is None
 
 
 def test_agents_and_ai_models_are_searchable_with_their_type_labels():
@@ -132,20 +129,6 @@ def test_agents_and_ai_models_are_searchable_with_their_type_labels():
     assert found["matches"][0]["id"] == "agent-invoice"
     assert found["matches"][0]["type_label"] == "AI Agent"
     assert search_records(bag, {"text": "claude"})["matches"][0]["type_label"] == "AI Model"
-
-
-def test_digits_in_a_found_name_are_grounded_for_any_lookup():
-    bag = _bag()
-    found = search_records(bag, {"text": "microsoft 365"})
-    assert found["matches"][0]["id"] == "app-m365"
-    answer = {
-        "answer_markdown": "Microsoft 365 is an Application [1].",
-        "intent": "lookup",
-        "citations": [{"n": 1, "record_id": "app-m365", "relationship": "Application"}],
-        "follow_ups": ["What depends on Microsoft 365?"],
-    }
-    assert _validate(answer, bag, "What is our office suite?") is None
-    assert _validate({**answer, "answer_markdown": "Microsoft 365 has 40 users [1]."}, bag, "What is our office suite?") == "ungrounded_number"
 
 
 def test_the_lookup_is_declared_for_the_model():

@@ -82,6 +82,8 @@ export type AskAnswer = {
   citations: AskCitation[];
   gaps: { text: string; fillHref: string }[];
   followUps: string[];
+  /** True when the AI wrote this answer (the card shows the AI disclaimer). */
+  fromAi?: boolean;
   verdict?: AskVerdict;
   evidence?: AskEvidence[];
   fixActions?: AskFixAction[];
@@ -230,6 +232,7 @@ export function answerFromModel(payload: AskModelPayload, rows: CatalogRow[], ba
     ? { headline: (payload.summary || payload.answer_text).replace(/\*\*/g, "").replace(/\s?\[\d+\]/g, "").replace(/\.$/, ""), how: "The AI looked this up in your workspace and found nothing it could cite, so it didn't guess." }
     : null;
   return {
+    fromAi: true,
     ...(records ? { records } : {}),
     ...(lean ? { lean } : {}),
     handler: handler === "impact" && aiAnswer ? "ai" : handler,

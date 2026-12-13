@@ -172,7 +172,7 @@ test("slim-schema AI answers always carry the timing line and Timing details (it
   const { AskSteps } = await import("../../components/mvp/AskSteps");
   const { LeanAnswer } = await import("../../components/mvp/AskScreen");
   const timing = { summary: "Took 1.4s: workspace 0.0s (cached) · AI 1 call 1.2s (9,000 in / 120 out / 0 thinking tokens)", calls: [{ s: 1.2, in: 9000, out: 120, think: 0, finish: "STOP", why: "first", streamed: true }], cache: { hit: true, why: "fingerprint unchanged" } };
-  const steps = [{ id: "estate", status: "done" as const, label: "Read your estate" }, { id: "check-1", status: "done" as const, label: "Checked every name and number" }];
+  const steps = [{ id: "estate", status: "done" as const, label: "Read your estate" }, { id: "check-1", status: "done" as const, label: "Checked the answer" }];
   // Exactly the slim schema: no intent, basis, evidence, fix_actions, gaps or follow_ups from the model.
   const slim = (extra: Record<string, unknown>) =>
     ({ source: "llm", fallback_reason: null, answer_text: "x", citations: [], gaps: [], follow_ups: [], tools_used: [], steps, timing, ...extra }) as never;

@@ -26,11 +26,11 @@ def _rec(record_id: str) -> Rec:
 
 def _bag() -> ToolBag:
     graph = WorkspaceGraph(records={"a": _rec("a"), "b": _rec("b")}, edges=[])
-    return ToolBag(graph=graph, seen_ids={"a", "b"}, numbers=set())
+    return ToolBag(graph=graph, seen_ids={"a", "b"}, )
 
 
 class AskStrategyValidationTest(unittest.TestCase):
-    def test_fix_action_for_an_uncited_record_is_rejected(self) -> None:
+    def test_fix_action_for_an_uncited_record_is_dropped_and_the_answer_kept(self) -> None:
         answer = {
             "answer_markdown": "Likely high",
             "citations": [{"n": 1, "record_id": "a", "relationship": "Evidence"}],
@@ -39,7 +39,11 @@ class AskStrategyValidationTest(unittest.TestCase):
             "evidence": [{"text": "A related item stops working.", "citation_ids": ["a"]}],
             "fix_actions": [{"record_id": "b", "field": "criticality", "suggested_value": "high"}],
         }
-        self.assertEqual(_validate(answer, _bag(), "How important is A?"), "uncited_fix_action")
+        from app.ai.ask.loop import repair_answer
+
+        repair_answer(answer, _bag())
+        self.assertEqual(answer["fix_actions"], [])
+        self.assertIsNone(_validate(answer, _bag()))
 
     def test_inferred_verdict_without_evidence_is_rejected(self) -> None:
         answer = {
@@ -50,7 +54,7 @@ class AskStrategyValidationTest(unittest.TestCase):
             "evidence": [],
             "fix_actions": [],
         }
-        self.assertEqual(_validate(answer, _bag(), "How important is A?"), "inferred_without_evidence")
+        self.assertEqual(_validate(answer, _bag()), "inferred_without_evidence")
 
 
 if __name__ == "__main__":

@@ -575,7 +575,7 @@ export function AskScreen({ mode }: { mode: "home" | "answer" }) {
               </div>
             )}
             {shownLean && !answer.records && (
-              <LeanAnswer lean={shownLean} basePath={basePath} footerExtra={smallActions} onAdd={(name) => submit(prefixAdd(name))} onPick={(filters) => setEdited({ question, filters })} items={fallbackItems} rowHref={(row) => recordHref(basePath, row, objects) ?? "#"} steps={answer.steps} timing={answer.timingLine} timingDetails={answer.timingDetails} />
+              <LeanAnswer lean={shownLean} basePath={basePath} fromAi={Boolean(answer.fromAi) && !fallbackLean} footerExtra={smallActions} onAdd={(name) => submit(prefixAdd(name))} onPick={(filters) => setEdited({ question, filters })} items={fallbackItems} rowHref={(row) => recordHref(basePath, row, objects) ?? "#"} steps={answer.steps} timing={answer.timingLine} timingDetails={answer.timingDetails} />
             )}
             {!leanCard && <p className="text-[17px] leading-7 text-[#1c2230]">
               {answer.handler === "clarify" ? (
@@ -717,6 +717,7 @@ export function AskScreen({ mode }: { mode: "home" | "answer" }) {
               <button type="button" onClick={() => setNote("Thanks for the feedback")} className="rounded-lg border border-[#e6e8ee] px-2.5 py-1 text-[13px]">Yes</button>
               <button type="button" onClick={() => setNote("Thanks. Tell us what was wrong.")} className="rounded-lg border border-[#e6e8ee] px-2.5 py-1 text-[13px]">No</button>
             </div>}
+            {answer.fromAi && !thinking && !(shownLean && !answer.records) ? <AiDisclaimer /> : null}
             {note && <p className="mt-2 text-[12px] text-[#5b4ce6]">{note}</p>}
           </div>
         )}
@@ -1123,7 +1124,13 @@ export function shortQuestion(question: string): string {
 }
 
 /** The short "No" card: headline, one line, How I found this and two actions. */
-export function LeanAnswer({ lean, basePath, footerExtra, onAdd, onPick, items = [], rowHref, steps, timing, timingDetails }: { lean: NonNullable<AskAnswer["lean"]>; basePath: string; footerExtra: ReactNode; onAdd: (name: string) => void; onPick: (filters: RecordFilters) => void; items?: CatalogRow[]; rowHref: (row: CatalogRow) => string; steps?: AskStep[]; timing?: string; timingDetails?: AskTimingDetails }) {
+/** Small muted line under every answer the AI wrote. */
+export const AI_DISCLAIMER = "AI-generated from your workspace data. Double-check anything important.";
+function AiDisclaimer() {
+  return <p data-testid="ask-ai-disclaimer" className="mt-3 text-[12px] text-[#8b90a0]">{AI_DISCLAIMER}</p>;
+}
+
+export function LeanAnswer({ lean, basePath, footerExtra, onAdd, onPick, items = [], rowHref, steps, timing, timingDetails, fromAi = false }: { lean: NonNullable<AskAnswer["lean"]>; basePath: string; footerExtra: ReactNode; onAdd: (name: string) => void; onPick: (filters: RecordFilters) => void; items?: CatalogRow[]; rowHref: (row: CatalogRow) => string; steps?: AskStep[]; timing?: string; timingDetails?: AskTimingDetails; fromAi?: boolean }) {
   return (
     <div data-testid="ask-lean">
       <h2 data-testid="ask-lean-headline" className="text-[20px] font-bold leading-7 text-[#1c2230]">{lean.headline}</h2>
@@ -1168,6 +1175,7 @@ export function LeanAnswer({ lean, basePath, footerExtra, onAdd, onPick, items =
           {!lean.suggest?.length && <FollowPill label="See all apps" href={modelPath(basePath, "applications")} />}
         </div>
       </div>
+      {fromAi ? <AiDisclaimer /> : null}
       {footerExtra}
     </div>
   );
@@ -1265,17 +1273,7 @@ export function aiFallbackNote(reason: string | null | undefined, modelSaidUnsup
     case "blocked":
       return { title: "The AI declined to answer this.", body: "Try rewording the question.", blocked: false };
     case "not_json":
-    case "ungrounded_number":
-    case "unknown_record":
-    case "marker_without_citation":
-    case "citations_not_a_list":
-    case "evidence_not_a_list":
-    case "evidence_citation":
-    case "inferred_without_evidence":
-    case "uncited_fix_action":
-    case "unknown_gap":
-    case "vendor_count":
-      return { title: "The AI's answer didn't pass the check.", body: "It used a name or number the lookups didn't return, so it isn't shown.", blocked: false };
+      return { title: "Couldn't get an AI answer.", body: "The AI's reply couldn't be read. Try again.", blocked: false };
     default: // model_error, stream_failed, request_failed, server_error, anything new
       return { title: "The AI is unavailable right now.", body: "Try again in a few minutes; quick answers below still work.", blocked: true };
   }

@@ -1,7 +1,7 @@
 """Ask step 1b: fixes from the live tunnel test of step 1.
 
 1. A repeated identical lookup is shown once, and every step id is unique (two checks were both "check").
-2. The renewal window's dates are given to the model and grounded, so writing them is not a failed check.
+2. The renewal window's dates are given to the model, so it never works them out itself.
 """
 import asyncio
 from datetime import date, timedelta
@@ -47,15 +47,6 @@ def test_same_step_helper():
     assert not st.same_step(None, a)
 
 
-def test_renewal_window_dates_are_returned_and_grounded():
-    bag = ToolBag(graph=EMPTY, seen_ids=set(), numbers=set())
-    result = run_tool(bag, "aggregate", RENEW)
-    start, end = date.today(), date.today() + timedelta(days=90)
-    assert result["window"] == {"from": start.isoformat(), "to": end.isoformat()}
-    for n in (start.year, start.month, start.day, end.year, end.month, end.day):
-        assert str(n) in bag.numbers
-
-
 def test_empty_estate_answer_naming_the_window_passes_the_check(engine):  # noqa: F811
     """The live false failure: on an empty estate the model explained the window with dates."""
     end = date.today() + timedelta(days=90)
@@ -65,4 +56,4 @@ def test_empty_estate_answer_naming_the_window_passes_the_check(engine):  # noqa
     assert result["source"] == "llm"
     labels = [s["label"] for s in result["steps"]]
     assert not any("needed a correction" in label for label in labels)
-    assert labels[-1] == "Checked every name and number against the lookups"
+    assert labels[-1] == "Checked the answer"

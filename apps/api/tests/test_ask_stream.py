@@ -43,13 +43,13 @@ def test_order_steps_live_then_checked_deltas_then_final_then_done(engine):  # n
     assert [s["id"] for s in final["steps"]] == ["estate", "tool-1", "check-1"]
 
 
-def test_text_that_fails_the_check_never_streams(engine):  # noqa: F811
-    bad = {**GOOD, "answer_markdown": "99 Applications renew [1]."}
-    engine([_call_response("aggregate", RENEW), _text_response(bad), _text_response(bad)])
+def test_numbers_stream_as_the_ai_wrote_them(engine):  # noqa: F811
+    said = {**GOOD, "answer_markdown": "99 Applications renew [1]."}
+    engine([_call_response("aggregate", RENEW), _text_response(said)])
     events = run(st.stream_ask(None, CTX, "What renews in the next 90 days?"))
-    # The unchecked number never streams; only the checked remainder (here, the lookup's table) shows.
-    assert "99" not in json.dumps(events)
-    assert dict(events)["final"]["answer_text"] == "Here is what the lookups returned."
+    # Numbers are not checked: the answer streams and shows as written.
+    assert dict(events)["final"]["source"] == "llm"
+    assert dict(events)["final"]["answer_text"] == "99 Applications renew [1]."
     assert events[-1][0] == "done"
 
 
@@ -98,6 +98,6 @@ def test_chunks_rejoin_exactly():
 
 
 def test_vendor_grouping_spans_the_estate_like_the_header():
-    bag = ToolBag(graph=renewal_graph(), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=renewal_graph(), seen_ids=set())
     result = run_tool(bag, "aggregate", {"type": "application", "group_by": "vendor"})
     assert result["by_type"].get("On-prem server") == 1  # the server is included even when asked for apps

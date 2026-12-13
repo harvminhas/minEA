@@ -67,7 +67,7 @@ def test_hints_reach_the_prompt_and_yes_no_reaches_the_payload(monkeypatch):
 
 
 def test_aggregate_filters_become_card_filters():
-    bag = ToolBag(graph=_graph(), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=_graph(), seen_ids=set())
     run_tool(bag, "aggregate", {"type": "estate", "metric": "count", "filters": {"vendor": "Adobe"}})
     assert bag.filters == {"vendor": "Adobe"}
 

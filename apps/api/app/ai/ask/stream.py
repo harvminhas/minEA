@@ -73,7 +73,7 @@ async def ask_events(
                 steps.append(event["data"])
                 yield frame("step", event["data"])
             elif event.get("event") == "headline":
-                yield frame("headline", event["data"])  # checked numbers; shown before the rest arrives
+                yield frame("headline", event["data"])  # shown before the rest arrives
             elif event.get("event") == "final":
                 final = event["data"]
         if final is None:

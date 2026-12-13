@@ -29,34 +29,23 @@ VENDORS = {"group_by": "vendor", "metric": "sum_annual_cost", "top": 3}
 
 
 def test_every_vendor_is_returned_whatever_top_says():
-    bag = ToolBag(graph=sample(), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=sample(), seen_ids=set())
     result = run_tool(bag, "aggregate", VENDORS)
     assert [g["key"] for g in result["groups"]] == ["Salesforce", "Microsoft", "Intuit", "Shopify", "Seagull", "SPS Commerce"]
     assert result["vendor_count"] == 6 and result["vendors_with_cost"] == 4 and result["vendor_spend_total"] == 34248
-    for n in ("6", "4", "34248", "34,248", "99"):
-        assert n in bag.numbers, n  # "$34,248 across 4 vendors", "99% goes to three": grounded, not a false failure
 
 
 def test_vendor_step_says_six_like_the_header():
     from app.ai.ask import steps
-    bag = ToolBag(graph=sample(), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=sample(), seen_ids=set())
     label = steps.tool_step(1, "aggregate", VENDORS, run_tool(bag, "aggregate", VENDORS))["label"]
     assert "by vendor: 6 vendors" in label
 
 
 def _bag_after_vendors():
-    bag = ToolBag(graph=sample(), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=sample(), seen_ids=set())
     run_tool(bag, "aggregate", VENDORS)
     return bag
-
-
-def test_stated_vendor_count_must_equal_the_rows():
-    bag = _bag_after_vendors()
-    assert loop._vendor_count_problem("You use 6 vendors.", bag) is None
-    assert loop._vendor_count_problem("You spend $34,248 a year across 4 vendors.", bag) == "vendor_count"
-    assert loop._vendor_count_problem("You have six vendors; 99% goes to three vendors.", bag) is None
-    assert loop._vendor_count_problem("The top 3 vendors take 99%.", bag) is None
-    assert loop._vendor_count_problem("4 vendors", ToolBag(graph=sample(), seen_ids=set(), numbers=set())) is None  # no grouping ran
 
 
 def test_final_carries_the_vendor_table(engine):  # noqa: F811
@@ -69,12 +58,12 @@ def test_final_carries_the_vendor_table(engine):  # noqa: F811
     assert not any("correction" in s["label"] for s in result["steps"])
 
 
-def test_wrong_vendor_count_gets_one_correction(engine):  # noqa: F811
-    bad = {"answer_markdown": "You spend $34,248 a year across 4 vendors.", "citations": [], "follow_ups": ["x"]}
-    good = {**bad, "answer_markdown": "You spend $34,248 a year across 6 vendors; 2 have no cost recorded."}
-    engine([_call_response("aggregate", VENDORS), _text_response(bad), _text_response(good)], graph=sample())
+def test_vendor_count_in_the_answer_is_not_checked(engine):  # noqa: F811
+    said = {"answer_markdown": "You spend $34,248 a year across 4 vendors.", "citations": [], "follow_ups": ["x"]}
+    engine([_call_response("aggregate", VENDORS), _text_response(said)], graph=sample())
     result = asyncio.run(loop.answer_with_model(None, CTX, "Which vendors do we spend the most with?"))
-    assert result["source"] == "llm" and "6 vendors" in result["answer_text"]
+    assert result["source"] == "llm" and "4 vendors" in result["answer_text"]
+    assert result["timing"]["corrected"] is False
 
 
 def test_text_chunks_are_paced():

@@ -49,7 +49,7 @@ G = graph(MULE, M365, POWER, GKE, OTHER, PS, PAY, SF)
 
 
 def ids(args):
-    return sorted(i["name"] for i in run_tool(ToolBag(graph=G, seen_ids=set(), numbers=set()), "filter_records", args)["items"])
+    return sorted(i["name"] for i in run_tool(ToolBag(graph=G, seen_ids=set()), "filter_records", args)["items"])
 
 
 def test_resolver_codes_aliases_and_products():
@@ -118,13 +118,13 @@ def test_salesforce_mulesoft_answer_from_context(monkeypatch):
     assert "salesforce_mulesoft" not in json.dumps(final)
 
 
-def test_counts_from_returned_ids_are_grounded(monkeypatch):
+def test_counts_are_shown_as_the_ai_wrote_them(monkeypatch):
     answer = {"headline": "2 Microsoft items", "answer_markdown": "You have 2 Microsoft items.", "item_ids": [str(M365.id), str(POWER.id)]}
     final, _ = _ask(monkeypatch, "What Microsoft products do we own?", answer)
     assert final["source"] == "llm" and len(final["items"]) == 2
     answer = {"headline": "47 Microsoft items", "answer_markdown": "You have 47 Microsoft items.", "item_ids": [str(M365.id)]}
     final, _ = _ask(monkeypatch, "What Microsoft products do we own?", {**answer})
-    assert final.get("headline") != "47 Microsoft items"
+    assert final["source"] == "llm" and final.get("headline") == "47 Microsoft items"  # numbers are not checked
 
 
 def test_labels_file_matches_the_web_copy():

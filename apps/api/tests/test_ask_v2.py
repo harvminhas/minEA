@@ -49,7 +49,7 @@ def _graph():
 
 
 def _bag():
-    return ToolBag(graph=_graph(), seen_ids=set(), numbers=set())
+    return ToolBag(graph=_graph(), seen_ids=set())
 
 
 def test_filter_records_vendor_includes_tenant_provider():
@@ -58,7 +58,7 @@ def test_filter_records_vendor_includes_tenant_provider():
     assert sorted(i["name"] for i in out["items"]) == ["Contoso Azure", "Microsoft 365", "Power BI"]
     assert out["total"] == 3 and out["annual_cost_total"] == 49200
     assert bag.filters == {"vendor": "microsoft"}
-    assert "49200" in bag.numbers and "3" in bag.numbers and {"m365", "pbi", "tenant"} <= bag.seen_ids
+    assert {"m365", "pbi", "tenant"} <= bag.seen_ids
 
 
 def test_filter_records_compound_and_hosting_words():

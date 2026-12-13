@@ -8,7 +8,7 @@ import type { AskStep } from "@/lib/api-client";
 
 const estate: AskStep = { id: "estate", status: "done", label: "Read your estate: 18 Applications and 2 SaaS platforms", counts: { items: 20 } };
 const lookup: AskStep = { id: "tool-1", status: "done", label: "Found 1 Salesforce item", counts: { total: 1 }, tool: "filter_records" };
-const check: AskStep = { id: "check-1", status: "done", label: "Checked every name and number against the lookups" };
+const check: AskStep = { id: "check-1", status: "done", label: "Checked the answer" };
 const view = (steps: AskStep[], extra: Partial<Parameters<typeof buildingView>[0]> = {}) => buildingView({ steps, streaming: true, elapsedMs: 2000, quietMs: 500, estateCount: 20, ...extra });
 const html = (v: ReturnType<typeof buildingView>) => renderToStaticMarkup(<AskBuildingView view={v} />);
 

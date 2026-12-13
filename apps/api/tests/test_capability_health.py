@@ -10,7 +10,6 @@ from app.ai.ask import steps
 from app.ai.ask.capability_tree import build_capability_tree, is_activity, parse_link_fitness
 from app.ai.ask.cio_views import overlaps
 from app.ai.ask.graph import Edge, WorkspaceGraph, _record
-from app.ai.ask.grounding import graph_numbers, harvest
 from app.ai.ask.loop import SYSTEM, _validate
 from app.ai.ask.tools import TOOLS, coverage_brief, is_coverage_question, run_tool, tool_specs
 from app.ai.gemini_client import build_gemini_tools
@@ -51,7 +50,7 @@ def _bag(case_id: str = "finance"):
     case = next(item for item in FIXTURE["cases"] if item["id"] == case_id)
     from app.ai.ask.tools import ToolBag
 
-    return ToolBag(graph=_graph(case["objects"], case["edges"]), seen_ids=set(), numbers=set()), case
+    return ToolBag(graph=_graph(case["objects"], case["edges"]), seen_ids=set()), case
 
 
 def _by_id(rows: list[dict]) -> dict[str, dict]:
@@ -98,7 +97,6 @@ def test_finance_roll_up_matches_the_heat_map():
     assert finance["unique_app_count"] == 5 and finance["annual_cost"] == 362000
     assert result["totals"]["annual_cost"] == 362000
     assert result["totals"]["unique_apps"] == 5
-    assert "362000" in bag.numbers and "362,000" in bag.numbers
     assert "inv" in bag.seen_ids and "epic" in bag.seen_ids and "fin" in bag.seen_ids
 
 
@@ -223,8 +221,6 @@ def test_finance_no_apps_lists_forecasts_only_and_notes_zero():
     assert result["level_counts"]["capability"] == 3
     assert [row["id"] for row in result["no_apps"]] == ["fc"]
     assert result["no_apps"][0]["level"] == "activity"
-    assert "0" in bag.numbers  # "0 capabilities have no apps" must be allowed
-    assert "1" in bag.numbers and "3" in bag.numbers and "4" in bag.numbers
 
 
 def _gap_map(empty=12, covered=15):
@@ -246,31 +242,14 @@ def _gap_map(empty=12, covered=15):
 def _prepare(graph, question, *, use_health=False):
     from app.ai.ask.tools import ToolBag
 
-    bag = ToolBag(graph=graph, seen_ids=set(graph.records), numbers=set())
-    graph_numbers(graph, bag.numbers)
-    harvest(question, bag.numbers)
+    bag = ToolBag(graph=graph, seen_ids=set(graph.records))
     result = None
     if use_health:
         result = run_tool(bag, "capability_health", {})
-        harvest(result, bag.numbers)
     return bag, result
 
 
-def test_listing_zero_apps_fails_the_check_without_capability_health():
-    """The workspace does not include capability totals, so '12 of 27' is ungrounded without the lookup."""
-    graph, empty_ids, covered_ids = _gap_map(12, 15)
-    question = "list capabilities that have 0 enabling apps"
-    bag, _ = _prepare(graph, question, use_health=False)
-    answer = {
-        "headline": "12 of 27 capabilities have 0 enabling apps",
-        "answer_markdown": "12 of 27 capabilities have 0 enabling apps. These are capabilities, not activities.",
-        "item_ids": empty_ids,
-        "citations": [],
-    }
-    assert _validate(answer, bag, question) == "ungrounded_number"
-
-
-def test_listing_zero_apps_is_grounded_from_capability_health():
+def test_listing_zero_apps_counts_come_from_capability_health():
     graph, empty_ids, covered_ids = _gap_map(12, 15)
     question = "list capabilities that have 0 enabling apps"
     bag, result = _prepare(graph, question, use_health=True)
@@ -285,7 +264,7 @@ def test_listing_zero_apps_is_grounded_from_capability_health():
         "item_ids": empty_ids,
         "citations": [],
     }
-    assert _validate(answer, bag, question) is None
+    assert _validate(answer, bag) is None
     find_gaps = next(item for item in tool_specs() if item["name"] == "find_gaps")
     assert "capability_health" in find_gaps["description"]
 
@@ -319,9 +298,10 @@ def test_coverage_question_does_not_pre_run_capability_health(monkeypatch):
     assert not result.get("tools_used")
     assert models.configs[0].tools and not models.configs[0].response_mime_type
     assert len(models.configs) == 1
-    # Without a pre-run or a model-chosen lookup, 27 is ungrounded and is dropped.
+    # Numbers are not checked: the AI's answer is shown as written.
+    assert result["source"] == "llm"
     body = (result.get("headline") or "") + (result.get("answer_text") or "")
-    assert "27" not in body
+    assert "27" in body
 
 
 def test_list_all_capabilities_passes_via_the_tool(monkeypatch):
@@ -348,9 +328,6 @@ def test_list_all_capabilities_passes_via_the_tool(monkeypatch):
     assert "27" in (result.get("answer_text") or "")
     assert models.configs[0].tools and not models.configs[0].response_mime_type
     assert models.configs[1].response_mime_type == "application/json" and not models.configs[1].tools
-    # A workspace-only count (no lookup, no complete item_ids) is still ungrounded.
-    bag, _ = _prepare(graph, question, use_health=False)
-    assert _validate({**answer, "item_ids": []}, bag, question) == "ungrounded_number"
 
 
 def test_filter_and_search_cover_domains_capabilities_and_activities():
@@ -370,7 +347,7 @@ def test_filter_and_search_cover_domains_capabilities_and_activities():
     assert acts["total"] == 4 and "Invoice capture" in [item["name"] for item in acts["items"]]
     assert all(item["type_label"] == "Activity" for item in acts["items"])
     assert domains["total"] == 1 and domains["items"][0]["name"] == "Finance"
-    found = search_records(ToolBag(graph=bag.graph, seen_ids=set(), numbers=set()), {"text": "finance"})
+    found = search_records(ToolBag(graph=bag.graph, seen_ids=set()), {"text": "finance"})
     assert found["matches"][0]["name"] == "Finance" and found["matches"][0]["type_label"] == "Domain"
     text = build_context(bag.graph)
     assert "Invoice capture | Activity | in Accounts Payable · Finance" in text
@@ -404,7 +381,7 @@ def _core_map():
 
 
 def test_capability_health_exposes_criticality_cost_and_dependents():
-    bag = __import__("app.ai.ask.tools", fromlist=["ToolBag"]).ToolBag(graph=_core_map(), seen_ids=set(), numbers=set())
+    bag = __import__("app.ai.ask.tools", fromlist=["ToolBag"]).ToolBag(graph=_core_map(), seen_ids=set())
     result = run_tool(bag, "capability_health", {"level": "capability"})
     rows = _by_id(result["records"])
     ap, named = rows["ap"], rows["named"]
@@ -419,7 +396,7 @@ def test_capability_health_exposes_criticality_cost_and_dependents():
     assert "not a stored field" in result["criteria"]["qualitative"]
     # Name search would wrongly pick the capability called Core Billing.
     from app.ai.ask.tools import ToolBag, search_records
-    found = search_records(ToolBag(graph=bag.graph, seen_ids=set(), numbers=set()), {"text": "core"})
+    found = search_records(ToolBag(graph=bag.graph, seen_ids=set()), {"text": "core"})
     assert [row["name"] for row in found["matches"]] == ["Core Billing"]
 
 
@@ -477,7 +454,7 @@ def test_health_includes_posture_criticality_fit_and_retire_savings():
     ]
     from app.ai.ask.tools import ToolBag, run_tool
 
-    bag = ToolBag(graph=_graph(objects, edges), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=_graph(objects, edges), seen_ids=set())
     result = run_tool(bag, "capability_health", {})
     rows = _by_id(result["records"])
     ap = rows["ap"]
@@ -511,7 +488,7 @@ def test_retire_savings_counts_each_app_once_across_capabilities():
     ]
     from app.ai.ask.tools import ToolBag, run_tool
 
-    bag = ToolBag(graph=_graph(objects, edges), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=_graph(objects, edges), seen_ids=set())
     result = run_tool(bag, "capability_health", {})
     assert result["totals"]["retire_savings"] == 180000
 
@@ -531,7 +508,7 @@ def test_stored_technology_fit_wins_over_the_link_default():
     edges = [{"type": "supported_by", "from_object_id": "ap", "to_object_id": "erp", "attributes": {"fitness": "weak"}}]
     from app.ai.ask.tools import ToolBag, run_tool
 
-    bag = ToolBag(graph=_graph(objects, edges), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=_graph(objects, edges), seen_ids=set())
     ap = _by_id(run_tool(bag, "capability_health", {})["records"])["ap"]
     assert ap["technology_fit"] == 5
     assert ap["technology_fit_source"] == "stored"
@@ -555,7 +532,7 @@ def test_capability_health_includes_process_product_and_people_links():
     ]
     from app.ai.ask.tools import ToolBag, run_tool
 
-    bag = ToolBag(graph=graph, seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=graph, seen_ids=set())
     rows = _by_id(run_tool(bag, "capability_health", {})["records"])
     ap_types = {(item["type"], item["name"], item["relationship"]) for item in rows["ap"]["linked"]}
     assert ("application", "ERP", "supported_by") in ap_types
@@ -592,7 +569,7 @@ def test_capability_health_exposes_functional_scores_and_weak_automation():
     }]
     from app.ai.ask.tools import ToolBag, run_tool
 
-    bag = ToolBag(graph=_graph(objects, edges), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=_graph(objects, edges), seen_ids=set())
     result = run_tool(bag, "capability_health", {})
     rows = _by_id(result["records"])
     assert rows["inv"]["functional"]["automation"] == 2

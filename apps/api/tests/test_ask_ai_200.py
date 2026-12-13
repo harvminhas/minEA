@@ -89,11 +89,13 @@ def test_a_failing_lookup_goes_back_to_the_model(monkeypatch):
 
 
 def test_every_fallback_has_a_reason_step(monkeypatch):
-    # An unknown id is now repaired without a call; an inferred verdict with no evidence can't be.
+    # A structural slip that survives the correction is still shown, not turned into a fallback.
     bad = {"answer_markdown": "99 things [1].", "citations": [{"n": 1, "record_id": "nope"}], "verdict": {"text": "Likely 99", "inferred": True}, "evidence": []}
     _, final, labels, _ = _run(monkeypatch, [_call_response(*AGG), _text_response(bad), _text_response(bad)])
-    assert final["fallback_reason"] == "inferred_without_evidence" and labels[-1].endswith("[reason: inferred_without_evidence]")
-    assert "99" not in labels[-1]
+    assert final["source"] == "llm" and final["citations"] == [] and final["answer_text"] == "99 things."
+    # Only a reply that can't be read as JSON falls back, with a reason step.
+    _, final, labels, _ = _run(monkeypatch, [_call_response(*AGG), _reply([__import__("google.genai", fromlist=["types"]).types.Part.from_text(text="Adobe is used, probably.")])])
+    assert final["fallback_reason"] == "not_json" and labels[-1].endswith("[reason: not_json]")
 
 
 def test_budget_fits_the_30s_proxy_with_room_for_rounds():
@@ -103,7 +105,7 @@ def test_budget_fits_the_30s_proxy_with_room_for_rounds():
     assert PING_SECONDS <= 5
 
 
-# ── number grounding (the confirmed prod failure: "needed a correction (a number that isn't in the lookups)") ──
+# ── numbers are not checked: the AI's answer is shown as written ─────────────
 
 
 def _answer(markdown):
@@ -118,28 +120,15 @@ def test_derived_numbers_pass_without_a_correction(monkeypatch):
     assert not any("correction" in label for label in labels)
 
 
-def test_list_length_and_counts_per_kind_from_tool_rows(monkeypatch):
-    from app.ai.ask.grounding import harvest, ungrounded
-
-    allowed: set[str] = set()
-    harvest({"items": [{"name": "A", "kind": "SaaS", "annual_cost": 100}, {"name": "B", "kind": "SaaS", "annual_cost": 250}, {"name": "Microsoft 365", "kind": "Server", "annual_cost": None}]}, allowed)
-    assert ungrounded("3 items, 2 SaaS, $350 in total; Microsoft 365 too", allowed) == []
-    assert ungrounded("There are 47 servers", allowed) == ["47"]
-
-
-def test_still_ungrounded_after_a_correction_drops_only_that_sentence(monkeypatch):
-    bad = _answer("6 Applications renew in the next 90 days [1]. That would save 4,321 dollars.")
-    _, final, labels, _ = _run(monkeypatch, [_call_response(*AGG), _text_response(bad), _text_response(bad)])
+def test_numbers_not_in_the_lookups_are_shown_not_dropped(monkeypatch):
+    text = "6 Applications renew in the next 90 days [1]. That would save 4,321 dollars."
+    _, final, labels, _ = _run(monkeypatch, [_call_response(*AGG), _text_response(_answer(text))])
     assert final["source"] == "llm"
-    assert final["answer_text"] == "6 Applications renew in the next 90 days [1]."
-    assert "4,321" not in str(final) or "left out" in labels[-1]
-    assert any("left out 1 number" in label for label in labels)
+    assert final["answer_text"] == text
+    assert not any("left out" in label for label in labels)
 
 
-def test_nothing_left_after_softening_is_a_real_fallback(monkeypatch):
-    bad = {"answer_markdown": "4,321 dollars could be saved.", "citations": []}
-    _, final, _, _ = _run(monkeypatch, [_text_response(bad), _text_response(bad)])
-    assert final["fallback_reason"] == "ungrounded_number"
-    # With a table from tool data, the table still shows under a neutral line.
-    _, final, _, _ = _run(monkeypatch, [_call_response(*AGG), _text_response(bad), _text_response(bad)])
-    assert final["source"] == "llm" and final["answer_text"] == "Here is what the lookups returned." and "4,321" not in str(final)
+def test_answer_with_only_unchecked_numbers_is_still_an_ai_answer(monkeypatch):
+    answer = {"answer_markdown": "4,321 dollars could be saved, about twenty times last year.", "citations": []}
+    _, final, _, _ = _run(monkeypatch, [_text_response(answer), _text_response(answer)])
+    assert final["source"] == "llm" and final["answer_text"] == answer["answer_markdown"]

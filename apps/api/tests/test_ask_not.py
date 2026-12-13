@@ -24,7 +24,7 @@ def _graph():
 
 
 def _ids(args):
-    return sorted(item["id"] for item in run_tool(ToolBag(graph=_graph(), seen_ids=set(), numbers=set()), "filter_records", args)["items"])
+    return sorted(item["id"] for item in run_tool(ToolBag(graph=_graph(), seen_ids=set()), "filter_records", args)["items"])
 
 
 def test_values_are_used_as_given():
@@ -75,11 +75,3 @@ def test_not_owned_by_crm_with_the_fake_model(monkeypatch):
     assert final["headline"] == "3 items aren't owned by CRM"
 
 
-def test_headline_numbers_are_checked():
-    from app.ai.ask.loop import _validate
-
-    bag = ToolBag(graph=_graph(), seen_ids=set(), numbers=set())
-    run_tool(bag, "filter_records", {"owner_team": "CRM", "ops": {"owner_team": "is_not"}})
-    base = {"answer_markdown": "Payroll [1].", "citations": [{"n": 1, "record_id": "pay"}]}
-    assert _validate({**base, "headline": "3 items aren't owned by CRM"}, bag, "q") is None
-    assert _validate({**base, "headline": "47 items aren't owned by CRM"}, bag, "q") == "ungrounded_number"

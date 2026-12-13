@@ -36,7 +36,6 @@ class AskTool:
 class ToolBag:
     graph: WorkspaceGraph
     seen_ids: set[str]
-    numbers: set[str]
     # Set by a vendor grouping: every named vendor (the one definition), for the answer's table and
     # for checking any "N vendors" the model states.
     vendor_groups: list[dict] | None = None
@@ -47,25 +46,6 @@ class ToolBag:
 
     def note_record(self, rec: Rec) -> None:
         self.seen_ids.add(rec.id)
-        self.note_name(rec.name)
-        if rec.annual is not None:
-            self.numbers.add(str(int(rec.annual)))
-            self.numbers.add(f"{int(rec.annual):,}")
-        if rec.renewal:
-            for token in re.findall(r"\d+", rec.renewal):
-                self.numbers.add(token)
-
-    def note_name(self, name: str) -> None:
-        """Digits inside a returned name ("Microsoft 365", "GPT-4o") are not made-up numbers."""
-        for token in re.findall(r"\d+", name or ""):
-            self.numbers.add(token)
-
-    def note_number(self, value: int | float) -> None:
-        whole = int(value) if float(value).is_integer() else value
-        self.numbers.add(str(whole))
-        if isinstance(whole, int):
-            self.numbers.add(f"{whole:,}")
-
 
 def _estate(graph: WorkspaceGraph) -> list[Rec]:
     return [rec for rec in graph.records.values() if rec.type in {"application", "infrastructure"}]
@@ -85,7 +65,6 @@ def search_records(bag: ToolBag, args: dict) -> dict:
             bag.note_record(rec)
             matches.append({**rec.summary(), "score": 0.01, "matched": "vendor"})
     matches.sort(key=lambda item: (-item["score"], item["name"]))
-    bag.note_number(len(matches[:limit]))
     return {"matches": matches[:limit], "total": len(matches)}
 
 
@@ -121,8 +100,6 @@ def impact_of(bag: ToolBag, args: dict) -> dict:
         rec = bag.graph.get(hit["id"])
         label = rec.type_label() if rec else "Item"
         by_type[label] = by_type.get(label, 0) + 1
-    for value in [*counts.values(), *by_type.values()]:
-        bag.note_number(value)
     gaps = []
     for hit in [ {"id": target.id}, *affected ]:
         rec = bag.graph.get(hit["id"])
@@ -182,14 +159,10 @@ def aggregate(bag: ToolBag, args: dict) -> dict:
     if isinstance(within, int):
         start = date.today()
         end = start + timedelta(days=within)
-        bag.note_number(within)
         # Give the model the window's dates so it never works them out itself. Without this it wrote
-        # e.g. "between October 10, 2026 and January 8, 2027", and those numbers failed the grounding
-        # check (a false "needed a correction", most visible on an empty estate where nothing else is said).
+        # e.g. "between October 10, 2026 and January 8, 2027" (most visible on an empty estate where
+        # nothing else is said).
         window = {"from": start.isoformat(), "to": end.isoformat()}
-        for day in (start, end):
-            for part in (day.year, day.month, day.day):
-                bag.note_number(part)
         kept = []
         with_renewal_date = 0
         for rec in rows:
@@ -203,21 +176,15 @@ def aggregate(bag: ToolBag, args: dict) -> dict:
             if date.today() <= renews <= end:
                 kept.append(rec)
         rows = kept
-        bag.note_number(with_renewal_date)
         bag.renewal_rows = sorted(kept, key=lambda rec: (rec.renewal or "", rec.name))
     rank = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1}
     rows.sort(key=lambda rec: (-rank.get(rec.criticality or "", 0), rec.name))
     for rec in rows:
         bag.note_record(rec)
     total = sum(rec.annual or 0 for rec in rows)
-    bag.note_number(len(rows))
     by_type: dict[str, int] = {}
     for rec in rows:
         by_type[rec.type_label()] = by_type.get(rec.type_label(), 0) + 1
-    for value in by_type.values():
-        bag.note_number(value)
-    if metric == "sum_annual_cost":
-        bag.note_number(int(total))
     groups: list[dict] = []
     vendor_summary: dict = {}
     if args.get("group_by") == "vendor":
@@ -240,9 +207,6 @@ def aggregate(bag: ToolBag, args: dict) -> dict:
             amount = sum(rec.annual or 0 for rec in items if (rec.vendor or "").lower() == name.lower())
             running += amount
             share = round(amount / spend * 100) if spend else 0
-            bag.note_number(int(amount))
-            bag.note_number(share)
-            bag.note_number(round(running / spend * 100) if spend else 0)  # "the top N take 99%"
             for rec in items:
                 bag.note_record(rec)
             groups.append(
@@ -256,12 +220,6 @@ def aggregate(bag: ToolBag, args: dict) -> dict:
                 }
             )
         with_cost = sum(1 for group in groups if group["annual_cost"])
-        bag.note_number(len(groups))
-        bag.note_number(with_cost)
-        bag.note_number(len(groups) - with_cost)  # "(2 with no cost recorded)": failed the check in the live test
-        bag.note_number(int(spend))  # the total across vendors, whatever metric was asked for
-        for k in range(1, min(len(groups), 5) + 1):
-            bag.note_number(k)  # "the top three vendors"
         bag.vendor_groups = groups
         vendor_summary = {"vendor_count": len(groups), "vendors_with_cost": with_cost, "vendors_without_cost": len(groups) - with_cost, "vendor_spend_total": int(spend)}
     return {
@@ -285,11 +243,7 @@ def filter_records(bag: ToolBag, args: dict) -> dict:
     total = sum(f.rec.annual or 0 for f in kept)
     for f in kept[:limit]:
         bag.note_record(f.rec)
-    bag.note_number(len(kept))
-    bag.note_number(int(total))
     with_owner = sum(1 for f in kept if f.rec.owner_team or f.rec.owner_person)
-    bag.note_number(with_owner)
-    bag.note_number(len(kept) - with_owner)
     return {
         "filters_applied": filters,
         "total": len(kept),
@@ -338,9 +292,6 @@ def find_gaps(bag: ToolBag, args: dict) -> dict:
     by_type: dict[str, int] = {}
     for gap in gaps:
         by_type[gap["type_label"]] = by_type.get(gap["type_label"], 0) + 1
-    bag.note_number(len(gaps))
-    for value in by_type.values():
-        bag.note_number(value)
     return {"gaps": gaps[:50], "count": len(gaps), "by_type": by_type}
 
 
@@ -373,7 +324,6 @@ def sign_in(bag: ToolBag, args: dict) -> dict:
             bag.note_record(rec)
             return rec.summary()
         obj = objects.get(record_id) or {}
-        bag.note_name(str(obj.get("name") or ""))
         return {"id": record_id, "name": obj.get("name") or record_id}
 
     def own_login(record_id: str) -> bool:
@@ -386,7 +336,6 @@ def sign_in(bag: ToolBag, args: dict) -> dict:
             return {"error": "not_found", "message": "That item is not in this workspace."}
         users = sorted(sign_in_for.get(record_id, []))
         providers = sorted(signs_in_with.get(record_id, []))
-        bag.note_number(len(users))
         return {
             "target": summary(record_id),
             "signs_in_with": [summary(item) for item in providers],
@@ -411,8 +360,6 @@ def sign_in(bag: ToolBag, args: dict) -> dict:
         key=lambda item: str(objects[item].get("name") or ""),
     )
     providers = sorted(sign_in_for, key=lambda item: (-len(sign_in_for[item]), str((objects.get(item) or {}).get("name") or "")))
-    for value in [len(links), len(own), len(not_recorded), len(providers), *(len(sign_in_for[item]) for item in providers)]:
-        bag.note_number(value)
     return {
         "providers": [
             {"provider": summary(item), "count": len(sign_in_for[item]), "sign_in_for": [summary(user) for user in sorted(sign_in_for[item])]}
@@ -445,13 +392,6 @@ def _dollars(cents: int | None) -> int | None:
     return None if cents is None else int((cents + 50) // 100)
 
 
-def _note_numbers(bag: ToolBag, *values: object) -> None:
-    for value in values:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            bag.numbers.add(str(int(value)))
-            bag.numbers.add(f"{int(value):,}")
-
-
 def _cite(bag: ToolBag, record_id: str) -> None:
     rec = bag.graph.get(record_id)
     if rec:
@@ -475,12 +415,10 @@ def idle_licences(bag: ToolBag, args: dict) -> dict:
             "owner": row["owner"] or None,
             "renewal": row["renewal"],
         }
-        _note_numbers(bag, item["licences"], item["in_use"], item["idle"], item["cost_per_licence_per_year"], item["wasted_per_year"])
         rows.append(item)
     missing = []
     for item in result["missing"]:
         _cite(bag, item["id"])
-        _note_numbers(bag, item["bought"])
         missing.append({"id": item["id"], "name": item["name"], "licences": item["bought"]})
     totals = {
         "wasted_per_year": _dollars(result["totals"]["wastedCents"]),
@@ -489,7 +427,6 @@ def idle_licences(bag: ToolBag, args: dict) -> dict:
         "apps_counted": len(rows),
         "apps_without_in_use_count": len(missing),
     }
-    _note_numbers(bag, *totals.values())
     return {"totals": totals, "apps": rows, "no_in_use_count": missing}
 
 
@@ -834,14 +771,6 @@ def capability_health(bag: ToolBag, args: dict) -> dict:
             _cite(bag, node["id"])
         for app_id in node["uniqueAppIds"]:
             _cite(bag, app_id)
-        _note_numbers(
-            bag,
-            row["covered_activities"],
-            row["total_activities"],
-            row["unique_app_count"],
-            row["annual_cost"],
-            row["supporting_app_dependents"],
-        )
         rows.append(row)
 
     capabilities = [row for row in rows if row["level"] == "capability"]
@@ -861,7 +790,6 @@ def capability_health(bag: ToolBag, args: dict) -> dict:
         "capability": sum(1 for row in no_apps if row["level"] == "capability"),
         "activity": sum(1 for row in no_apps if row["level"] == "activity"),
     }
-    _note_numbers(bag, *level_counts.values(), *no_app_counts.values(), len(no_apps))
     best = sorted(capabilities or rows, key=_shape_key)
     weakest = sorted(domains or rows, key=lambda row: _shape_key(row, weakest=True))
 
@@ -874,7 +802,6 @@ def capability_health(bag: ToolBag, args: dict) -> dict:
                 seen.add(app_id)
                 estate_apps.append(app_id)
         estate_cost += node["cost"]
-    _note_numbers(bag, len(rows), len(domains), len(capabilities), len(activities), len(gaps), len(originating), len(estate_apps), estate_cost)
 
     tops = domains or capabilities or activities or rows
     unique_ids: list[str] = []
@@ -984,10 +911,8 @@ def overlapping_tools(bag: ToolBag, args: dict) -> dict:
                 "renewal": tool["renewal"],
                 "most_used": index == 0 and tool["users"] is not None,
             }
-            _note_numbers(bag, item["annual_cost"], item["users"])
             tools.append(item)
         saving = _dollars(group["savingsCents"])
-        _note_numbers(bag, saving, len(tools))
         node = by_id.get(group["id"])
         inherited_by = []
         if node:
@@ -1013,7 +938,6 @@ def overlapping_tools(bag: ToolBag, args: dict) -> dict:
         )
     hints = [{"category": h["category"], "apps": [t["name"] for t in h["tools"]]} for h in result["categoryHints"]]
     total = _dollars(result["savingsCents"])
-    _note_numbers(bag, total, len(groups))
     return {"overlap_count": len(groups), "up_to_savings_per_year": total, "overlaps": groups, "same_category_no_capability": hints}
 
 
@@ -1165,25 +1089,12 @@ def ai_landscape(bag: ToolBag, args: dict) -> dict:
     for rows in shown.values():
         for row in rows:
             note(row["id"])
-            for key in ("seats", "add_on_per_year", "cost_per_year"):
-                if isinstance(row.get(key), (int, float)):
-                    bag.note_number(row[key])
     for flag in flag_rows:
         for record_id in flag["record_ids"]:
             note(record_id)
-    for value in [*counts.values(), *spend.values(), *by_flag.values()]:
-        bag.note_number(value)
-    for row in feature_rows:
-        bag.note_name(row["name"])
-    for flag in flag_rows:
-        for name in flag["items"]:
-            bag.note_name(name)
     for rows in customer_data.values():
         for row in rows if isinstance(rows, list) else []:
             note(row["record_id"])
-            bag.note_name(row["name"])
-    for flag_id in by_flag:
-        bag.numbers.add(flag_id[1:])  # "F1" in an answer must not read as an ungrounded 1
     return {
         "counts": counts,
         "spend": spend,

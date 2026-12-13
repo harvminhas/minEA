@@ -27,7 +27,7 @@ EDGES = [
 
 def _bag(objects=None, edges=None) -> ToolBag:
     graph = WorkspaceGraph(records={}, edges=EDGES if edges is None else edges, objects=OBJECTS if objects is None else objects)
-    return ToolBag(graph=graph, seen_ids=set(), numbers=set())
+    return ToolBag(graph=graph, seen_ids=set())
 
 
 class SignInToolTest(unittest.TestCase):
@@ -51,7 +51,6 @@ class SignInToolTest(unittest.TestCase):
         self.assertFalse(app["own_login"])
         self.assertTrue(sign_in(bag, {"id": "qbo"})["own_login"])
         self.assertEqual(sign_in(bag, {"id": "nope"})["error"], "not_found")
-        self.assertIn("2", bag.numbers)
 
     def test_a_link_beats_a_stale_own_login_flag(self) -> None:
         objects = [*OBJECTS[:5], _obj("qbo", "QuickBooks Online", sign_in="own_login")]
@@ -69,7 +68,7 @@ class SignInToolTest(unittest.TestCase):
             if rec:
                 records[rec.id] = rec
         graph = WorkspaceGraph(records=records, edges=EDGES, objects=OBJECTS)
-        result = impact_of(ToolBag(graph=graph, seen_ids=set(), numbers=set()), {"id": "m365"})
+        result = impact_of(ToolBag(graph=graph, seen_ids=set()), {"id": "m365"})
         self.assertEqual(result["counts"]["loses_sign_in"], 2)
         self.assertEqual(result["counts"]["direct"], 1)
 

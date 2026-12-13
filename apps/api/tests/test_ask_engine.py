@@ -39,7 +39,7 @@ def renewal_graph() -> WorkspaceGraph:
 
 
 def bag(graph=None) -> ToolBag:
-    return ToolBag(graph=graph or renewal_graph(), seen_ids=set(), numbers=set())
+    return ToolBag(graph=graph or renewal_graph(), seen_ids=set())
 
 
 # ── step summaries from real tool results ───────────────────────────────────
@@ -52,12 +52,6 @@ def test_renewal_step_has_real_counts_and_cost():
     assert s["label"] == "Found 14 with renewal dates; 6 Applications renew in the next 90 days, $210,000 a year"
     assert s["counts"] == {"count": 6, "with_renewal_date": 14, "annual_cost": 210000}
     assert s["status"] == "done" and s["tool"] == "aggregate"
-
-
-def test_renewal_count_is_grounded_for_the_model():
-    b = bag()
-    run_tool(b, "aggregate", {"type": "application", "filters": {"renewal_within_days": 90}})
-    assert "14" in b.numbers  # the model may say "14 have renewal dates" without failing the check
 
 
 def test_nothing_renews():
@@ -199,7 +193,7 @@ def test_llm_answer_keeps_contract_and_adds_real_steps(engine):
     assert labels == [
         "Read your estate: 16 Applications and 1 On-prem server (all of it sent to the AI)",
         "Found 14 with renewal dates; 6 Applications renew in the next 90 days, $210,000 a year",
-        "Checked every name and number against the lookups",
+        "Checked the answer",
     ]
     assert "Reading your question" not in json.dumps(result)
 
@@ -331,7 +325,7 @@ def test_owner_person_filter_matches_any_owner_name():
     rec = Rec(id="a", raw_type="application", type="application", name="Payroll", kind="", owner_team="Finance", owner_person=None,
               vendor=None, vendor_names=[], annual=None, cost_note=None, renewal=None, lifecycle=None, criticality=None)
     graph = WorkspaceGraph(records={"a": rec}, edges=[], objects=[{"id": "a", "type": "application", "name": "Payroll", "owner": "Christine Wong", "properties": {"business_owner": "Sam Lee"}}])
-    bag = ToolBag(graph=graph, seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=graph, seen_ids=set())
     assert run_tool(bag, "filter_records", {"owner_person": "Christine"})["total"] == 1
     assert run_tool(bag, "filter_records", {"owner_person": "Sam"})["total"] == 1
     assert run_tool(bag, "filter_records", {"owner_person": "Zed"})["total"] == 0
@@ -402,11 +396,11 @@ def test_timing_summary_format():
     assert t.summary() == "Took 6.2s: workspace 0.3s · AI 2 calls 5.1s (2 in / 2 out / 0 thinking tokens) · lookups 0.2s · check 0.1s"
 
 
-def test_ungrounded_number_is_softened_without_a_second_call(engine):
-    bad = {**GOOD, "answer_markdown": "6 Applications renew in the next 90 days [1]. 99 of them are critical."}
-    models = engine([_text_response(bad), _text_response(GOOD)])
+def test_unchecked_number_is_shown_as_written_without_a_second_call(engine):
+    said = {**GOOD, "answer_markdown": "6 Applications renew in the next 90 days [1]. 99 of them are critical."}
+    models = engine([_text_response(said), _text_response(GOOD)])
     result = asyncio.run(loop.answer_with_model(None, CTX, "What renews in the next 90 days?"))
-    assert result["source"] == "llm" and "99" not in result["answer_text"]
+    assert result["source"] == "llm" and "99" in result["answer_text"]
     assert result["timing"]["ai_calls"] == 1 and result["timing"]["corrected"] is False
     assert len(models.script) == 1  # the second scripted reply was never requested
 
@@ -428,12 +422,9 @@ def test_prompt_asks_for_tools_on_lists_and_headline_first():
     assert "Use aggregate for any count" not in loop.SYSTEM
 
 
-def test_partial_headline_and_early_check():
+def test_partial_headline():
     assert loop.partial_headline('{"headline": "We have 6 Applications') is None
     assert loop.partial_headline('{"headline": "We have 6 \\"core\\" apps", "answer_markdown": "x') == 'We have 6 "core" apps'
-    b = bag()
-    assert loop.headline_grounded("6 Applications renew soon", b, "q") is (("6" in b.numbers) or loop.is_grounded("6", b.numbers))
-    assert loop.headline_grounded("4321 Applications renew", b, "q") is False
 
 
 def test_stream_sends_the_checked_headline_before_the_final(engine):

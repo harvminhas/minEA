@@ -11,7 +11,7 @@ from tests.test_ask_step2b import VENDORS, sample
 
 
 def test_vendor_table_and_chart_cover_every_vendor():
-    bag = ToolBag(graph=sample(), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=sample(), seen_ids=set())
     run_tool(bag, "aggregate", VENDORS)
     blocks = loop.rich_blocks(bag)
     rows = blocks["table"]["rows"]
@@ -28,7 +28,7 @@ def test_renewals_table_and_chart_by_month():
     recs = dict(g.records)
     recs["1"] = replace(recs["1"], renewal=soon.isoformat())
     recs["3"] = replace(recs["3"], renewal=later.isoformat())
-    bag = ToolBag(graph=WorkspaceGraph(records=recs, edges=[]), seen_ids=set(), numbers=set())
+    bag = ToolBag(graph=WorkspaceGraph(records=recs, edges=[]), seen_ids=set())
     run_tool(bag, "aggregate", {"metric": "sum_annual_cost", "filters": {"renewal_within_days": 90}})
     blocks = loop.rich_blocks(bag)
     assert blocks["table"]["kind"] == "renewals"
@@ -38,7 +38,7 @@ def test_renewals_table_and_chart_by_month():
 
 
 def test_no_blocks_without_a_list_lookup():
-    assert loop.rich_blocks(ToolBag(graph=sample(), seen_ids=set(), numbers=set())) == {}
+    assert loop.rich_blocks(ToolBag(graph=sample(), seen_ids=set())) == {}
 
 
 def test_summary_is_the_first_sentence():
