@@ -1297,10 +1297,28 @@ export interface SystemProductLinksResponse {
   items: SystemProductLink[];
 }
 
+/** A system whose debt rolls up to a capability, activity or domain. */
+export interface ObjectTechDebtSystem {
+  id: string;
+  name: string;
+  kind: string;
+  kind_label: string;
+  /** "supporting": supports the capability; "underlying": what a supporting system runs on / is built on. */
+  role: "supporting" | "underlying" | string;
+  context: string;
+  items: ProductTechDebtItem[];
+}
+
 export interface ObjectTechDebtSummary {
   open_count: number;
   items: ProductTechDebtItem[];
   rollup_products: ObjectTechDebtRollupProduct[];
+  /** Capabilities, activities and domains: a read-only rollup of their systems' debt. */
+  rollup?: boolean;
+  level?: "capability" | "activity" | "domain" | null;
+  systems?: ObjectTechDebtSystem[];
+  /** Debt still logged straight on the capability / activity / domain. */
+  legacy_direct_items?: ProductTechDebtItem[];
 }
 
 export interface ProductTechDebtItem {
@@ -1312,6 +1330,7 @@ export interface ProductTechDebtItem {
   age_days: number;
   affects_name: string;
   affects_kind: string;
+  debt_status?: string | null;
   owner?: string | null;
   remediation?: ProductTechDebtRemediation | null;
 }

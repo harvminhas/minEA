@@ -136,10 +136,32 @@ class LinkSystemProductRequest(BaseModel):
     product_id: UUID
 
 
+class ObjectTechDebtSystem(BaseModel):
+    """A system whose debt rolls up to a capability, activity or domain."""
+    id: str
+    name: str
+    kind: str
+    kind_label: str
+    # "supporting": supported_by target; "underlying": what a supporting system runs on / is built on.
+    role: str
+    context: str
+    items: list[ProductTechDebtItem] = Field(default_factory=list)
+
+
 class ObjectTechDebtSummary(BaseModel):
     open_count: int = 0
     items: list[ProductTechDebtItem] = Field(default_factory=list)
     rollup_products: list[ObjectTechDebtRollupProduct] = Field(default_factory=list)
+    # Capabilities, activities and domains: read-only rollup of their systems' debt.
+    rollup: bool = False
+    level: str | None = None
+    systems: list[ObjectTechDebtSystem] = Field(default_factory=list)
+    # Debt still logged straight on the capability / activity / domain (before the move to systems).
+    legacy_direct_items: list[ProductTechDebtItem] = Field(default_factory=list)
+
+
+class TechDebtMoveRequest(BaseModel):
+    target_id: UUID
 
 
 class ObjectListResponse(BaseModel):

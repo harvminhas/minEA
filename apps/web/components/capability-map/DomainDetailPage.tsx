@@ -29,7 +29,7 @@ import { useQueryRefreshing } from "@/lib/use-query-refreshing";
 import { usePermissions } from "@/lib/use-permissions";
 import { recordPageTabFromSearch, recordPageTabQuery, type RecordPageTab } from "@/lib/record-tabs";
 import { ObjectDrawerTabs } from "@/components/risk/ObjectDrawerTabs";
-import { ObjectTechDebtTab } from "@/components/risk/ObjectTechDebtTab";
+import { SystemTechDebtRollup } from "@/components/capability-map/SystemTechDebtRollup";
 import { useObjectTechDebtSummary } from "@/lib/use-object-tech-debt";
 import { EntityOwnerLine } from "@/components/people/EntityOwnerLine";
 import { useModelCatalog } from "@/lib/use-model-catalog";
@@ -313,13 +313,13 @@ export function DomainDetailPage({ domainId }: Props) {
 
         {activeTab === "tech_debt" && (
           <div className="p-8 max-w-4xl" data-testid="domain-tech-debt">
-            <ObjectTechDebtTab
-              objectId={domain.id}
+            <SystemTechDebtRollup
+              level="domain"
               objectName={domain.name}
-              objectKind="business_domain"
               summary={debt.data}
               isLoading={debt.isLoading}
               onRefresh={() => void debt.refetch()}
+              linkSystem={{ label: "Map apps to capabilities", href: capabilitiesPath }}
             />
           </div>
         )}

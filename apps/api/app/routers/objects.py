@@ -1,5 +1,5 @@
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
@@ -18,6 +18,7 @@ from app.schemas.objects import (
     ObjectListResponse,
     ObjectRead,
     ObjectTechDebtSummary,
+    TechDebtMoveRequest,
     ObjectUpdate,
     SystemProductLinksResponse,
     TypeSwitchRequest,
@@ -31,7 +32,7 @@ from app.services.infra_fields import validate_infra_patch
 from app.services.object_history import describe_object_history
 from app.schemas.relationships import RelationshipRead
 from app.services.type_switch import SwitchLink, apply_type_switch, plan_type_switch
-from app.services.object_tech_debt import tech_debt_summary_for_object
+from app.services.object_tech_debt import MoveTechDebtError, move_tech_debt, tech_debt_summary_for_object
 from app.services.owner_fields import apply_ownership_write_resolved, ownership_from_body, ownership_read_payload
 from app.services.system_products import (
     link_system_to_product,
@@ -69,6 +70,60 @@ router = APIRouter(
 def _create_properties(object_type: str, properties: dict) -> dict:
     merged = apply_ai_features(object_type, apply_cost_lines(object_type, properties))
     return _apply_assessment_properties(object_type, merged)
+
+
+CAPABILITY_GAP_LIMIT = 50
+CAPABILITY_GAP_TEXT_LIMIT = 500
+CAPABILITY_NOTES_LIMIT = 4000
+
+
+def _apply_capability_notes(object_type: str, properties: dict, patch: dict) -> None:
+    """Capability Gaps & pain points (assessment_gaps) and Notes & context (notes).
+
+    assessment_gaps: a list of {id, text, added_at?, added_by?} (plain strings are accepted);
+    blank entries are dropped. notes: a string; blank removes it.
+    """
+    if "assessment_gaps" not in patch and "notes" not in patch:
+        return
+    if object_type != "capability":
+        raise ValueError("assessment_gaps and notes are only valid on capabilities.")
+    if "assessment_gaps" in patch and "assessment_gaps" in properties:
+        raw = properties.get("assessment_gaps")
+        if not isinstance(raw, list):
+            raise ValueError("assessment_gaps must be a list.")
+        gaps: list[dict] = []
+        for entry in raw:
+            if isinstance(entry, str):
+                entry = {"text": entry}
+            if not isinstance(entry, dict):
+                raise ValueError("Each gap must be text or an object with text.")
+            text = str(entry.get("text") or "").strip()
+            if not text:
+                continue
+            if len(text) > CAPABILITY_GAP_TEXT_LIMIT:
+                raise ValueError(f"A gap can be at most {CAPABILITY_GAP_TEXT_LIMIT} characters.")
+            gap = {"id": str(entry.get("id") or uuid4()), "text": text}
+            for key in ("added_at", "added_by"):
+                if entry.get(key):
+                    gap[key] = str(entry[key])[:120]
+            gaps.append(gap)
+        if len(gaps) > CAPABILITY_GAP_LIMIT:
+            raise ValueError(f"A capability can have at most {CAPABILITY_GAP_LIMIT} gaps.")
+        if gaps:
+            properties["assessment_gaps"] = gaps
+        else:
+            properties.pop("assessment_gaps", None)
+    if "notes" in patch and "notes" in properties:
+        notes = properties.get("notes")
+        if not isinstance(notes, str):
+            raise ValueError("notes must be text.")
+        notes = notes.strip()
+        if len(notes) > CAPABILITY_NOTES_LIMIT:
+            raise ValueError(f"Notes can be at most {CAPABILITY_NOTES_LIMIT} characters.")
+        if notes:
+            properties["notes"] = notes
+        else:
+            properties.pop("notes", None)
 
 
 def _apply_assessment_properties(object_type: str, properties: dict) -> dict:
@@ -448,6 +503,7 @@ async def update_object(
             merged = apply_ai_features(obj.type, merged, strict="ai_features" in value)
             try:
                 _apply_assessment_properties(obj.type, merged)
+                _apply_capability_notes(obj.type, merged, value)
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
             if merged != (obj.properties or {}):
@@ -596,6 +652,37 @@ async def get_object_tech_debt(
         db, object_id, ctx.workspace.id, ctx.org_id
     )
     return ObjectTechDebtSummary.model_validate(summary)
+
+
+@router.post("/{object_id}/tech-debt/move", response_model=ObjectRead)
+async def move_object_tech_debt(
+    object_id: UUID,
+    body: TechDebtMoveRequest,
+    ctx: TenancyContext = Depends(get_workspace_context),
+    db: AsyncSession = Depends(get_db),
+) -> ObjectRead:
+    """Move a tech debt item (e.g. one logged directly on a capability) onto a system."""
+    await ctx.require_permission(db, "object.edit")
+    assert ctx.workspace
+    try:
+        debt = await move_tech_debt(db, object_id, body.target_id, ctx.workspace.id, ctx.org_id, ctx.user_id)
+    except MoveTechDebtError as exc:
+        code = status.HTTP_404_NOT_FOUND if "not found" in str(exc) else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    target_affects = (debt.properties or {}).get("affects") or {}
+    db.add(ChangeLog(
+        workspace_id=ctx.workspace.id,
+        org_id=ctx.org_id,
+        object_id=debt.id,
+        object_type=debt.type,
+        action="updated",
+        diff={"action_type": "moved_tech_debt", "to": target_affects},
+        performed_by=ctx.user_id,
+    ))
+    await notify_workspace_data_changed(db, ctx.workspace.id, ctx.org_id)
+    await db.commit()
+    await db.refresh(debt)
+    return await _to_read(db, debt)
 
 
 @router.get("/{object_id}/products", response_model=SystemProductLinksResponse)

@@ -21,6 +21,7 @@ import type { CapObj, CapEdge } from "@/lib/capability-tree";
 import type { ProcessLike } from "@/components/assessment/ActivityAssessmentTab";
 import { scoreTone } from "@/components/assessment/ScorePips";
 import { cn } from "@/lib/utils";
+import { activityGapsFor, parseAssessmentGaps } from "@/lib/capability-notes";
 
 export function CapabilityAssessmentTab({
   node,
@@ -32,6 +33,7 @@ export function CapabilityAssessmentTab({
   suggestedPosture,
   canEdit,
   onSetAssessment,
+  addedBy = null,
 }: {
   node: TreeNode;
   linksByTarget: Map<string, AppLink[]>;
@@ -42,6 +44,8 @@ export function CapabilityAssessmentTab({
   suggestedPosture?: SuggestedPosture | null;
   canEdit: boolean;
   onSetAssessment?: (patch: AssessmentPatch) => void;
+  /** Name stamped on new gaps ("Added by …"). */
+  addedBy?: string | null;
 }) {
   const activities = node.children.length ? node.children : [];
   const appIds = new Set<string>();
@@ -65,6 +69,9 @@ export function CapabilityAssessmentTab({
           suggested={suggestedPosture ?? null}
           canEdit={canEdit}
           onChange={onSetAssessment}
+          gaps={parseAssessmentGaps((objects.find((object) => object.id === node.id)?.properties as Record<string, unknown> | undefined)?.assessment_gaps)}
+          activityGaps={activityGapsFor(activities, linksByTarget)}
+          addedBy={addedBy}
         />
       ) : null}
 

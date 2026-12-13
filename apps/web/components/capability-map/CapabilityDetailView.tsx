@@ -22,6 +22,8 @@ import { ActivityAssessmentTab, type ProcessLike } from "@/components/assessment
 import { ArchitectureBreadcrumb } from "@/components/capability-map/ArchitectureBreadcrumb";
 import { architectureRecordCrumbs } from "@/lib/architecture-breadcrumb";
 import { CapabilityAssessmentTab } from "@/components/assessment/CapabilityAssessmentTab";
+import { CapabilityNotesBlock, TechDebtSummaryCard } from "@/components/capability-map/CapabilityOverviewCards";
+import type { ObjectTechDebtSummary } from "@minea/types";
 import type { FunctionalAssessment } from "@minea/types";
 import type { CapEdge, CapObj } from "@/lib/capability-tree";
 import { CapabilityRelationshipsSection } from "@/components/capability-map/CapabilityRelationshipsSection";
@@ -65,6 +67,13 @@ export type CapabilityDetailViewProps = {
   historyCount?: number;
   description?: string;
   onSetDescription?: (value: string) => void;
+  /** Overview "Notes & context" (properties.notes). */
+  notes?: string;
+  onSetNotes?: (value: string) => void;
+  /** Rolled-up system tech debt, for the Overview summary card. */
+  techDebtSummary?: ObjectTechDebtSummary;
+  /** Name stamped on new assessment gaps. */
+  currentUserName?: string | null;
   ownerLine?: ReactNode;
   techDebtPanel?: ReactNode;
   historyPanel?: ReactNode;
@@ -116,6 +125,10 @@ export function CapabilityDetailView({
   historyCount = 0,
   description = "",
   onSetDescription,
+  notes = "",
+  onSetNotes,
+  techDebtSummary,
+  currentUserName = null,
   ownerLine,
   techDebtPanel,
   historyPanel,
@@ -266,6 +279,11 @@ export function CapabilityDetailView({
               )}
             </div>
 
+            <div className="mb-5 grid gap-2.5 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+              <CapabilityNotesBlock notes={notes} canEdit={Boolean(canEdit && onSetNotes)} onSave={onSetNotes} />
+              <TechDebtSummaryCard summary={techDebtSummary} onView={() => onTab("tech_debt")} />
+            </div>
+
             <div className="mb-5 grid grid-cols-3 gap-2.5">
           <Kpi value={String(node.uniqueAppIds.length)} label="Apps, rolled up once" />
           <Kpi value={moneyLabel(node.cost)} label="Annual spend" />
@@ -394,6 +412,7 @@ export function CapabilityDetailView({
               suggestedPosture={suggestedPosture}
               canEdit={Boolean(canEdit)}
               onSetAssessment={onSetAssessment}
+              addedBy={currentUserName}
             />
           )
         ) : null}

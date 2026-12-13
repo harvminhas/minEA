@@ -125,6 +125,7 @@ def _debt_item_from_row(row: DebtRow) -> dict | None:
         "affects_name": affects.get("object_name") or "Unknown",
         "affects_kind": affects.get("object_kind") or "application",
         "identified_by": props.get("identified_by"),
+        "debt_status": props.get("debt_status") or "open",
         "_rank": SEVERITY_RANK.get(severity, 9),
         "_affect_oid": _normalize_object_id(affects.get("object_id")),
     }

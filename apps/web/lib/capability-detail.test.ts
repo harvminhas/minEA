@@ -264,7 +264,7 @@ test("capability detail view and app form picker stay in source", () => {
   assert.match(screen, /detailsOpen = false/);
   assert.match(page, /recordPageTabFromSearch/);
   assert.match(page, /EntityOwnerLine/);
-  assert.match(page, /ObjectTechDebtTab/);
+  assert.match(page, /SystemTechDebtRollup/);
   assert.match(page, /EntityHistoryPanel/);
   assert.match(view, /ObjectDrawerTabs/);
   assert.match(view, /id: "overview"/);
@@ -277,7 +277,7 @@ test("capability detail view and app form picker stay in source", () => {
   const domainPage = readFileSync(new URL("../components/capability-map/DomainDetailPage.tsx", import.meta.url), "utf8");
   assert.match(domainPage, /ObjectDrawerTabs/);
   assert.match(domainPage, /EntityOwnerLine/);
-  assert.match(domainPage, /objectKind="business_domain"/);
+  assert.match(domainPage, /<SystemTechDebtRollup[\s\S]*level="domain"/);
   assert.match(domainPage, /DomainHistoryTab/);
   assert.match(domainPage, /domain-section-mapping/);
   assert.doesNotMatch(domainPage, />Details</);

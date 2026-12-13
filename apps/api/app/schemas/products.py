@@ -47,6 +47,7 @@ class ProductTechDebtItem(BaseModel):
     age_days: int
     affects_name: str
     affects_kind: str
+    debt_status: str | None = None
     owner: str | None = None
     remediation: ProductTechDebtRemediation | None = None
 

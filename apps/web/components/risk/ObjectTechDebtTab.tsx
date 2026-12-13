@@ -179,7 +179,7 @@ export function ObjectTechDebtTab({
   );
 }
 
-function TechDebtDetailLoader({
+export function TechDebtDetailLoader({
   debtId,
   onClose,
   onUpdate,

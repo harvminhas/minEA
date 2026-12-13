@@ -676,6 +676,13 @@ export const objectsApi = {
       { token }
     ),
 
+  /** Move a tech debt item (e.g. one logged on a capability) onto a system. */
+  moveTechDebt: (orgSlug: string, workspaceSlug: string, debtId: string, targetId: string, token: string) =>
+    apiFetch<MinEAObject>(
+      `${wsBase(orgSlug, workspaceSlug)}/objects/${debtId}/tech-debt/move`,
+      { method: "POST", token, body: JSON.stringify({ target_id: targetId }) }
+    ),
+
   productLinks: (orgSlug: string, workspaceSlug: string, objectId: string, token: string) =>
     apiFetch<SystemProductLinksResponse>(
       `${wsBase(orgSlug, workspaceSlug)}/objects/${objectId}/products`,

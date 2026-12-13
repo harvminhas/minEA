@@ -42,7 +42,8 @@ import { useCapabilityMappedLinks } from "@/lib/use-capability-mapped-links";
 import type { MappedScope } from "@/lib/capability-mapping";
 import { recordPageTabFromSearch, recordPageTabQuery, type RecordPageTab } from "@/lib/record-tabs";
 import { EntityOwnerLine } from "@/components/people/EntityOwnerLine";
-import { ObjectTechDebtTab } from "@/components/risk/ObjectTechDebtTab";
+import { SystemTechDebtRollup } from "@/components/capability-map/SystemTechDebtRollup";
+import { capabilityNotes } from "@/lib/capability-notes";
 import { useObjectTechDebtSummary } from "@/lib/use-object-tech-debt";
 import { EntityHistoryPanel } from "@/components/shared/EntityHistory";
 
@@ -55,7 +56,7 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
   // Model › Capabilities or Views › Capability map: carried through tabs and activities for the back link.
   const origin = useMemo(() => capabilityOriginFrom(params.toString()), [params]);
   const { basePath, orgSlug, workspaceSlug } = useTenancy();
-  const { getToken } = useAuth();
+  const { getToken, user } = useAuth();
   const { canEdit, canCreate } = usePermissions();
   const catalog = useModelCatalog();
   const queryClient = useQueryClient();
@@ -210,6 +211,12 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
       applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: updated });
     });
 
+  const onSetNotes = (value: string) =>
+    run(async (token) => {
+      const updated = await objectsApi.update(orgSlug, workspaceSlug, recordId, { properties: { notes: value } }, token);
+      applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: updated });
+    });
+
   const onSetFitness = (link: AppLink, fitness: "strong" | "adequate" | "weak") =>
     run(async (token) => {
       const updated = await relationshipsApi.updateAttributes(
@@ -346,6 +353,10 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
       historyCount={historyEntries.length}
       description={recordObject?.description ?? ""}
       onSetDescription={onSetDescription}
+      notes={capabilityNotes(recordObject?.properties as Record<string, unknown> | undefined)}
+      onSetNotes={onSetNotes}
+      techDebtSummary={debt.data}
+      currentUserName={user?.displayName || user?.email || null}
       ownerLine={
         <EntityOwnerLine
           objectId={viewNode.id}
@@ -356,13 +367,13 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
         />
       }
       techDebtPanel={
-        <ObjectTechDebtTab
-          objectId={viewNode.id}
+        <SystemTechDebtRollup
+          level={activityNode ? "activity" : "capability"}
           objectName={viewNode.name}
-          objectKind="capability"
           summary={debt.data}
           isLoading={debt.isLoading}
           onRefresh={() => void debt.refetch()}
+          linkSystem={canCreate ? { label: "+ Link a supporting app", onClick: () => setAddFor(viewNode.id) } : undefined}
         />
       }
       historyPanel={
