@@ -53,7 +53,13 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   const catalogRows = useMemo(() => catalog.data?.rows ?? [], [catalog.data]);
   const rows = useMemo(() => capabilityRows(objects, edges), [objects, edges]);
   const l2Count = useMemo(() => l2Capabilities(objects).length, [objects]);
-  const structure = useStructureActions(objects);
+  const [addToDomain, setAddToDomain] = useState<{ id: string; name: string } | null>(null);
+  const structure = useStructureActions(objects, {
+    onAddCapability: (domain) => {
+      setError("");
+      setAddToDomain(domain);
+    },
+  });
   const groups = useMemo(() => groupByDomain(rows), [rows]);
   const gaps = rows.filter((row) => row.gap).length;
   const [mode, setMode] = useState<Mode>("none");
@@ -218,6 +224,21 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
           onSaved={() => {
             refreshMap();
             setMode("none");
+          }}
+          onError={setError}
+        />
+      )}
+
+      {addToDomain && canCreate && (
+        <CapabilityAddPanel
+          key={addToDomain.id}
+          objects={objects}
+          domainSuggestions={domainSuggestions(objects)}
+          domain={addToDomain}
+          onCancel={() => setAddToDomain(null)}
+          onSaved={() => {
+            refreshMap();
+            setAddToDomain(null);
           }}
           onError={setError}
         />
@@ -408,22 +429,6 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
                       </td>
                     </tr>
                   )}
-                  {structure.draft?.kind === "capability" && domainObjId(objects, group.domain) === structure.draft.domainId ? (
-                    <tr data-testid="structure-create-capability-row">
-                      <td colSpan={3} className="px-2 py-2" onClick={(event) => event.stopPropagation()}>
-                        <InlineCreate
-                          ariaLabel="New capability name"
-                          placeholder="Capability name"
-                          testId="structure-create-capability"
-                          className="text-[13px]"
-                          pending={structure.pending}
-                          error={structure.error}
-                          onCancel={structure.cancelDraft}
-                          onSave={(name) => structure.commitDraft(name)}
-                        />
-                      </td>
-                    </tr>
-                  ) : null}
                   {top.map((row) => (
                     <ListRows key={row.id} row={row} childrenRows={children.get(row.id) ?? []} selectedId={selectedId} onOpen={openCapability} objects={objects} structure={structure} />
                   ))}
@@ -437,10 +442,6 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   );
 }
 
-
-function domainObjId(objects: readonly { id: string; type: string; name: string }[], name: string) {
-  return objects.find((item) => item.type === "business_domain" && item.name === name)?.id ?? null;
-}
 
 function ListRows({
   row,

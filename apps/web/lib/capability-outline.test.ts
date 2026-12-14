@@ -8,6 +8,8 @@ import {
   canIndent,
   emptyOutline,
   indentRow,
+  lockOutlineToDomain,
+  outlineForDomain,
   describePaste,
   hasChildren,
   outdentRow,
@@ -469,4 +471,42 @@ test("a pasted outline never leaves a capability or activity without its parent"
   const result = pasteIntoRow(emptyOutline(id), 0, "      Deep activity\n  Capability\nDomain", { makeId: id });
   assert.equal(result.rows[0]!.level, 0);
   assert.ok(result.rows.every((row, i) => i === 0 || row.level <= result.rows[i - 1]!.level + 1));
+});
+
+// --- adding capabilities to an existing domain -----------------------------
+
+test("adding to an existing domain starts with that domain and one empty capability row", async () => {
+  reset();
+  assert.deepEqual(texts(outlineForDomain("Finance", id)), ["0:Finance", "1:"]);
+});
+
+test("a domain outline keeps the existing domain first and turns any other domain into its capability", async () => {
+  reset();
+  const start = outlineForDomain("Finance", id);
+  // A list pasted into the capability row becomes capabilities under Finance.
+  const list = pasteIntoRow(start, 1, "Invoice processing\nPayment runs\n", { makeId: id });
+  assert.deepEqual(texts(lockOutlineToDomain(list.rows, "Finance")), ["0:Finance", "1:Invoice processing", "1:Payment runs"]);
+  // Columns that name other domains are folded in under Finance, with their contents one level down.
+  const columns = pasteIntoRow(
+    start,
+    1,
+    "Domain\tCapability\tActivity\nFinance\tGeneral ledger\tClose the month\nPeople\tPayroll\tRun payroll\nLegal\tContracts\tReview a contract",
+    { makeId: id },
+  );
+  assert.deepEqual(texts(lockOutlineToDomain(columns.rows, "Finance")), [
+    "0:Finance",
+    "1:General ledger",
+    "2:Close the month",
+    "1:People",
+    "2:Payroll",
+    "2:Run payroll",
+    "1:Legal",
+    "2:Contracts",
+    "2:Review a contract",
+  ]);
+  // The domain row can't be renamed or lost.
+  assert.deepEqual(texts(lockOutlineToDomain([{ id: "x", level: 0, text: "Something else" }], "Finance")), ["0:Finance", "1:"]);
+  const domains = rowsToDomains(lockOutlineToDomain(columns.rows, "Finance"));
+  assert.equal(domains.length, 1);
+  assert.equal(domains[0]!.name, "Finance");
 });

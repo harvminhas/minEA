@@ -28,6 +28,37 @@ export function emptyOutline(makeId: () => string = nextOutlineId): OutlineRow[]
   return [{ id: makeId(), level: 0, text: "" }];
 }
 
+/** Adding capabilities to an existing domain: that domain's row, then one empty capability row. */
+export function outlineForDomain(name: string, makeId: () => string = nextOutlineId): OutlineRow[] {
+  return [
+    { id: makeId(), level: 0, text: name },
+    { id: makeId(), level: 1, text: "" },
+  ];
+}
+
+/**
+ * Keep the outline under one existing domain: the first row stays that domain, and anything
+ * pasted or moved out as another domain becomes a capability of it (its children move in too).
+ */
+export function lockOutlineToDomain(rows: OutlineRow[], name: string): OutlineRow[] {
+  if (!rows.length) return outlineForDomain(name);
+  const [first, ...rest] = rows;
+  const next: OutlineRow[] = [{ ...first!, level: 0, text: name }];
+  let inOtherDomain = false;
+  for (const row of rest) {
+    if (row.level === 0) {
+      inOtherDomain = true;
+      next.push({ ...row, level: 1 });
+    } else if (inOtherDomain) {
+      next.push({ ...row, level: Math.min(2, row.level + 1) as OutlineLevel });
+    } else {
+      next.push(row);
+    }
+  }
+  if (!next.some((row) => row.level === 1)) next.push({ id: nextOutlineId(), level: 1, text: "" });
+  return repairLevels(next);
+}
+
 function leadingIndent(line: string): number {
   const tabs = line.match(/^\t+/)?.[0].length ?? 0;
   if (tabs) return tabs;

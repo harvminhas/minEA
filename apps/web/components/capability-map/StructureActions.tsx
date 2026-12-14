@@ -406,13 +406,15 @@ function MoveNodeDialog({
   );
 }
 
-export type StructureDraft =
-  | { kind: "capability"; domainId: string }
-  | { kind: "activity"; parentId: string; domainId?: string | null };
+export type StructureDraft = { kind: "activity"; parentId: string; domainId?: string | null };
 
 export function useStructureActions(
   objects: readonly MinEAObject[],
-  options?: { onDeleted?: (target: StructureTarget) => void },
+  options?: {
+    onDeleted?: (target: StructureTarget) => void;
+    /** "Add capability" on a domain opens the shared Add capabilities editor for that domain. */
+    onAddCapability?: (domain: { id: string; name: string }) => void;
+  },
 ) {
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug } = useTenancy();
@@ -466,7 +468,9 @@ export function useStructureActions(
   const addCapability = (domainId: string) => {
     setRenamingId(null);
     setError("");
-    setDraft({ kind: "capability", domainId });
+    setDraft(null);
+    const domain = objects.find((item) => item.id === domainId && item.type === "business_domain");
+    if (domain) options?.onAddCapability?.({ id: domain.id, name: domain.name });
   };
 
   const addActivity = (parentId: string, domainId?: string | null) => {
@@ -490,12 +494,8 @@ export function useStructureActions(
     }
     return run(async () => {
       const properties: Record<string, string> = {};
-      if (current.kind === "capability") {
-        if (current.domainId) properties.domain_id = current.domainId;
-      } else {
-        properties.parent_id = current.parentId;
-        if (current.domainId) properties.domain_id = current.domainId;
-      }
+      properties.parent_id = current.parentId;
+      if (current.domainId) properties.domain_id = current.domainId;
       const created = await objectsApi.create(
         orgSlug!,
         workspaceSlug!,

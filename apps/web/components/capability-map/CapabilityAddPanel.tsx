@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { MinEAObject, SuggestedDomain } from "@minea/types";
 import { catalogApi, capabilityMapApi, objectsApi, relationshipsApi } from "@/lib/api-client";
@@ -17,7 +17,9 @@ import {
   emptyOutline,
   hasChildren,
   indentRow,
+  lockOutlineToDomain,
   outdentRow,
+  outlineForDomain,
   pasteIntoRow,
   previewFromRows,
   removeBlock,
@@ -58,6 +60,7 @@ export function CapabilityAddPanel({
   objects,
   domainSuggestions,
   initialMode = "area",
+  domain: fixedDomain,
   onCancel,
   onSaved,
   onError,
@@ -65,6 +68,8 @@ export function CapabilityAddPanel({
   objects: readonly MinEAObject[];
   domainSuggestions: string[];
   initialMode?: AddPanelMode;
+  /** Set when adding capabilities to an existing domain: the domain row is fixed and no other domain is added. */
+  domain?: { id: string; name: string } | null;
   onCancel: () => void;
   onSaved: () => void;
   onError?: (message: string) => void;
@@ -72,9 +77,20 @@ export function CapabilityAddPanel({
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug } = useTenancy();
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<AddPanelMode>(initialMode);
-  const [rows, setRows] = useState<OutlineRow[]>(() => emptyOutline());
-  const [focus, setFocus] = useState(0);
+  const locked = fixedDomain ?? null;
+  const [mode, setMode] = useState<AddPanelMode>(locked ? "area" : initialMode);
+  const [rows, setRowsState] = useState<OutlineRow[]>(() => (locked ? outlineForDomain(locked.name) : emptyOutline()));
+  const [focus, setFocus] = useState(locked ? 1 : 0);
+  const lockedName = locked?.name;
+  const setRows = useCallback(
+    (update: OutlineRow[] | ((current: OutlineRow[]) => OutlineRow[])) => {
+      setRowsState((current) => {
+        const next = typeof update === "function" ? update(current) : update;
+        return lockedName === undefined ? next : lockOutlineToDomain(next, lockedName);
+      });
+    },
+    [lockedName],
+  );
   const [lastPaste, setLastPaste] = useState<{ message: string; before: OutlineRow[]; after: OutlineRow[]; ids: string[] } | null>(null);
   const [capName, setCapName] = useState("");
   const [domain, setDomain] = useState("");
@@ -92,7 +108,8 @@ export function CapabilityAddPanel({
 
   // The Undo paste line only stays while the outline is exactly as the paste left it.
   useEffect(() => {
-    if (lastPaste && rows !== lastPaste.after) setLastPaste(null);
+    // Compare contents: in domain mode the outline is rebuilt on every change, so identity differs.
+    if (lastPaste && JSON.stringify(rows) !== JSON.stringify(lastPaste.after)) setLastPaste(null);
   }, [rows, lastPaste]);
 
   const apps = useMemo(
@@ -132,6 +149,16 @@ export function CapabilityAddPanel({
   };
 
   const onRowKey = (index: number, event: KeyboardEvent<HTMLInputElement>) => {
+    if (locked && index === 0) {
+      // The existing domain can't be edited or moved here.
+      if (event.key === "Enter") {
+        event.preventDefault();
+        setFocus(Math.min(1, rows.length - 1));
+      } else if (event.key === "Backspace" || event.key === "Delete") {
+        event.preventDefault();
+      }
+      return;
+    }
     if (event.key === "Tab") {
       event.preventDefault();
       setRows((current) => (event.shiftKey ? outdentRow(current, index) : indentRow(current, index)));
@@ -153,6 +180,8 @@ export function CapabilityAddPanel({
     }
     if (event.key === "Backspace" && !rows[index]?.text && index > 0) {
       event.preventDefault();
+      // In a domain, the empty capability row stays, so there is always somewhere to type.
+      if (locked && index === 1 && rows.length === 2) return;
       const next = removeRow(rows, index);
       setRows(next.rows);
       setFocus(next.focus);
@@ -169,6 +198,10 @@ export function CapabilityAddPanel({
   };
 
   const onRowPaste = (index: number, event: ClipboardEvent<HTMLInputElement>) => {
+    if (locked && index === 0) {
+      event.preventDefault();
+      return;
+    }
     const text = event.clipboardData.getData("text");
     // One plain name pastes into the row as usual. Anything with a line break or a tab is a list.
     if (!/[\r\n\t]/.test(text)) return;
@@ -183,13 +216,15 @@ export function CapabilityAddPanel({
     const message = describePaste(result);
     const had = new Set(rows.map((row) => row.id));
     const ids = result.rows.filter((row) => !had.has(row.id) || (row.id === rows[index]?.id && !norm(rows[index]!.text))).map((row) => row.id);
-    setLastPaste(message ? { message, before: rows, after: result.rows, ids } : null);
+    // The domain mode reshapes the pasted rows, so remember the outline as it will be shown.
+    const after = locked ? lockOutlineToDomain(result.rows, locked.name) : result.rows;
+    setLastPaste(message ? { message, before: rows, after, ids } : null);
   };
 
   const undoPaste = () => {
     if (!lastPaste) return;
     setRows(lastPaste.before);
-    setFocus(0);
+    setFocus(locked ? 1 : 0);
     setLastPaste(null);
   };
 
@@ -342,13 +377,15 @@ export function CapabilityAddPanel({
 
   return (
     <Dialog
-      title="Add to the map"
+      title={locked ? "Add capabilities" : "Add to the map"}
       labelledBy="capability-add-title"
       testId="capability-add-panel"
       size="lg"
       onClose={onCancel}
       description={
-        mode === "area"
+        locked
+          ? `Add capabilities and their activities to ${locked.name}. Nothing is saved until you add them.`
+          : mode === "area"
           ? "Write the domain, its capabilities and their activities together. Nothing is saved until you add it."
           : "Add the capability and what happens under it together. You can link apps now, or later from Map apps."
       }
@@ -365,11 +402,12 @@ export function CapabilityAddPanel({
             onClick={() => void save()}
             className="h-8 rounded-lg bg-[#5b4ce6] px-3 text-[13px] font-semibold text-white disabled:opacity-50"
           >
-            {busy ? "Adding…" : mode === "area" ? "Add to the map" : "Add this capability"}
+            {busy ? "Adding…" : locked ? "Add capabilities" : mode === "area" ? "Add to the map" : "Add this capability"}
           </button>
         </>
       }
     >
+      {locked ? null : (
       <div className="mb-3 inline-flex rounded-lg bg-[#f3f4f8] p-0.5 text-[12.5px]" role="tablist" aria-label="What to add">
         {([
           ["area", "A whole area"],
@@ -388,6 +426,7 @@ export function CapabilityAddPanel({
           </button>
         ))}
       </div>
+      )}
 
       {mode === "area" ? (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(220px,1fr)]">
@@ -427,6 +466,8 @@ export function CapabilityAddPanel({
                         value={row.text}
                         aria-label={KIND[row.level]}
                         placeholder={PLACEHOLDER[row.level]}
+                        readOnly={Boolean(locked) && index === 0}
+                        aria-readonly={Boolean(locked) && index === 0 ? true : undefined}
                         onChange={(event) => setRows((current) => setRowText(current, index, event.target.value))}
                         onFocus={() => setFocus(index)}
                         onKeyDown={(event) => onRowKey(index, event)}
@@ -434,6 +475,7 @@ export function CapabilityAddPanel({
                         className={cn(
                           "h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1c2230] outline-none placeholder:text-[#9aa0ae]",
                           row.level === 0 && "font-semibold",
+                          locked && index === 0 && "cursor-default",
                         )}
                       />
                       {row.level === 0 && children ? (
@@ -456,7 +498,7 @@ export function CapabilityAddPanel({
                           + Activity
                         </button>
                       ) : null}
-                      {filled ? (
+                      {filled && !(locked && index === 0) ? (
                         <button
                           type="button"
                           data-testid="outline-remove-row"
@@ -498,6 +540,7 @@ export function CapabilityAddPanel({
                 </button>
               </div>
             ) : null}
+            {locked ? null : (
             <div className="mt-2">
               <button
                 type="button"
@@ -508,6 +551,7 @@ export function CapabilityAddPanel({
                 + Another domain
               </button>
             </div>
+            )}
             <p className="mt-1.5 text-[11.5px] text-[#6b7289]">
               Paste a list or spreadsheet columns into any row. The lines go in at that row&apos;s level.
             </p>

@@ -243,23 +243,6 @@ export function CapabilityHeatMap({
               {domain.children.map((node) => (
                 <Tile key={node.id} node={node} metric={metric} onOpen={onOpen} focused={Boolean(focusDomainId) && node.domainId === focusDomainId} structure={structure} />
               ))}
-              {structure?.draft?.kind === "capability" && structure.draft.domainId === domain.id ? (
-                <div
-                  data-testid="structure-create-capability-tile"
-                  className="flex min-h-[88px] flex-col justify-center rounded-xl border border-dashed border-[#c4b5fd] bg-[#fafafe] p-3"
-                >
-                  <InlineCreate
-                    ariaLabel="New capability name"
-                    placeholder="Capability name"
-                    testId="structure-create-capability"
-                    className="text-[13.5px]"
-                    pending={structure.pending}
-                    error={structure.error}
-                    onCancel={structure.cancelDraft}
-                    onSave={(name) => structure.commitDraft(name)}
-                  />
-                </div>
-              ) : null}
             </div>
           </section>
         ))}

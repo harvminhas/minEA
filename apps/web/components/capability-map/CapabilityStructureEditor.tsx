@@ -123,7 +123,12 @@ export function CapabilityStructureEditor({
       applyCatalogWrite(queryClient, orgSlug!, workspaceSlug!, { object: created });
     });
 
-  const addCapability = (domainId: string) =>
+  const addCapability = (domainId: string) => {
+    // A real domain opens the shared Add capabilities editor; only "No domain" keeps the quick create.
+    if (domainId) {
+      structure.addCapability(domainId);
+      return;
+    }
     void run(async () => {
       const t = await token();
       const created = await objectsApi.create(
@@ -134,6 +139,7 @@ export function CapabilityStructureEditor({
       );
       applyCatalogWrite(queryClient, orgSlug!, workspaceSlug!, { object: created });
     });
+  };
 
   const addActivity = (parentId: string, domainId: string) =>
     void run(async () => {

@@ -78,14 +78,40 @@ test("architect heat map and list expose structure menus; structure editor no lo
   assert.match(detail, /Move to another capability/);
 });
 
-test("Add activity and Add capability open an inline name field instead of creating immediately", () => {
+test("Add capability on a domain opens the shared Add capabilities editor for that domain", () => {
+  const actions = src("components/capability-map/StructureActions.tsx");
+  const addCapability = actions.slice(actions.indexOf("const addCapability"), actions.indexOf("const addActivity"));
+  assert.match(addCapability, /options\?\.onAddCapability\?\.\(\{ id: domain\.id, name: domain\.name \}\)/);
+  assert.doesNotMatch(addCapability, /objectsApi\.create/);
+  assert.doesNotMatch(actions, /kind: "capability"; domainId/);
+
+  const section = src("components/mvp/CapabilitiesSection.tsx");
+  assert.match(section, /onAddCapability: \(domain\) => \{/);
+  assert.match(section, /setAddToDomain\(domain\)/);
+  assert.match(section, /domain=\{addToDomain\}/);
+  assert.doesNotMatch(section, /structure-create-capability/);
+  const heat = src("components/capability-map/CapabilityHeatMap.tsx");
+  assert.match(heat, /structure\.addCapability\(domain\.id\)/);
+  assert.doesNotMatch(heat, /structure-create-capability/);
+  const editor = src("components/capability-map/CapabilityStructureEditor.tsx");
+  assert.match(editor, /structure\.addCapability\(domainId\)/);
+
+  const panel = src("components/capability-map/CapabilityAddPanel.tsx");
+  assert.match(panel, /outlineForDomain\(locked\.name\)/);
+  assert.match(panel, /lockOutlineToDomain\(next, lockedName\)/);
+  assert.match(panel, /"Add capabilities"/);
+  assert.match(panel, /Add capabilities and their activities to \$\{locked\.name\}/);
+  assert.match(panel, /readOnly=\{Boolean\(locked\) && index === 0\}/);
+  assert.match(panel, /\{locked \? null : \(/);
+  assert.match(panel, /capabilityMapApi\.accept/);
+});
+
+test("Add activity opens an inline name field instead of creating immediately", () => {
   const actions = src("components/capability-map/StructureActions.tsx");
   const addActivity = actions.slice(actions.indexOf("const addActivity"), actions.indexOf("const cancelDraft"));
   const addCapability = actions.slice(actions.indexOf("const addCapability"), actions.indexOf("const addActivity"));
   assert.match(addActivity, /setDraft\(\{ kind: "activity"/);
   assert.doesNotMatch(addActivity, /objectsApi\.create/);
-  assert.match(addCapability, /setDraft\(\{ kind: "capability"/);
-  assert.doesNotMatch(addCapability, /objectsApi\.create/);
   assert.match(actions, /const commitDraft/);
   assert.match(actions, /export function InlineCreate/);
   assert.match(actions.slice(actions.indexOf("const commitDraft")), /objectsApi\.create/);
@@ -95,13 +121,11 @@ test("Add activity and Add capability open an inline name field instead of creat
   assert.match(heat, /heat-activity-/);
   assert.match(heat, /node.children.map/);
 
-  assert.match(heat, /structure-create-capability/);
   assert.match(heat, /structure\.addActivity\(node\.id, node\.domainId\)/);
   assert.match(heat, /structure\.addCapability\(domain\.id\)/);
 
   const section = src("components/mvp/CapabilitiesSection.tsx");
   assert.match(section, /structure-create-activity/);
-  assert.match(section, /structure-create-capability/);
   assert.match(section, /structure\.addActivity\(row\.id, domainId\)/);
 
   const detail = src("components/capability-map/CapabilityDetailView.tsx");
