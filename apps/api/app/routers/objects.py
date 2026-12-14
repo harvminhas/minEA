@@ -817,6 +817,8 @@ async def delete_object(
     if not obj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Object not found")
 
+    deleted_ids: list[UUID] = [obj.id]
+
     if obj.type == "capability":
         from app.services.capability_map import is_l3
         from app.services.domain_history import capability_domain_id, log_capability_removed
@@ -835,6 +837,7 @@ async def delete_object(
             ).scalars().all()
             for child in children:
                 await db.delete(child)
+                deleted_ids.append(child.id)
 
         domain_id = capability_domain_id(obj)
         if domain_id:
@@ -849,9 +852,15 @@ async def delete_object(
             )
 
     if obj.type == "business_domain":
-        from app.services.capability_map import delete_capabilities_for_domain
+        from app.services.capability_map import delete_capabilities_for_domain, domain_capability_closure
 
+        deleted_ids.extend(row.id for row in await domain_capability_closure(db, ctx.workspace.id, ctx.org_id, obj.id))
         await delete_capabilities_for_domain(db, ctx.workspace.id, ctx.org_id, obj.id)
+
+    if obj.type in {"capability", "business_domain"}:
+        from app.services.capability_map import clear_tech_debt_affects
+
+        await clear_tech_debt_affects(db, ctx.workspace.id, ctx.org_id, deleted_ids)
 
     db.add(ChangeLog(
         workspace_id=ctx.workspace.id,

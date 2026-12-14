@@ -513,12 +513,15 @@ async def domain_capability_closure(
 ) -> list[MinEAObject]:
     """Capabilities removed when a domain is deleted.
 
-    Includes every capability scoped to the domain, plus L3 activities whose
-    parent L2 is in the domain even if the activity itself has no domain_id.
+    Includes every L2 capability scoped to the domain, plus L3 activities whose
+    parent L2 is in the domain even if the activity itself has no (or another) domain_id.
+    An activity follows its parent: one whose parent L2 is in another domain stays.
     """
     scoped = await load_domain_capabilities(db, workspace_id, org_id, domain_id)
-    by_id = {row.id: row for row in scoped}
-    l2_ids = [row.id for row in scoped if not is_l3(row.properties)]
+    # L2 capabilities belong to the domain by domain_id. Activities belong to their parent
+    # capability (parent_id), so they are collected below by parent, not by their own domain_id.
+    by_id = {row.id: row for row in scoped if not is_l3(row.properties)}
+    l2_ids = list(by_id)
     if l2_ids:
         result = await db.execute(
             select(MinEAObject).where(
@@ -1191,3 +1194,39 @@ async def load_domain_products(
             }
         )
     return items
+
+
+async def clear_tech_debt_affects(
+    db: AsyncSession,
+    workspace_id: UUID,
+    org_id: UUID,
+    deleted_ids: list[UUID],
+) -> int:
+    """Unlink tech debt items that pointed at deleted capabilities/activities.
+
+    A tech debt item logged directly on a capability keeps ``properties.affects.object_id``.
+    When that capability or activity is deleted the item stays, but the dangling link is
+    cleared. The tech debt item itself is never deleted. Returns how many items were cleared.
+    """
+    if not deleted_ids:
+        return 0
+    gone = {str(i) for i in deleted_ids}
+    rows = (
+        await db.execute(
+            select(MinEAObject).where(
+                MinEAObject.workspace_id == workspace_id,
+                MinEAObject.org_id == org_id,
+                MinEAObject.type == "tech_debt",
+            )
+        )
+    ).scalars().all()
+    cleared = 0
+    for debt in rows:
+        affects = (debt.properties or {}).get("affects")
+        if not isinstance(affects, dict):
+            continue
+        target = str(affects.get("object_id") or "").strip().lower()
+        if target and target in gone:
+            _set_props(debt, {"affects": None})
+            cleared += 1
+    return cleared

@@ -11,7 +11,18 @@ import { rowFromObject, type CatalogRow } from "@/lib/model-catalog";
 import { useTenancy } from "@/lib/tenancy";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { savesWaiting } from "@/lib/fields/save-queue";
-import { isConnectorType, markWrittenHere, onCatalogWrite, writtenHereRecently, type CatalogWrite } from "@/lib/catalog-write-bus";
+import {
+  createdHereRecently,
+  deletedHereRecently,
+  isConnectorType,
+  markCreatedHere,
+  markDeletedHere,
+  markWrittenHere,
+  onCatalogWrite,
+  writtenHereRecently,
+  type CatalogWrite,
+} from "@/lib/catalog-write-bus";
+import { isActivity } from "@/lib/capability-tree";
 import { compareUpdatedAt } from "@/lib/updated-at";
 
 export { shouldRefreshOnEnter };
@@ -88,25 +99,41 @@ export function mergeFreshCatalog(
   current: WorkspaceCatalog | undefined,
   fetched: WorkspaceCatalog,
   waiting: (id: string) => boolean = (id) => savesWaiting(id) > 0,
-  keepLocalLink: (id: string) => boolean = (id) => writtenHereRecently(id)
+  keepLocalLink: (id: string) => boolean = (id) => writtenHereRecently(id),
+  keepLocalObject: (id: string) => boolean = (id) => createdHereRecently(id),
+  deletedHere: (id: string) => boolean = (id) => deletedHereRecently(id)
 ): WorkspaceCatalog {
   if (!current) return fetched;
   const local = new Map(current.objects.map((object) => [object.id, object]));
   let kept = false;
-  const objects = fetched.objects.map((object) => {
+  const objects: MinEAObject[] = [];
+  for (const object of fetched.objects) {
+    // A fetch that started before a delete in this tab can still return the deleted record.
+    if (deletedHere(object.id)) {
+      kept = true;
+      continue;
+    }
     const mine = local.get(object.id);
     if (mine && mine !== object && (waiting(object.id) || newerHere(mine, object))) {
       kept = true;
-      return mine;
+      objects.push(mine);
+      continue;
     }
-    return object;
-  });
-  const seen = new Set(fetched.objects.map((object) => object.id));
-  for (const object of current.objects) {
-    if (!seen.has(object.id)) objects.push(object);
+    objects.push(object);
   }
+  const seen = new Set(fetched.objects.map((object) => object.id));
+  // Only objects this tab just created survive a fetch that lacks them. Anything else the server
+  // no longer returns (a domain's capabilities deleted with it, a record deleted elsewhere) goes,
+  // instead of lingering as a "No domain" orphan until a reload.
+  for (const object of current.objects) {
+    if (!seen.has(object.id) && !deletedHere(object.id) && keepLocalObject(object.id)) {
+      kept = true;
+      objects.push(object);
+    }
+  }
+  const objectIds = new Set(objects.map((object) => object.id));
   const seenRel = new Set(fetched.relationships.map((rel) => rel.id));
-  const relationships = [...fetched.relationships];
+  const relationships = fetched.relationships.filter((rel) => objectIds.has(rel.from_object_id) && objectIds.has(rel.to_object_id));
   // Only links this tab just wrote survive a fetch that lacks them; anything else the server dropped
   // (an API consumer removed, a data owner changed) goes, instead of lingering until a reload.
   for (const rel of current.relationships) {
@@ -134,6 +161,32 @@ export function applyContractWrite(
   });
 }
 
+const propId = (value: unknown) => (value == null ? "" : String(value));
+
+/**
+ * A domain, capability or activity plus everything under it: a domain's L2 capabilities (by
+ * domain_id) and their activities (by parent_id); an L2 capability's activities (by parent_id).
+ * Mirrors the API delete cascade.
+ */
+export function withStructureDescendants(objects: readonly MinEAObject[], id: string): string[] {
+  const target = objects.find((object) => object.id === id);
+  const ids = new Set<string>([id]);
+  if (!target) return [...ids];
+  const caps = objects.filter((object) => object.type === "capability");
+  if (target.type === "business_domain") {
+    for (const cap of caps) {
+      if (!isActivity(cap.properties) && propId(cap.properties?.domain_id) === id) ids.add(cap.id);
+    }
+  }
+  if (target.type === "business_domain" || (target.type === "capability" && !isActivity(target.properties))) {
+    const parents = new Set(ids);
+    for (const cap of caps) {
+      if (isActivity(cap.properties) && parents.has(propId(cap.properties?.parent_id))) ids.add(cap.id);
+    }
+  }
+  return [...ids];
+}
+
 export function applyCatalogWrite(
   queryClient: QueryClient,
   orgSlug: string,
@@ -149,9 +202,15 @@ export function applyCatalogWrite(
       });
     }
     let objects = current.objects;
-    if (change.removeId) objects = objects.filter((object) => object.id !== change.removeId);
+    let removed = new Set<string>();
+    if (change.removeId) {
+      removed = new Set(withStructureDescendants(current.objects, change.removeId));
+      markDeletedHere(removed);
+      objects = objects.filter((object) => !removed.has(object.id));
+    }
     if (change.object) {
       const next = change.object;
+      if (!objects.some((object) => object.id === next.id)) markCreatedHere(next.id);
       objects = objects.some((object) => object.id === next.id)
         ? objects.map((object) => (object.id === next.id ? next : object))
         : [...objects, next];
@@ -159,7 +218,7 @@ export function applyCatalogWrite(
     let relationships = current.relationships;
     // Deleting a record deletes its links (ON DELETE CASCADE): drop them here too.
     if (change.removeId) {
-      relationships = relationships.filter((rel) => rel.from_object_id !== change.removeId && rel.to_object_id !== change.removeId);
+      relationships = relationships.filter((rel) => !removed.has(rel.from_object_id) && !removed.has(rel.to_object_id));
     }
     if (change.removeRelationshipId) {
       relationships = relationships.filter((rel) => rel.id !== change.removeRelationshipId);

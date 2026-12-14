@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { MinEAObject, Relationship } from "@minea/types";
-import { onCatalogWrite, type CatalogWrite } from "./catalog-write-bus.ts";
+import { onCatalogWrite, resetCatalogWriteMemory, type CatalogWrite } from "./catalog-write-bus.ts";
 import { catalogQueryKey, handleCatalogWrite, mergeFreshCatalog, shapeCatalog, type WorkspaceCatalog } from "./use-model-catalog.ts";
 import { dataApi, objectsApi, relationshipsApi } from "./api-client.ts";
 import { syncApiRelationships } from "./api-relationship-utils.ts";
@@ -96,6 +96,7 @@ describe("catalog stays current after connector writes", () => {
 });
 
 describe("mergeFreshCatalog links", () => {
+  beforeEach(() => resetCatalogWriteMemory());
   const link = { id: "L", type: "consumes", from_object_id: "B", from_type: "application", to_object_id: "X", to_type: "api", attributes: {} } as unknown as Relationship;
   const objects = [obj("B", "application", "CRM"), obj("X", "api", "Orders API")];
   it("keeps a link this tab just wrote when the fetch lacks it, drops one the server removed", () => {
