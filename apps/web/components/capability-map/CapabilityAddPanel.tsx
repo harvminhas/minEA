@@ -13,11 +13,14 @@ import {
   addCapabilityRow,
   addDomainRow,
   addRowAfter,
+  describePaste,
   emptyOutline,
+  hasChildren,
   indentRow,
   outdentRow,
-  parsePastedText,
+  pasteIntoRow,
   previewFromRows,
+  removeBlock,
   removeRow,
   rowsToDomains,
   setRowText,
@@ -32,10 +35,17 @@ export type AddPanelMode = "area" | "capability";
 
 const KIND: Record<OutlineLevel, string> = { 0: "Domain", 1: "Capability", 2: "Activity" };
 const PLACEHOLDER: Record<OutlineLevel, string> = {
-  0: "Customer service",
-  1: "Handle complaints",
-  2: "Log a complaint",
+  0: "e.g. Customer service",
+  1: "Capability name",
+  2: "Activity name",
 };
+// Level pills: the domain stands out, the capability is a quiet chip, the activity is plain text.
+const PILL: Record<OutlineLevel, string> = {
+  0: "rounded bg-[#ece9ff] px-1.5 py-px font-semibold text-[#3f35b5]",
+  1: "rounded bg-[#eef0f4] px-1.5 py-px font-semibold text-[#4b5163]",
+  2: "font-medium text-[#8b90a0]",
+};
+const INDENT = 28;
 
 const norm = (value: string) => value.trim().replace(/\s+/g, " ");
 const key = (value: string) => norm(value).toLowerCase();
@@ -65,8 +75,7 @@ export function CapabilityAddPanel({
   const [mode, setMode] = useState<AddPanelMode>(initialMode);
   const [rows, setRows] = useState<OutlineRow[]>(() => emptyOutline());
   const [focus, setFocus] = useState(0);
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [pasteText, setPasteText] = useState("");
+  const [lastPaste, setLastPaste] = useState<{ message: string; before: OutlineRow[]; after: OutlineRow[]; ids: string[] } | null>(null);
   const [capName, setCapName] = useState("");
   const [domain, setDomain] = useState("");
   const [activities, setActivities] = useState<string[]>([""]);
@@ -75,12 +84,16 @@ export function CapabilityAddPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const rowRefs = useRef<Array<HTMLInputElement | null>>([]);
-  const pasteRef = useRef<HTMLTextAreaElement>(null);
   const activityRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   useEffect(() => {
     rowRefs.current[focus]?.focus();
   }, [focus, rows.length]);
+
+  // The Undo paste line only stays while the outline is exactly as the paste left it.
+  useEffect(() => {
+    if (lastPaste && rows !== lastPaste.after) setLastPaste(null);
+  }, [rows, lastPaste]);
 
   const apps = useMemo(
     () =>
@@ -116,14 +129,6 @@ export function CapabilityAddPanel({
     await queryClient.invalidateQueries({ queryKey: ["capability-map", orgSlug, workspaceSlug] });
     await queryClient.invalidateQueries({ queryKey: ["capability-map-status", orgSlug, workspaceSlug] });
     return next;
-  };
-
-  const applyPaste = (text: string) => {
-    const parsed = parsePastedText(text);
-    setRows(parsed);
-    setFocus(0);
-    setPasteOpen(false);
-    setPasteText("");
   };
 
   const onRowKey = (index: number, event: KeyboardEvent<HTMLInputElement>) => {
@@ -163,11 +168,35 @@ export function CapabilityAddPanel({
     }
   };
 
-  const onRowPaste = (event: ClipboardEvent<HTMLInputElement>) => {
+  const onRowPaste = (index: number, event: ClipboardEvent<HTMLInputElement>) => {
     const text = event.clipboardData.getData("text");
-    if (!text.includes("\n") && !text.includes("\t")) return;
+    // One plain name pastes into the row as usual. Anything with a line break or a tab is a list.
+    if (!/[\r\n\t]/.test(text)) return;
     event.preventDefault();
-    applyPaste(text);
+    const input = event.currentTarget;
+    const result = pasteIntoRow(rows, index, text, {
+      selection: { start: input.selectionStart ?? input.value.length, end: input.selectionEnd ?? input.value.length },
+    });
+    if (result.kind === "none") return;
+    setRows(result.rows);
+    setFocus(result.focus);
+    const message = describePaste(result);
+    const had = new Set(rows.map((row) => row.id));
+    const ids = result.rows.filter((row) => !had.has(row.id) || (row.id === rows[index]?.id && !norm(rows[index]!.text))).map((row) => row.id);
+    setLastPaste(message ? { message, before: rows, after: result.rows, ids } : null);
+  };
+
+  const undoPaste = () => {
+    if (!lastPaste) return;
+    setRows(lastPaste.before);
+    setFocus(0);
+    setLastPaste(null);
+  };
+
+  const removeAt = (index: number) => {
+    const next = removeBlock(rows, index);
+    setRows(next.rows);
+    setFocus(next.focus);
   };
 
   const addAppChip = (raw: string, existingId?: string) => {
@@ -364,59 +393,112 @@ export function CapabilityAddPanel({
         <div className="grid gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(220px,1fr)]">
           <div>
             <div className="overflow-hidden rounded-lg border border-[#e6e8ee]">
-              {rows.map((row, index) => (
-                <div
-                  key={row.id}
-                  className="flex items-center gap-2 border-t border-[#f3f4f8] first:border-t-0 py-1 pr-2"
-                  style={{ paddingLeft: 10 + row.level * 22 }}
-                  data-testid="capability-outline-row"
-                  data-level={row.level}
-                >
-                  <span
-                    className={cn(
-                      "w-[92px] shrink-0 text-[10.5px] font-medium uppercase tracking-[0.04em] text-[#8b90a0]",
-                      row.level > 0 && "border-l border-[#d7dbe6] pl-2",
-                    )}
-                  >
-                    {KIND[row.level]}
-                  </span>
-                  <input
-                    ref={(node) => {
-                      rowRefs.current[index] = node;
-                    }}
-                    value={row.text}
-                    aria-label={KIND[row.level]}
-                    placeholder={PLACEHOLDER[row.level]}
-                    onChange={(event) => setRows((current) => setRowText(current, index, event.target.value))}
-                    onFocus={() => setFocus(index)}
-                    onKeyDown={(event) => onRowKey(index, event)}
-                    onPaste={onRowPaste}
-                    className="h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1c2230] outline-none placeholder:text-[#9aa0ae]"
-                  />
-                  {row.level === 0 ? (
-                    <button
-                      type="button"
-                      data-testid="outline-add-capability"
-                      className="shrink-0 text-[12px] font-medium text-[#5b4ce6] hover:underline"
-                      onClick={() => addUnder("capability", index)}
+              {rows.map((row, index) => {
+                const children = hasChildren(rows, index);
+                const filled = Boolean(norm(row.text));
+                return (
+                  <div key={row.id}>
+                    <div
+                      className={cn(
+                        "relative flex items-center gap-2 border-t border-[#f0f1f5] py-1 pr-2 first:border-t-0",
+                        row.level === 0 && "bg-[#f7f6ff]",
+                        row.level > 0 && lastPaste?.ids.includes(row.id) && "bg-[#f3f1ff]",
+                        "focus-within:shadow-[inset_0_0_0_2px_#c9c2ff]",
+                      )}
+                      style={{ paddingLeft: 10 + row.level * INDENT }}
+                      data-testid="capability-outline-row"
+                      data-level={row.level}
                     >
-                      + Capability
-                    </button>
-                  ) : null}
-                  {row.level === 1 ? (
-                    <button
-                      type="button"
-                      data-testid="outline-add-activity"
-                      className="shrink-0 text-[12px] font-medium text-[#5b4ce6] hover:underline"
-                      onClick={() => addUnder("activity", index)}
-                    >
-                      + Activity
-                    </button>
-                  ) : null}
-                </div>
-              ))}
+                      {Array.from({ length: row.level }, (_, depth) => (
+                        <span
+                          key={depth}
+                          aria-hidden
+                          className={cn("absolute inset-y-0 w-px", depth === 0 ? "bg-[#d7dbe6]" : "bg-[#e3e6ee]")}
+                          style={{ left: 10 + (depth + 1) * INDENT - 14 }}
+                        />
+                      ))}
+                      <span className="w-[84px] shrink-0">
+                        <span className={cn("inline-block text-[10.5px] uppercase tracking-[0.05em]", PILL[row.level])}>{KIND[row.level]}</span>
+                      </span>
+                      <input
+                        ref={(node) => {
+                          rowRefs.current[index] = node;
+                        }}
+                        value={row.text}
+                        aria-label={KIND[row.level]}
+                        placeholder={PLACEHOLDER[row.level]}
+                        onChange={(event) => setRows((current) => setRowText(current, index, event.target.value))}
+                        onFocus={() => setFocus(index)}
+                        onKeyDown={(event) => onRowKey(index, event)}
+                        onPaste={(event) => onRowPaste(index, event)}
+                        className={cn(
+                          "h-8 min-w-0 flex-1 bg-transparent text-[13.5px] text-[#1c2230] outline-none placeholder:text-[#9aa0ae]",
+                          row.level === 0 && "font-semibold",
+                        )}
+                      />
+                      {row.level === 0 && children ? (
+                        <button
+                          type="button"
+                          data-testid="outline-add-capability"
+                          className="shrink-0 text-[12px] font-medium text-[#5b4ce6] hover:underline"
+                          onClick={() => addUnder("capability", index)}
+                        >
+                          + Capability
+                        </button>
+                      ) : null}
+                      {row.level === 1 && filled ? (
+                        <button
+                          type="button"
+                          data-testid="outline-add-activity"
+                          className="shrink-0 text-[12px] font-medium text-[#5b4ce6] hover:underline"
+                          onClick={() => addUnder("activity", index)}
+                        >
+                          + Activity
+                        </button>
+                      ) : null}
+                      {filled ? (
+                        <button
+                          type="button"
+                          data-testid="outline-remove-row"
+                          aria-label={`Remove ${KIND[row.level].toLowerCase()} ${norm(row.text)}`}
+                          className="w-[18px] shrink-0 text-center text-[14px] leading-none text-[#b4b8c4] hover:text-[#b42318]"
+                          onClick={() => removeAt(index)}
+                        >
+                          ×
+                        </button>
+                      ) : (
+                        <span className="w-[18px] shrink-0" aria-hidden />
+                      )}
+                    </div>
+                    {row.level === 0 && !children ? (
+                      <div className="relative border-t border-[#f0f1f5] py-1.5 pr-2" style={{ paddingLeft: 10 + INDENT }}>
+                        <span aria-hidden className="absolute inset-y-0 w-px bg-[#d7dbe6]" style={{ left: 10 + INDENT - 14 }} />
+                        <button
+                          type="button"
+                          data-testid="outline-add-capability"
+                          className="text-[12.5px] font-medium text-[#5b4ce6] hover:underline"
+                          onClick={() => addUnder("capability", index)}
+                        >
+                          + Capability
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {lastPaste ? (
+              <div
+                data-testid="capability-outline-undo"
+                className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#dcd7fb] bg-[#f7f6ff] px-2.5 py-1.5 text-[12.5px] text-[#3c4254]"
+              >
+                <span>{lastPaste.message}</span>
+                <button type="button" onClick={undoPaste} className="shrink-0 whitespace-nowrap font-semibold text-[#5b4ce6] hover:underline">
+                  Undo paste
+                </button>
+              </div>
+            ) : null}
+            <div className="mt-2">
               <button
                 type="button"
                 data-testid="outline-add-domain"
@@ -425,37 +507,15 @@ export function CapabilityAddPanel({
               >
                 + Another domain
               </button>
-              <button type="button" className="text-[12.5px] text-[#5b4ce6]" onClick={() => { setPasteOpen(true); window.setTimeout(() => pasteRef.current?.focus(), 0); }}>
-                Paste a list or spreadsheet columns
-              </button>
             </div>
-            <p className="mt-1.5 text-[11px] text-[#8b90a0]">
-              Or press{" "}
-              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Enter</kbd> for a new row,{" "}
-              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Tab</kbd> to indent,{" "}
-              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Shift+Tab</kbd> to outdent.
+            <p className="mt-1.5 text-[11.5px] text-[#6b7289]">
+              Paste a list or spreadsheet columns into any row. The lines go in at that row&apos;s level.
             </p>
-            {pasteOpen ? (
-              <textarea
-                ref={pasteRef}
-                value={pasteText}
-                data-testid="capability-outline-paste"
-                onChange={(event) => setPasteText(event.target.value)}
-                onPaste={(event) => {
-                  const text = event.clipboardData.getData("text");
-                  if (text.trim()) {
-                    event.preventDefault();
-                    applyPaste(text);
-                  }
-                }}
-                onBlur={() => {
-                  if (pasteText.trim()) applyPaste(pasteText);
-                  else setPasteOpen(false);
-                }}
-                placeholder="Paste here, then click away"
-                className="mt-2 h-24 w-full rounded-lg border border-[#e6e8ee] px-2.5 py-1.5 text-[13px] outline-none focus:border-[#5b4ce6]"
-              />
-            ) : null}
+            <p className="mt-0.5 text-[11px] text-[#8b90a0]">
+              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Enter</kbd> adds another row at the same level ·{" "}
+              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Tab</kbd> moves it one level in ·{" "}
+              <kbd className="rounded border border-[#e6e8ee] bg-[#fafafb] px-1 py-0.5 font-sans text-[10.5px]">Shift+Tab</kbd> moves it one level out
+            </p>
           </div>
           <Preview
             title="Will be added"

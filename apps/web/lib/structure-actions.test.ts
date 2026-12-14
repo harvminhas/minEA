@@ -153,9 +153,9 @@ test("Add to the map opens in the standard dialog, with a visible outline and ac
   assert.match(panel, /One capability/);
   assert.match(panel, /Add to the map/);
   assert.match(panel, /Add this capability/);
-  assert.match(panel, /Customer service/);
-  assert.match(panel, /Handle complaints/);
-  assert.match(panel, /Log a complaint/);
+  assert.match(panel, /e\.g\. Customer service/);
+  assert.match(panel, /Capability name/);
+  assert.match(panel, /Activity name/);
   assert.match(panel, /\+ Capability/);
   assert.match(panel, /\+ Activity/);
   assert.match(panel, /\+ Another domain/);
@@ -165,7 +165,13 @@ test("Add to the map opens in the standard dialog, with a visible outline and ac
   assert.match(panel, /As you add names, the area appears here/);
   assert.match(panel, /item\.activities\.map/);
   assert.match(panel, /capabilityMapApi\.accept/);
-  assert.match(panel, /Paste a list or spreadsheet columns/);
+  assert.match(panel, /Paste a list or spreadsheet columns into any row/);
+  assert.match(panel, /pasteIntoRow/);
+  assert.match(panel, /Undo paste/);
+  assert.match(panel, /adds another row at the same level/);
+  assert.match(panel, /moves it one level in/);
+  assert.match(panel, /moves it one level out/);
+  assert.doesNotMatch(panel, /capability-outline-paste/);
   assert.match(panel, /SUPPORTED_BY/);
   assert.doesNotMatch(panel, /Start from a typical/);
   assert.doesNotMatch(panel, /we'll suggest this area/i);
