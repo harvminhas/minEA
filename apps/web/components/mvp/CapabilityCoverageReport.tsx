@@ -1,23 +1,18 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import type { SuggestedDomain } from "@minea/types";
 import { BackToViews } from "@/components/views/BackToViews";
 import { cameFromViews } from "@/lib/views-hub/routes";
 import { useTenancy } from "@/lib/tenancy";
-import { useAuth } from "@/lib/auth-context";
 import { usePermissions } from "@/lib/use-permissions";
 import { reportsPath } from "@/lib/mvp-paths";
 import { capabilityOpenPath } from "@/lib/capability-detail";
-import { applyCatalogWrite, catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
-import { capabilityMapApi, objectsApi } from "@/lib/api-client";
-import { domainSuggestions, resolveDomain } from "@/lib/capabilities";
+import { catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 import { domainIdentityColor } from "@/lib/capability-assessment";
-import { CapabilityInterview, type InterviewValues } from "@/components/capability-map/CapabilityInterview";
-import { CapabilityReview } from "@/components/capability-map/CapabilityReview";
+import { CapabilityOnboarding } from "@/components/capability-map/CapabilityOnboarding";
 import { cn } from "@/lib/utils";
 import { capabilityCoverage, type CoverageListItem } from "@/lib/reports/capability-coverage";
 
@@ -44,7 +39,7 @@ export function CapabilityCoverageReport() {
   return (
     <Shell title="Capability coverage" basePath={basePath}>
       {model.empty ? (
-        <EmptyCoverage objects={objects} />
+        <EmptyCoverage />
       ) : (
         <PopulatedCoverage basePath={basePath} objects={objects} model={model} estateIds={estateIds} />
       )}
@@ -233,107 +228,13 @@ function ListSection({
   );
 }
 
-function EmptyCoverage({ objects }: { objects: Parameters<typeof domainSuggestions>[0] }) {
+function EmptyCoverage() {
   const { orgSlug, workspaceSlug } = useTenancy();
-  const { getToken } = useAuth();
   const { canCreate } = usePermissions();
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"interview" | "review">("interview");
-  const [suggestion, setSuggestion] = useState<SuggestedDomain[]>([]);
-  const [warning, setWarning] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [addOpen, setAddOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [domain, setDomain] = useState("");
-
-  const token = async () => {
-    const value = await getToken();
-    if (!value || !orgSlug || !workspaceSlug) throw new Error("Not signed in");
-    return value;
-  };
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["capability-map", orgSlug, workspaceSlug] });
     void queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
-  };
-
-  const suggest = async (values: InterviewValues) => {
-    setError("");
-    setBusy(true);
-    try {
-      const result = await capabilityMapApi.suggest(
-        orgSlug,
-        workspaceSlug,
-        { about: values.about, website: values.website || null },
-        await token(),
-      );
-      setSuggestion(result.domains);
-      setWarning(result.warning ?? null);
-      if (!result.domains.length) {
-        setError(result.warning || "No suggestion came back. Try a bit more detail, or add a capability yourself.");
-        return;
-      }
-      setMode("review");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't suggest a map");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const accept = async () => {
-    setError("");
-    setBusy(true);
-    try {
-      await capabilityMapApi.accept(orgSlug, workspaceSlug, suggestion, await token());
-      refresh();
-      setSuggestion([]);
-      setMode("interview");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't save the map");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const addCapability = async () => {
-    const capName = name.trim();
-    if (!capName || !orgSlug || !workspaceSlug) return;
-    setError("");
-    setBusy(true);
-    try {
-      const t = await token();
-      const catalogObjects =
-        queryClient.getQueryData<{ objects: typeof objects }>(catalogQueryKey(orgSlug, workspaceSlug))?.objects ?? objects;
-      const resolved = resolveDomain(domain, catalogObjects);
-      let domainId: string | undefined;
-      if ("id" in resolved) domainId = resolved.id;
-      else if ("create" in resolved) {
-        const createdDomain = await objectsApi.create(
-          orgSlug,
-          workspaceSlug,
-          { type: "business_domain", name: resolved.create, properties: {} },
-          t,
-        );
-        applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: createdDomain });
-        domainId = createdDomain.id;
-      }
-      const created = await objectsApi.create(
-        orgSlug,
-        workspaceSlug,
-        { type: "capability", name: capName, properties: domainId ? { domain_id: domainId } : {} },
-        t,
-      );
-      applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: created });
-      setName("");
-      setDomain("");
-      setAddOpen(false);
-      refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't add the capability");
-    } finally {
-      setBusy(false);
-    }
   };
 
   if (!canCreate) {
@@ -347,76 +248,13 @@ function EmptyCoverage({ objects }: { objects: Parameters<typeof domainSuggestio
     );
   }
 
-  if (mode === "review") {
-    return (
-      <CapabilityReview
-        domains={suggestion}
-        onChange={setSuggestion}
-        onAccept={() => void accept()}
-        onCancel={() => {
-          setSuggestion([]);
-          setMode("interview");
-          setError("");
-        }}
-        busy={busy}
-        error={error}
-        warning={warning}
-        existing={false}
-      />
-    );
-  }
-
   return (
     <>
       <p className="mb-4 text-[15px] text-[#1c2230]">
         There is no capability map yet, so this report has nothing to count. Describe the business here and we will
-        suggest a starting map. Nothing is saved until you use it.
+        suggest a starting map for you to confirm.
       </p>
-      <CapabilityInterview
-        busy={busy}
-        error={error}
-        onSuggest={(values) => void suggest(values)}
-        onAddYourself={() => setAddOpen((open) => !open)}
-        addYourselfLabel="Or add one capability yourself"
-      />
-      {addOpen && (
-        <form
-          className="mt-3 flex flex-wrap items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void addCapability();
-          }}
-        >
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Capability name"
-            aria-label="Capability name"
-            autoFocus
-            className="h-8 w-56 rounded-lg border border-[#e6e8ee] px-2.5 text-[13px] outline-none focus:border-[#5b4ce6]"
-          />
-          <input
-            value={domain}
-            onChange={(event) => setDomain(event.target.value)}
-            placeholder="Domain (optional)"
-            aria-label="Domain"
-            list="coverage-domain-suggestions"
-            className="h-8 w-44 rounded-lg border border-[#e6e8ee] px-2.5 text-[13px] outline-none focus:border-[#5b4ce6]"
-          />
-          <datalist id="coverage-domain-suggestions">
-            {domainSuggestions(objects).map((item) => (
-              <option key={item} value={item} />
-            ))}
-          </datalist>
-          <button
-            type="submit"
-            disabled={busy || !name.trim()}
-            className="h-8 rounded-lg bg-[#5b4ce6] px-3 text-[13px] font-semibold text-white disabled:opacity-50"
-          >
-            Add
-          </button>
-        </form>
-      )}
+      <CapabilityOnboarding onSaved={refresh} />
     </>
   );
 }

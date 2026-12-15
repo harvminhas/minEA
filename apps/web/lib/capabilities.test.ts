@@ -96,12 +96,13 @@ test("Applications list: Capabilities column and filter", () => {
   assert.match(screen, /<CapabilitiesSection/);
 });
 
-test("empty state offers an AI interview and add-one-yourself; nothing saves before accept", () => {
+test("empty state is one path: describe → Next → review → Use this map; nothing saves before accept", () => {
   const src = readFileSync(new URL("../components/mvp/CapabilitiesSection.tsx", import.meta.url), "utf8");
   const interview = readFileSync(new URL("../components/capability-map/CapabilityInterview.tsx", import.meta.url), "utf8");
   assert.match(src, /CapabilityInterview/);
-  assert.match(src, /onAddYourself/);
-  assert.match(interview, /Or add one capability yourself/);
+  assert.match(src, /<CapabilityOnboarding\b/);
+  assert.doesNotMatch(src, /onAddYourself/);
+  assert.doesNotMatch(interview, /yourself/);
   assert.match(src, /capabilityMapApi.suggest/);
   assert.match(src, /capabilityMapApi.accept/);
   assert.doesNotMatch(src, /Start from a template/);

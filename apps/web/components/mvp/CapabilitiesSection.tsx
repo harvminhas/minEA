@@ -25,10 +25,12 @@ import {
   capabilityRows,
   domainSuggestions,
   groupByDomain,
+  withEmptyDomains,
 } from "@/lib/capabilities";
 import { isActivity } from "@/lib/capability-tree";
 import { l2Capabilities } from "@/lib/capability-assessment";
 import { CapabilityInterview, type InterviewValues } from "@/components/capability-map/CapabilityInterview";
+import { CapabilityOnboarding } from "@/components/capability-map/CapabilityOnboarding";
 import { CapabilityReview } from "@/components/capability-map/CapabilityReview";
 import { CapabilityHeatMap } from "@/components/capability-map/CapabilityHeatMap";
 import { CapabilityAppMapping } from "@/components/capability-map/CapabilityAppMapping";
@@ -61,7 +63,9 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
       setAddToDomain(domain);
     },
   });
-  const groups = useMemo(() => groupByDomain(rows), [rows]);
+  // A domain saved without capabilities yet still shows on the map and in the list.
+  const groups = useMemo(() => withEmptyDomains(groupByDomain(rows), objects), [rows, objects]);
+  const hasDomains = useMemo(() => objects.some((object) => object.type === "business_domain"), [objects]);
   const gaps = rows.filter((row) => row.gap).length;
   const [mode, setMode] = useState<Mode>("none");
   const [addMode, setAddMode] = useState<AddPanelMode>("area");
@@ -124,7 +128,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
       setSuggestWarning(result.warning ?? null);
       setSuggestExisting(existing || result.mode === "activities");
       if (!result.domains.length) {
-        setError(result.warning || "No suggestion came back. Try a bit more detail, or add one capability yourself.");
+        setError(result.warning || "No suggestion came back. Try a bit more detail.");
         return;
       }
       setMode("review");
@@ -150,7 +154,8 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
     }
   };
 
-  const empty = !catalog.isLoading && rows.length === 0;
+  const hasMap = rows.length > 0 || hasDomains;
+  const empty = !catalog.isLoading && !hasMap;
   const domainGroups = focusDomainName ? groups.filter((group) => group.domain === focusDomainName) : groups;
   const shownGroups = gapsOnly ? domainGroups.map((group) => ({ ...group, rows: group.rows.filter((row) => row.gap) })).filter((group) => group.rows.length) : domainGroups;
   // The model shell's <main> keeps its scroll across map ↔ record navigation, and
@@ -210,12 +215,15 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
             </button>
               </>
             ) : null}
-            <button type="button" onClick={() => {
-              if (mode === "add") setMode("none");
-              else { setAddMode("area"); setError(""); setMode("add"); }
-            }} className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white">
-              + Add
-            </button>
+            {/* An empty map has one way in (the card below); + Add appears once the map has content. */}
+            {!empty ? (
+              <button type="button" onClick={() => {
+                if (mode === "add") setMode("none");
+                else { setAddMode("area"); setError(""); setMode("add"); }
+              }} className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white">
+                + Add
+              </button>
+            ) : null}
           </div>
         )}
       </div>
@@ -253,7 +261,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
       {empty && mode === "none" && (
         <div data-testid="capabilities-empty">
           {canCreate ? (
-            <CapabilityInterview busy={busy} error={error} onSuggest={(values) => void suggest(values, false)} onAddYourself={() => { setAddMode("capability"); setMode("add"); }} />
+            <CapabilityOnboarding onSaved={refreshMap} />
           ) : (
             <p className="text-[13px] text-[#6b7289]">No capabilities yet.</p>
           )}
@@ -266,7 +274,6 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
           busy={busy}
           error={error}
           onSuggest={(values) => void suggest(values, !empty)}
-          onAddYourself={canCreate ? () => { setAddMode("capability"); setMode("add"); } : undefined}
         />
       )}
 
@@ -295,7 +302,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         <CapabilityStructureEditor objects={objects} onBack={() => setMode("none")} structure={structure} />
       )}
 
-      {rows.length > 0 && !focused && (
+      {hasMap && !focused && (
         <div className="mb-3 flex items-center gap-2 text-[13px] text-[#6b7289]" data-testid="capability-map-breadcrumb">
           {focusDomainName ? (
             <>
@@ -318,7 +325,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         </div>
       )}
 
-      {rows.length > 0 && view === "map" && !focused && (
+      {hasMap && view === "map" && !focused && (
         <div data-testid="capability-map-view">
           <CapabilityHeatMap
             objects={objects}
@@ -333,7 +340,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         </div>
       )}
 
-      {rows.length > 0 && view === "list" && !focused && (
+      {hasMap && view === "list" && !focused && (
         <>
           <div className="mb-2 flex items-center gap-3 text-[12px]">
             {gaps > 0 ? (

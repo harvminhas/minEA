@@ -23,6 +23,10 @@ test("a workspace with no capabilities is empty for Overview", () => {
   assert.equal(overviewCapabilityEmpty([obj("c", "capability", "Lead capture", { properties: { order_index: 1 } })]), false);
 });
 
+test("a domain confirmed without capabilities is not empty, so the map shows it", () => {
+  assert.equal(overviewCapabilityEmpty([obj("d", "business_domain", "Operations")]), false);
+});
+
 test("gaps list unmapped capabilities first, then unowned ones", () => {
   const objects = [
     obj("d", "business_domain", "Sales"),

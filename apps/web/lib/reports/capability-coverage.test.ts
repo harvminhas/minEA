@@ -98,8 +98,10 @@ test("Ask home popular reports swap Aging for Capability coverage, without a one
     new URL("../../components/mvp/CapabilityCoverageReport.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(report, /CapabilityInterview/);
-  assert.match(report, /Or add one capability yourself/);
+  // Empty report uses the one first-time path; no inline "Capability name / Domain (optional)" form.
+  assert.match(report, /<CapabilityOnboarding\b/);
+  assert.doesNotMatch(report, /add one capability yourself/i);
+  assert.doesNotMatch(report, /Domain (optional)/);
   assert.doesNotMatch(report, /tile\.hi|hover:border-\[#c9c6f5\].*box-shadow: 0 0 0 1px #ece9ff/);
   assert.match(report, /buildCapabilityTree|capabilityCoverage/);
 });

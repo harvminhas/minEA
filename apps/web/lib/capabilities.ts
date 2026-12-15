@@ -101,6 +101,18 @@ export function groupByDomain(rows: readonly CapRow[]): CapGroup[] {
     .map(([domain, list]) => ({ domain, rows: list }));
 }
 
+/** Adds a group for every domain that has no capabilities yet, keeping A→Z with "No domain" last. */
+export function withEmptyDomains(groups: readonly CapGroup[], objects: readonly CapObject[]): CapGroup[] {
+  const seen = new Set(groups.map((group) => group.domain));
+  const extra = objects
+    .filter((object) => object.type === "business_domain" && object.name && !seen.has(object.name))
+    .map((object) => ({ domain: object.name, rows: [] as CapRow[] }));
+  if (!extra.length) return [...groups];
+  return [...groups, ...extra].sort((a, b) =>
+    a.domain === NO_DOMAIN ? 1 : b.domain === NO_DOMAIN ? -1 : a.domain.localeCompare(b.domain),
+  );
+}
+
 // ─── Draft from my apps ───────────────────────────────────────────────────────
 
 type Rule = { capability: string; domain: string; names?: RegExp; categories?: string[] };

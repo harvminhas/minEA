@@ -23,6 +23,7 @@ export function CapabilityReview({
   error,
   warning,
   existing,
+  noSuggestion,
   initialStep,
   initialDomain,
   showcaseHover,
@@ -35,6 +36,8 @@ export function CapabilityReview({
   error?: string;
   warning?: string | null;
   existing?: boolean;
+  /** First-time path where the AI returned nothing or failed: step 1 opens empty for + Domain. */
+  noSuggestion?: boolean;
   initialStep?: 1 | 2;
   initialDomain?: string;
   showcaseHover?: boolean;
@@ -92,7 +95,11 @@ export function CapabilityReview({
           </h2>
           <p className="mt-0.5 text-[13px] text-[#6b7289]">
             {step === 1
-              ? `${domains.length} domain${domains.length === 1 ? "" : "s"}. Remove any that don’t apply, then continue.`
+              ? domains.length === 0
+                ? noSuggestion
+                  ? "No suggestions this time. Add your domains with + Domain, then continue."
+                  : "No domains yet. Add your domains with + Domain, then continue."
+                : `${domains.length} domain${domains.length === 1 ? "" : "s"}. Remove any that don’t apply, then continue.`
               : existing
                 ? "Only new activities will be added."
                 : "Review a domain if you want to change it — the rest will be used as suggested."}

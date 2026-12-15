@@ -25,9 +25,10 @@ test("Map is the default view, List the secondary one", () => {
   assert.doesNotMatch(section, /<CapabilityExecutiveView\b/);
   assert.match(section, /view === "map" && !focused/);
   assert.match(section, /CapabilityInterview/);
-  assert.match(section, /onAddYourself/);
+  assert.match(section, /<CapabilityOnboarding\b/);
+  assert.doesNotMatch(section, /onAddYourself/);
   const interview = src("components/capability-map/CapabilityInterview.tsx");
-  assert.match(interview, /Or add one capability yourself/);
+  assert.doesNotMatch(interview, /yourself/);
   assert.match(section, /Edit structure/);
   const review = src("components/capability-map/CapabilityReview.tsx");
   assert.match(review, /Use this map/);

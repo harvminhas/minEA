@@ -123,6 +123,8 @@ export function capabilityCoverage(
 
   const card: CardCopy = empty
     ? { value: "No capability map yet", detail: "Add", alert: false }
+    : allL2.length === 0
+      ? { value: "No capabilities yet", detail: "Add", alert: false }
     : noSystem.length
       ? {
           value: `${coveredNodes.length} of ${allL2.length} capabilities covered`,
@@ -144,8 +146,10 @@ export function capabilityCoverage(
     covered: coveredNodes.length,
     total: allL2.length,
     lede: empty
-      ? "There is no capability map yet, so this report has nothing to count. Describe the business here and we will suggest a starting map. Nothing is saved until you use it."
-      : ledeCopy(coveredNodes.length, allL2.length, noSystem.length, partialNodes.length),
+      ? "There is no capability map yet, so this report has nothing to count. Describe the business here and we will suggest a starting map for you to confirm."
+      : allL2.length === 0
+        ? "Your domains are in place but have no capabilities yet, so this report has nothing to count."
+        : ledeCopy(coveredNodes.length, allL2.length, noSystem.length, partialNodes.length),
     noSystem,
     partial: partialNodes.map((node) => ({
       id: node.id,

@@ -3,19 +3,16 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import type { MinEAObject, Relationship, SuggestedDomain } from "@minea/types";
+import type { MinEAObject, Relationship } from "@minea/types";
 import { cn } from "@/lib/utils";
 import { useTenancy } from "@/lib/tenancy";
-import { useAuth } from "@/lib/auth-context";
 import { usePermissions } from "@/lib/use-permissions";
-import { capabilityMapApi, objectsApi } from "@/lib/api-client";
-import { applyCatalogWrite, catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
+import { catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 import { catalogStats, type CatalogRow } from "@/lib/model-catalog";
 import { capabilityOpenPath, executiveMapPath } from "@/lib/capability-detail";
 import { buildCapabilityTree, heatClass } from "@/lib/capability-tree";
 import { domainIdentityColor, orderedDomainIdsFromTree } from "@/lib/capability-assessment";
-import { CapabilityInterview, type InterviewValues } from "@/components/capability-map/CapabilityInterview";
-import { CapabilityReview } from "@/components/capability-map/CapabilityReview";
+import { CapabilityOnboarding } from "@/components/capability-map/CapabilityOnboarding";
 import { OverviewSetupNotice } from "@/components/mvp/SetupProgressCard";
 import { useWorkspaceSetup } from "@/lib/setup/use-setup";
 import {
@@ -379,136 +376,20 @@ function EmptyOverview({
 
 function OverviewMapSetup() {
   const { orgSlug, workspaceSlug } = useTenancy();
-  const { getToken } = useAuth();
   const { canCreate } = usePermissions();
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"interview" | "review" | "add">("interview");
-  const [suggestion, setSuggestion] = useState<SuggestedDomain[]>([]);
-  const [warning, setWarning] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [domainName, setDomainName] = useState("");
-  const [addOpen, setAddOpen] = useState(false);
-
-  const token = async () => {
-    const value = await getToken();
-    if (!value || !orgSlug || !workspaceSlug) throw new Error("Not signed in");
-    return value;
-  };
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["capability-map", orgSlug, workspaceSlug] });
     void queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
-  };
-
-  const suggest = async (values: InterviewValues) => {
-    setError("");
-    setBusy(true);
-    try {
-      const result = await capabilityMapApi.suggest(
-        orgSlug,
-        workspaceSlug,
-        { about: values.about, website: values.website || null },
-        await token(),
-      );
-      setSuggestion(result.domains);
-      setWarning(result.warning ?? null);
-      if (!result.domains.length) {
-        setError(result.warning || "No suggestion came back. Try a bit more detail, or add a domain yourself.");
-        return;
-      }
-      setMode("review");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't suggest a map");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const accept = async () => {
-    setError("");
-    setBusy(true);
-    try {
-      await capabilityMapApi.accept(orgSlug, workspaceSlug, suggestion, await token());
-      refresh();
-      setSuggestion([]);
-      setMode("interview");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't save the map");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const addDomain = async () => {
-    const name = domainName.trim();
-    if (!name) return;
-    setError("");
-    setBusy(true);
-    try {
-      const created = await objectsApi.create(orgSlug!, workspaceSlug!, { type: "business_domain", name, properties: {} }, await token());
-      applyCatalogWrite(queryClient, orgSlug!, workspaceSlug!, { object: created });
-      setDomainName("");
-      setAddOpen(false);
-      refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't add the domain");
-    } finally {
-      setBusy(false);
-    }
   };
 
   if (!canCreate) {
     return <p className="text-[13px] text-[#6b7289]">No capabilities yet.</p>;
   }
 
-  if (mode === "review") {
-    return (
-      <CapabilityReview
-        domains={suggestion}
-        onChange={setSuggestion}
-        onAccept={() => void accept()}
-        onCancel={() => {
-          setSuggestion([]);
-          setMode("interview");
-          setError("");
-        }}
-        busy={busy}
-        error={error}
-        warning={warning}
-        existing={false}
-      />
-    );
-  }
-
   return (
     <div data-testid="overview-map-setup">
-      <CapabilityInterview
-        busy={busy}
-        error={error}
-        onSuggest={(values) => void suggest(values)}
-        onAddYourself={() => setAddOpen((open) => !open)}
-        addYourselfLabel="Add a domain yourself"
-      />
-      {addOpen && (
-        <form
-          className="mt-3 flex gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void addDomain();
-          }}
-        >
-          <input
-            value={domainName}
-            onChange={(event) => setDomainName(event.target.value)}
-            placeholder="Area of the business, e.g. Sales"
-            className="h-9 flex-1 rounded-lg border border-[#e6e8ee] px-2.5 text-[13px] outline-none focus:border-[#5b4ce6]"
-            aria-label="Area of the business"
-          />
-          <button type="submit" disabled={busy || !domainName.trim()} className="h-9 rounded-lg bg-[#5b4ce6] px-3 text-[13px] font-semibold text-white disabled:opacity-50">
-            Add
-          </button>
-        </form>
-      )}
+      <CapabilityOnboarding onSaved={refresh} />
     </div>
   );
 }

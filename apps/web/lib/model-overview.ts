@@ -40,8 +40,12 @@ export type OverviewAction = {
 
 export type OverviewLens = "coverage" | "support";
 
+/** Empty = no capabilities and no domains. A domain confirmed without capabilities yet is a map in progress, not empty. */
 export function overviewCapabilityEmpty(objects: readonly MinEAObject[]): boolean {
-  return l2Capabilities(objects).length === 0 && !objects.some((object) => object.type === "capability");
+  return (
+    l2Capabilities(objects).length === 0 &&
+    !objects.some((object) => object.type === "capability" || object.type === "business_domain")
+  );
 }
 
 export function overviewGaps(
