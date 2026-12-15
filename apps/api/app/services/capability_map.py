@@ -505,6 +505,51 @@ async def l3_children_of(
     return [row for row in result.scalars().all() if is_l3(row.properties)]
 
 
+async def load_domain_scope(
+    db: AsyncSession, workspace_id: UUID, org_id: UUID, domain_id: UUID
+) -> tuple[list[MinEAObject], list[MinEAObject]]:
+    """The domain's L2 capabilities and the L3 activities under them.
+
+    Domain detail and domain products list and count capabilities only. Activities are not
+    rows there; their apps and products roll up to the parent capability. An activity follows
+    its parent (parent_id), so it is found by parent even when its own domain_id is missing or
+    stale. load_domain_capabilities is unchanged because the domain delete closure uses it.
+    """
+    scoped = await load_domain_capabilities(db, workspace_id, org_id, domain_id)
+    capabilities = [row for row in scoped if not is_l3(row.properties)]
+    if not capabilities:
+        return [], []
+    result = await db.execute(
+        select(MinEAObject).where(
+            MinEAObject.workspace_id == workspace_id,
+            MinEAObject.org_id == org_id,
+            MinEAObject.type == "capability",
+            MinEAObject.properties["parent_id"].astext.in_([str(c.id) for c in capabilities]),
+        )
+    )
+    activities = [row for row in result.scalars().all() if is_l3(row.properties)]
+    return capabilities, activities
+
+
+def rollup_targets(
+    capabilities: list[MinEAObject], activities: list[MinEAObject]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """(canonical id by record id, canonical id by lowercase name) for a domain's capabilities.
+
+    An activity maps to its parent capability. A name shared by a capability and an activity
+    resolves to the capability.
+    """
+    canonical_by_id: dict[str, str] = {str(c.id): str(c.id) for c in capabilities}
+    for act in activities:
+        canonical_by_id[str(act.id)] = str((act.properties or {}).get("parent_id"))
+    canonical_by_name: dict[str, str] = {}
+    for cap in capabilities:
+        canonical_by_name.setdefault(cap.name.strip().lower(), str(cap.id))
+    for act in activities:
+        canonical_by_name.setdefault(act.name.strip().lower(), canonical_by_id[str(act.id)])
+    return canonical_by_id, canonical_by_name
+
+
 async def domain_capability_closure(
     db: AsyncSession,
     workspace_id: UUID,
@@ -718,36 +763,32 @@ async def load_domain_detail(
         if str(system_id).strip()
     ]
 
-    capabilities = await load_domain_capabilities(db, workspace_id, org_id, domain_id)
+    # Capabilities only. Activities are not listed or counted here; their apps roll up to
+    # the parent capability (rollups and the mapping grid below).
+    capabilities, activities = await load_domain_scope(db, workspace_id, org_id, domain_id)
     rollups = await enrich_map_capability_rollups(
-        db, workspace_id, org_id, [domain], capabilities
+        db, workspace_id, org_id, [domain], [*capabilities, *activities]
     )
-    cap_ids = [cap.id for cap in capabilities]
 
     mappings: list[dict] = []
     rel_system_ids: set[str] = set()
     mapped_cap_ids: set[str] = set()
 
     if capabilities:
-        name_to_domain_cap_id = {
-            cap.name.strip().lower(): str(cap.id) for cap in capabilities
-        }
-        cap_id_set = {str(cap.id) for cap in capabilities}
-        alias_cap_ids: list[UUID] = []
-
-        if name_to_domain_cap_id:
-            alias_result = await db.execute(
-                select(MinEAObject.id).where(
-                    MinEAObject.workspace_id == workspace_id,
-                    MinEAObject.org_id == org_id,
-                    MinEAObject.type == "capability",
-                    func.lower(MinEAObject.name).in_(list(name_to_domain_cap_id.keys())),
-                    MinEAObject.id.notin_(cap_ids),
-                )
+        canonical_by_id, name_to_domain_cap_id = rollup_targets(capabilities, activities)
+        own_ids = [UUID(i) for i in canonical_by_id]
+        alias_result = await db.execute(
+            select(MinEAObject.id).where(
+                MinEAObject.workspace_id == workspace_id,
+                MinEAObject.org_id == org_id,
+                MinEAObject.type == "capability",
+                func.lower(MinEAObject.name).in_(list(name_to_domain_cap_id.keys())),
+                MinEAObject.id.notin_(own_ids),
             )
-            alias_cap_ids = list(alias_result.scalars().all())
+        )
+        alias_cap_ids = list(alias_result.scalars().all())
 
-        from_ids = list(cap_ids) + alias_cap_ids
+        from_ids = own_ids + alias_cap_ids
         if from_ids:
             rel_result = await db.execute(
                 select(Relationship).where(
@@ -770,11 +811,19 @@ async def load_domain_detail(
                     row[0]: row[1] for row in alias_names_result.all()
                 }
 
-            for rel in rel_result.scalars().all():
+            # A capability's own links come first, then links on its activities (strongest
+            # fitness first), so a roll-up never replaces a direct link for the same app.
+            cap_id_set = {str(c.id) for c in capabilities}
+
+            def _rank(rel: Relationship) -> tuple[int, int]:
+                rolled_up = 0 if str(rel.from_object_id) in cap_id_set else 1
+                fitness = _normalize_fitness(rel.attributes.get("fitness"))
+                return (rolled_up, -{"strong": 3, "adequate": 2, "weak": 1}.get(fitness, 0))
+
+            for rel in sorted(rel_result.scalars().all(), key=_rank):
                 from_id = str(rel.from_object_id)
-                if from_id in cap_id_set:
-                    canonical_cap_id = from_id
-                else:
+                canonical_cap_id = canonical_by_id.get(from_id)
+                if canonical_cap_id is None:
                     alias_name = alias_name_by_id.get(rel.from_object_id, "")
                     canonical_cap_id = name_to_domain_cap_id.get(alias_name.strip().lower())
                     if not canonical_cap_id:
@@ -1110,39 +1159,42 @@ async def upsert_domain_mapping(
 async def load_domain_products(
     db: AsyncSession, workspace_id: UUID, org_id: UUID, domain_id: UUID
 ) -> list[dict]:
-    """Products linked via product_capabilities to this domain's L2 capabilities (incl. name aliases)."""
+    """Products linked via product_capabilities to this domain's L2 capabilities (incl. name aliases).
+
+    Links on an L3 activity count for its parent capability; activities are never listed.
+    """
     from app.services.product_stats import enrich_product
 
     domain = await get_domain(db, workspace_id, org_id, domain_id)
     if not domain:
         return []
 
-    capabilities = await load_domain_capabilities(db, workspace_id, org_id, domain_id)
+    # Capabilities only. A product linked to an activity counts for the activity's parent.
+    capabilities, activities = await load_domain_scope(db, workspace_id, org_id, domain_id)
     if not capabilities:
         return []
 
     canonical_by_id = {str(c.id): c for c in capabilities}
-    canonical_by_name = {c.name.strip().lower(): str(c.id) for c in capabilities}
-    cap_ids = [c.id for c in capabilities]
+    canonical_ids, canonical_by_name = rollup_targets(capabilities, activities)
+    own_ids = [UUID(i) for i in canonical_ids]
 
-    match_ids: set[UUID] = set(cap_ids)
-    id_to_canonical: dict[UUID, str] = {c.id: str(c.id) for c in capabilities}
+    match_ids: set[UUID] = set(own_ids)
+    id_to_canonical: dict[UUID, str] = {UUID(i): canon for i, canon in canonical_ids.items()}
 
-    if canonical_by_name:
-        alias_result = await db.execute(
-            select(MinEAObject.id, MinEAObject.name).where(
-                MinEAObject.workspace_id == workspace_id,
-                MinEAObject.org_id == org_id,
-                MinEAObject.type == "capability",
-                func.lower(MinEAObject.name).in_(list(canonical_by_name.keys())),
-                MinEAObject.id.notin_(cap_ids),
-            )
+    alias_result = await db.execute(
+        select(MinEAObject.id, MinEAObject.name).where(
+            MinEAObject.workspace_id == workspace_id,
+            MinEAObject.org_id == org_id,
+            MinEAObject.type == "capability",
+            func.lower(MinEAObject.name).in_(list(canonical_by_name.keys())),
+            MinEAObject.id.notin_(own_ids),
         )
-        for cap_id, cap_name in alias_result.all():
-            match_ids.add(cap_id)
-            canon = canonical_by_name.get(cap_name.strip().lower())
-            if canon:
-                id_to_canonical[cap_id] = canon
+    )
+    for cap_id, cap_name in alias_result.all():
+        match_ids.add(cap_id)
+        canon = canonical_by_name.get(cap_name.strip().lower())
+        if canon:
+            id_to_canonical[cap_id] = canon
 
     pc_products = await db.execute(
         select(Product)
