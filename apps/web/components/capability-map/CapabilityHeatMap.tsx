@@ -120,6 +120,7 @@ export function CapabilityHeatMap({
   rows,
   onOpen,
   onOpenDomain,
+  onOpenDomainPage,
   focusDomainId,
   initialMetric = "coverage",
   structure,
@@ -128,7 +129,10 @@ export function CapabilityHeatMap({
   edges: readonly Relationship[];
   rows: readonly CatalogRow[];
   onOpen?: (id: string) => void;
+  /** The "N capabilities" count filters the map to the domain. */
   onOpenDomain?: (id: string) => void;
+  /** A domain name opens its detail page. */
+  onOpenDomainPage?: (id: string) => void;
   focusDomainId?: string | null;
   initialMetric?: HeatMetric;
   structure?: HeatStructureActions;
@@ -195,11 +199,7 @@ export function CapabilityHeatMap({
                   data-testid={`heat-domain-name-${domain.id}`}
                   className="text-left text-[13.5px] font-semibold text-[#1c2230] disabled:cursor-default"
                   disabled={domain.id === "no-domain"}
-                  onClick={() => {
-                    if (domain.id === "no-domain") return;
-                    if (structure?.canEdit) structure.setRenamingId(domain.id);
-                    else onOpenDomain?.(domain.id);
-                  }}
+                  onClick={() => domain.id !== "no-domain" && (onOpenDomainPage ?? onOpenDomain)?.(domain.id)}
                 >
                   {domain.name}
                 </button>
@@ -308,8 +308,7 @@ function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; me
           className="pr-7 text-left text-[13.5px] font-semibold"
           onClick={(event) => {
             event.stopPropagation();
-            if (structure?.canEdit) structure.setRenamingId(node.id);
-            else onOpen?.(node.id);
+            onOpen?.(node.id);
           }}
         >
           {node.name}

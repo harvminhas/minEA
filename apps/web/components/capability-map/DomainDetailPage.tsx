@@ -8,7 +8,7 @@ import { Download } from "lucide-react";
 import type { CapabilityMapCapability, CapabilityMapDomain } from "@minea/types";
 import { useAuth } from "@/lib/auth-context";
 import { fetchDomainDetail } from "@/lib/domain-detail";
-import { capabilityMapApi } from "@/lib/api-client";
+import { capabilityMapApi, objectsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { DomainMappingTab } from "@/components/capability-map/DomainMappingTab";
 import { DomainProcessesTab } from "@/components/capability-map/DomainProcessesTab";
@@ -32,7 +32,9 @@ import { ObjectDrawerTabs } from "@/components/risk/ObjectDrawerTabs";
 import { SystemTechDebtRollup } from "@/components/capability-map/SystemTechDebtRollup";
 import { useObjectTechDebtSummary } from "@/lib/use-object-tech-debt";
 import { EntityOwnerLine } from "@/components/people/EntityOwnerLine";
-import { useModelCatalog } from "@/lib/use-model-catalog";
+import { applyCatalogWrite, useModelCatalog } from "@/lib/use-model-catalog";
+import { EditableTitle } from "@/components/capability-map/EditableTitle";
+import { capabilityMapHref, capabilityOriginFrom } from "@/lib/capability-detail";
 import { useCapabilityMappedLinks } from "@/lib/use-capability-mapped-links";
 import { isActivity } from "@/lib/capability-tree";
 import type { MappedScope } from "@/lib/capability-mapping";
@@ -47,7 +49,7 @@ const SECTION_TABS = new Set(["mapping", "processes", "products"]);
 export function DomainDetailPage({ domainId }: Props) {
   const { canEdit } = usePermissions();
   const { getToken } = useAuth();
-  const { orgSlug, workspaceSlug } = useTenancy();
+  const { orgSlug, workspaceSlug, basePath } = useTenancy();
   const queryClient = useQueryClient();
   const router = useRouter();
   const pathname = usePathname();
@@ -57,6 +59,7 @@ export function DomainDetailPage({ domainId }: Props) {
   const focusOwner = searchParams.get("focus") === "owner";
   const [editCapability, setEditCapability] = useState<CapabilityMapCapability | null>(null);
   const [addingRelationship, setAddingRelationship] = useState(false);
+  const [renameError, setRenameError] = useState("");
   const queryEnabled = useAuthQueryEnabled(orgSlug, workspaceSlug, domainId);
   const catalog = useModelCatalog();
   const domainObject = catalog.data?.objects.find((item) => item.id === domainId);
@@ -122,7 +125,14 @@ export function DomainDetailPage({ domainId }: Props) {
   // Opened from Views › Capability map: go back there; otherwise Model › Capabilities.
   const fromViews = cameFromViews(searchParams);
   const capabilitiesPath = fromViews ? executiveMapPathFor(orgSlug, workspaceSlug) : capabilityMapPath(orgSlug, workspaceSlug);
-  const backHref = domainId ? `${capabilitiesPath}?domain=${encodeURIComponent(domainId)}` : capabilitiesPath;
+  // Opened from Model › Capabilities (map or list): go back to that same view and domain focus.
+  const origin = capabilityOriginFrom(searchParams.toString());
+  const backHref =
+    origin.from === "model"
+      ? capabilityMapHref(basePath, { domain: origin.domain, view: origin.view })
+      : domainId
+        ? `${capabilitiesPath}?domain=${encodeURIComponent(domainId)}`
+        : capabilitiesPath;
   const backLabel = fromViews ? "Back to Executive view" : "Back to Capabilities";
   const DomainIcon = domainIcon(domain?.icon);
 
@@ -193,6 +203,22 @@ export function DomainDetailPage({ domainId }: Props) {
       ? "No systems mapped"
       : `${domain.stats.mapped_system_count} system${domain.stats.mapped_system_count === 1 ? "" : "s"} mapped`;
 
+  const renameDomain = async (name: string) => {
+    setRenameError("");
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Not signed in");
+      const updated = await objectsApi.update(orgSlug, workspaceSlug, domainId, { name }, token);
+      applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: updated });
+      await refetch();
+      void queryClient.invalidateQueries({ queryKey: ["capability-map", orgSlug, workspaceSlug] });
+      void queryClient.invalidateQueries({ queryKey: ["domain-history", orgSlug, workspaceSlug, domainId] });
+      void invalidateWorkspaceSummary(queryClient, orgSlug, workspaceSlug);
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : "Could not rename the domain.");
+    }
+  };
+
   const refreshDomain = () => {
     refetch();
     queryClient.invalidateQueries({ queryKey: ["capability-map", orgSlug, workspaceSlug] });
@@ -233,7 +259,17 @@ export function DomainDetailPage({ domainId }: Props) {
                 <DomainIcon size={22} />
               </div>
               <div>
-                <h1 className="text-2xl font-bold text-gray-900 leading-tight">{domain.name}</h1>
+                <EditableTitle
+                  heading
+                  tag="h1"
+                  testId="domain-title"
+                  ariaLabel="Domain name"
+                  className="text-2xl font-bold text-gray-900 leading-tight"
+                  value={domain.name}
+                  canEdit={canEdit}
+                  onSave={renameDomain}
+                />
+                {renameError ? <p className="text-xs text-red-600">{renameError}</p> : null}
                 <p className="text-sm text-gray-500 mt-0.5">
                   {domain.stats.capability_count}{" "}
                   {domain.stats.capability_count === 1 ? "capability" : "capabilities"} · {mappedSystemsLabel}

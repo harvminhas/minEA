@@ -17,6 +17,7 @@ import {
 import { themeForDomain } from "@/lib/domain-theme";
 import { ArrowRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { InlineCreate, StructureKebab, type StructureActions } from "@/components/capability-map/StructureActions";
+import { EditableTitle } from "@/components/capability-map/EditableTitle";
 import type { AssessmentPatch } from "@/components/capability-map/CapabilityAssessmentFields";
 import { ActivityAssessmentTab, type ProcessLike } from "@/components/assessment/ActivityAssessmentTab";
 import { ArchitectureBreadcrumb } from "@/components/capability-map/ArchitectureBreadcrumb";
@@ -209,6 +210,7 @@ export function CapabilityDetailView({
               canEdit={canEdit && Boolean(onRename)}
               onSave={(name) => onRename?.(node.id, name)}
               heading
+              testId="capability-title"
               editing={structure?.renamingId === node.id}
               onEditingChange={(editing) => structure?.setRenamingId(editing ? node.id : null)}
             />
@@ -323,6 +325,7 @@ export function CapabilityDetailView({
           fitnessOpenRelId={fitnessOpenRelId}
           theme={theme}
           structure={structure}
+          repeatsPageTitle
         />
         ) : null}
 
@@ -345,6 +348,7 @@ export function CapabilityDetailView({
             fitnessOpenRelId={fitnessOpenRelId}
             theme={theme}
             structure={structure}
+            repeatsPageTitle={activityPage}
           />
         ))}
 
@@ -491,6 +495,7 @@ function TargetBlock({
   fitnessOpenRelId,
   theme,
   structure,
+  repeatsPageTitle = false,
 }: {
   node: TreeNode;
   kind: "capability" | "activity";
@@ -508,6 +513,8 @@ function TargetBlock({
   fitnessOpenRelId?: string | null;
   theme: { accent: string; tint: string; ink: string; icon: string };
   structure?: StructureActions;
+  /** This block shows the record the page is about, whose title is already the page heading. */
+  repeatsPageTitle?: boolean;
 }) {
   const uniqueApps = [...new Set(links.map((link) => link.appId))];
   const label = kind === "capability" ? `${node.name}` : `${node.name} activity`;
@@ -556,11 +563,13 @@ function TargetBlock({
     >
       <div className="flex items-start justify-between gap-3">
         <div>
+          {/* The heading above already edits this record. A second edit box for the same id would
+              take focus from the first, and the first one's blur would close both. */}
           <EditableTitle
             value={node.name}
-            canEdit={canEdit && Boolean(onRename)}
+            canEdit={canEdit && Boolean(onRename) && !repeatsPageTitle}
             onSave={(name) => onRename?.(node.id, name)}
-            editing={structure?.renamingId === node.id}
+            editing={repeatsPageTitle ? undefined : structure?.renamingId === node.id}
             onEditingChange={(editing) => structure?.setRenamingId(editing ? node.id : null)}
           />
           <span className="mt-px block text-[11px] text-[#8b90a0]">
@@ -837,85 +846,6 @@ function AppChip({
         </div>
       )}
     </span>
-  );
-}
-
-function EditableTitle({
-  value,
-  canEdit,
-  onSave,
-  heading,
-  editing: editingProp,
-  onEditingChange,
-}: {
-  value: string;
-  canEdit: boolean;
-  onSave?: (name: string) => void | Promise<void>;
-  heading?: boolean;
-  editing?: boolean;
-  onEditingChange?: (editing: boolean) => void;
-}) {
-  const [internalEditing, setInternalEditing] = useState(false);
-  const editing = editingProp ?? internalEditing;
-  const setEditing = (next: boolean) => {
-    setInternalEditing(next);
-    onEditingChange?.(next);
-  };
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-
-  const commit = async () => {
-    const next = draft.trim();
-    setEditing(false);
-    if (!next || next === value) {
-      setDraft(value);
-      return;
-    }
-    await onSave?.(next);
-  };
-
-  if (editing) {
-    return (
-      <input
-        autoFocus
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => void commit()}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            void commit();
-          }
-          if (event.key === "Escape") {
-            setDraft(value);
-            setEditing(false);
-          }
-        }}
-        className={cn(
-          "rounded border border-[#c4b5fd] bg-white px-1 font-semibold text-[#1c2230] outline-none",
-          heading ? "text-[22px] tracking-[-0.02em]" : "text-[14.5px]"
-        )}
-      />
-    );
-  }
-
-  const className = heading
-    ? "m-0 text-[22px] font-semibold tracking-[-0.02em] text-[#1c2230]"
-    : "m-0 text-[14.5px] font-semibold text-[#1c2230]";
-
-  if (!canEdit) {
-    const Tag = heading ? "h2" : "h3";
-    return <Tag className={className}>{value}</Tag>;
-  }
-
-  return (
-    <button
-      type="button"
-      className={cn(className, "cursor-text rounded bg-transparent text-left hover:ring-1 hover:ring-[#e6e8ee]")}
-      onClick={() => setEditing(true)}
-    >
-      {value}
-    </button>
   );
 }
 

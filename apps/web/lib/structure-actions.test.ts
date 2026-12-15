@@ -143,7 +143,7 @@ test("deleting the open capability from its detail page returns to Model › Cap
   assert.match(page, /useStructureActions\(objects, \{ onDeleted \}\)/);
 });
 
-test("the architect map shows a visible + Activity on each card and + Capability in each domain, and names rename on click", () => {
+test("the architect map shows a visible + Activity on each card and + Capability in each domain, and activity names rename on click", () => {
   const heat = src("components/capability-map/CapabilityHeatMap.tsx");
   assert.match(heat, /\+ Capability/);
   assert.match(heat, /\+ Activity/);

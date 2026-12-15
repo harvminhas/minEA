@@ -19,6 +19,7 @@ import { capabilityMapApi } from "@/lib/api-client";
 import { catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 import { usePermissions } from "@/lib/use-permissions";
 import { capabilityDomainFrom, capabilityViewFrom } from "@/lib/capabilities";
+import { domainDetailPath } from "@/lib/capability-map-paths";
 import {
   NO_DOMAIN,
   capabilityRows,
@@ -89,6 +90,11 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   const openCapability = (id: string) =>
     router.push(capabilityOpenPath(basePath, id, objects, { from: "model", domain: focusDomainId, view }));
   const openDomain = (id: string) => pushMap(mapQuery({ domain: id }));
+  // A domain name opens its detail page; Back returns to this map or list, with the same domain focus.
+  const openDomainPage = (id: string) => {
+    const href = domainDetailPath(orgSlug, workspaceSlug, id, { fromModel: { domain: focusDomainId, view } });
+    if (href) router.push(href);
+  };
   const clearDomainFocus = () => pushMap(mapQuery({ domain: null }));
   const refreshMap = () => {
     void queryClient.invalidateQueries({ queryKey: ["capability-map", orgSlug, workspaceSlug] });
@@ -320,6 +326,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
             rows={catalogRows}
             onOpen={openCapability}
             onOpenDomain={openDomain}
+            onOpenDomainPage={openDomainPage}
             focusDomainId={focusDomainId}
             structure={structure}
           />
@@ -382,13 +389,13 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
                                 />
                               );
                             }
-                            if (domainObj && structure.canEdit) {
+                            if (domainObj) {
                               return (
                                 <button
                                   type="button"
                                   data-testid={`list-domain-name-${domainObj.id}`}
-                                  className="uppercase tracking-[0.12em]"
-                                  onClick={(event) => { event.stopPropagation(); structure.setRenamingId(domainObj.id); }}
+                                  className="uppercase tracking-[0.12em] hover:text-[#4a43c9]"
+                                  onClick={(event) => { event.stopPropagation(); openDomainPage(domainObj.id); }}
                                 >
                                   {group.domain}
                                 </button>
@@ -522,10 +529,20 @@ function ListRow({
                 onSave={(name) => structure.rename(row.id, name)}
               />
             </span>
+          ) : !activity ? (
+            // A capability name opens its detail page.
+            <button
+              type="button"
+              data-testid={`list-capability-name-${row.id}`}
+              className="text-left hover:text-[#4a43c9]"
+              onClick={(event) => { event.stopPropagation(); onOpen(row.id); }}
+            >
+              {row.name}
+            </button>
           ) : structure.canEdit ? (
             <button
               type="button"
-              data-testid={activity ? `list-activity-name-${row.id}` : `list-capability-name-${row.id}`}
+              data-testid={`list-activity-name-${row.id}`}
               className="text-left"
               onClick={(event) => { event.stopPropagation(); structure.setRenamingId(row.id); }}
             >
