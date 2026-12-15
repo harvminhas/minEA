@@ -26,6 +26,7 @@ export function AppAddPanel({
   submitSignal = 0,
   onTextChange,
   onPendingApps,
+  onNothingToAdd,
 }: {
   origin: "model" | "ask" | "setup";
   /** Prefill (Ask: the names parsed from the question). */
@@ -43,6 +44,8 @@ export function AppAddPanel({
   onTextChange?: (text: string) => void;
   /** New apps the cards would still save (what fits on the plan): the setup pill counts these. */
   onPendingApps?: (count: number) => void;
+  /** Next pressed when every line is already in the map: nothing to save, so the wizard just moves on. */
+  onNothingToAdd?: (receipt: AddReceipt) => void;
 }) {
   const catalog = useModelCatalog();
   const [addText, setAddText] = useState(initialText);
@@ -234,6 +237,8 @@ export function AppAddPanel({
         initialText={addText}
         submitSignal={submit}
         onPendingApps={onPendingApps}
+        limitAction={origin === "setup" ? "Next" : "Add"}
+        onNothingToAdd={onNothingToAdd}
         onSaved={(receipt) => {
           setSaved(true);
           onSaved?.(receipt);

@@ -63,13 +63,9 @@ test("Ask → with the same question re-runs it instead of a no-op push", () => 
   assert.match(src, /remote\.refetch\(\)/);
 });
 
-test("Load sample company fills the box and shows the matches (saves nothing)", () => {
+test("setup has no Load sample company: the person pastes their own list", () => {
   const src = readFileSync(new URL("../../components/mvp/setup-flow.tsx", import.meta.url), "utf8");
-  const body = src.slice(src.indexOf("const loadSample"), src.indexOf("const openReadyMap"));
-  assert.match(body, /setText\(SAMPLE_COMPANY\)/);
-  assert.match(body, /setStep\(1\)/);
-  assert.doesNotMatch(body, /Api\.|fetch\(/);
-  assert.equal((src.match(/onClick=\{loadSample\}/g) ?? []).length, 1); // one footer link shared by the hero and inline wizard
+  assert.doesNotMatch(src, /Load sample company|loadSample|SAMPLE_COMPANY|prefillPulse/);
 });
 
 test("step 2: the model's repeated gap is shown once (it caused a duplicate React key)", async () => {

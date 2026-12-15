@@ -19,9 +19,23 @@ export type AddReceipt = {
   names?: string[];
   /** What each typed line was saved as (normalised input → object id); names can differ (AI suggestions). */
   idsByInput?: Record<string, string>;
-  /** "Add the first N": the typed lines that were NOT saved (waiting for an upgrade). */
-  notAdded?: string[];
+  /**
+   * Every line the add cards handled, in order, with the record it ended up as (saved now, or already
+   * in the map). The setup wizard builds its later steps from these, never from its own reading of
+   * the pasted text, so it can't send a line the cards already handled.
+   */
+  lines?: ReceiptLine[];
 };
+
+export type ReceiptLine = { input: string; objectId: string };
+
+/** The receipt's lines: new rows by the id they were saved under, rows already in the map by their record. */
+export function receiptLines(rows: { key: string; input: string; existing?: { id: string } | null }[], createdIdByKey: ReadonlyMap<string, string | undefined>): ReceiptLine[] {
+  return rows.flatMap((row) => {
+    const objectId = row.existing ? row.existing.id : createdIdByKey.get(row.key);
+    return objectId ? [{ input: row.input, objectId }] : [];
+  });
+}
 
 const RECEIPT_KEY = "bubomap-add-receipt";
 

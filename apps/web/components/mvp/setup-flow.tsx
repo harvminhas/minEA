@@ -14,11 +14,10 @@ import { OwnerDatalists, PERSON_PICKS_ID, TEAM_PICKS_ID, useOwnerPicks } from "@
 import { canonicalOwner } from "@/lib/owner-picks";
 import { licenceCount, perSeatLine, yearlyFor } from "@/lib/setup/licence-cost";
 import { NoAiFeaturesList } from "@/components/mvp/NoAiFeaturesList";
-import { draftsFromCards } from "@/lib/setup/card-drafts";
+import { draftsFromCards, draftsFromSavedLines } from "@/lib/setup/card-drafts";
 import { useAppStore } from "@/lib/store";
 import type { CostLine } from "@/lib/cost/math";
 import {
-  SAMPLE_COMPANY,
   defaultHosting,
   isSetupApp,
   normalizeTerm,
@@ -28,7 +27,7 @@ import {
   type MatchItem,
   type ToolRecord,
 } from "@/lib/setup/match-tools";
-import { SETUP_SCREENS, aiStepPatch, aiStepRows, replaceTypicalLine, setupCreate, storedSetupStep, type AiStepRow } from "@/lib/setup/add-plan";
+import { SETUP_SCREENS, aiStepPatch, aiStepRows, replaceTypicalLine, storedSetupStep, type AiStepRow } from "@/lib/setup/add-plan";
 import type { AiFeatureAudience } from "@minea/types";
 import { modelPath } from "@/lib/mvp-paths";
 import { SETUP_MIN, setupMeter, setupPill, setupState } from "@/lib/setup/setupMin";
@@ -158,8 +157,6 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
   const catalog = useModelCatalog();
   const setup = useWorkspaceSetup();
   const [text, setText] = useState("");
-  const [prefill, setPrefill] = useState("");
-  const [prefillPulse, setPrefillPulse] = useState(0);
   const [submitSignal, setSubmitSignal] = useState(0);
   const [step, setStep] = useState(0);
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -200,9 +197,9 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
   const ownerPickLists = useOwnerPicks(apps.map((app) => app.ownerTeam), apps.map((app) => app.ownerName));
   const catalogState = setupState(catalog.data?.objects ?? [], catalog.data?.relationships ?? []);
   const unsavedApps = apps.filter((app) => !app.objectId).length;
-  // Step 1's pill: saved apps plus what the cards will still save. Not the typed lines: those
-  // double-counted cards saved under a suggested name ("Wait While" → "Waitwhile") and counted
-  // the ones left out by "Add the first N" on Free (Harvinder's "125 apps ✓" with 50 saved).
+  // Step 1's pill: saved apps plus what the cards will still save (none while the list is over the
+  // free limit: nothing is saved then). Not the typed lines: those double-counted cards saved under a
+  // suggested name ("Wait While" → "Waitwhile") and counted lines that would not be saved.
   const [panelPending, setPanelPending] = useState(0);
   // Apps given a known location on this screen (Cloud, a picked server, people's computers) and not
   // already counted from the catalogue.
@@ -251,42 +248,23 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
     return () => window.clearTimeout(timer);
   }, [text, step, catalog.data?.objects]);
 
-  // Fill the box AND show what it matched, so the click visibly does something even when the box
-  // already held the sample. Nothing is saved until the person saves on a later screen.
-  const loadSample = () => {
-    setText(SAMPLE_COMPANY);
-    setPrefill(SAMPLE_COMPANY);
-    setPrefillPulse((n) => n + 1);
-    setStep(1);
-  };
-
-  // Drafts for the later steps, built from the box text and the catalogue as the panel left it
-  // (its save writes each object into the cached catalogue). Location comes from the card's
-  // "Where does it live?" pick, saved as hosting_model.
   // The catalogue as it is NOW. A handler that runs right after a save (the panel's onSaved) was
   // created before that render, so its `catalog.data` is the pre-save copy; the query cache isn't.
   const freshCatalog = () => latestCatalog(queryClient, orgSlug && workspaceSlug ? catalogQueryKey(orgSlug, workspaceSlug) : null, catalog.data);
 
-  const cardDrafts = (createdIds: string[] = [], idsByInput: Record<string, string> = {}): Draft[] => {
-    return draftsFromCards(toDrafts(setupMatch(text)), freshCatalog().objects, createdIds, idsByInput).map((draft) =>
+  // Drafts for the later steps, built ONLY from the lines the add panel handled (its receipt), each
+  // tied to the record it saved or found. The panel reads the pasted text its own way (new lines,
+  // commas, semicolons, "and", "&", two names for one catalogue app), so setup must not read the box
+  // text again: a line it split differently would be sent to be created a second time. Location
+  // comes from the card's "Where does it live?" pick, saved as hosting_model.
+  const savedDrafts = (receipt: AddReceipt): Draft[] =>
+    draftsFromSavedLines((names) => toDrafts(setupMatch(names)), receipt.lines ?? [], freshCatalog().objects, receipt.objectIds).map((draft) =>
       draft.status === "matched" && !draft.yearly ? { ...draft, ...yearlyFor(draft.tool, draft.licences, { yearly: "", typical: true }) } : draft,
     );
-  };
 
-  // After the panel saved: tie lines by what they were saved as, and leave out the lines "Add the
-  // first N" didn't save (Free is full) so createApps never sends them in a batch of its own.
-  const savedDrafts = (receipt: AddReceipt): Draft[] => {
-    const waiting = new Set((receipt.notAdded ?? []).map(normalizeTerm));
-    return cardDrafts(receipt.objectIds, receipt.idsByInput).filter((draft) => draft.objectId || !waiting.has(normalizeTerm(draft.input)));
-  };
-
-  // Next: anything new on the cards saves through the panel (onSaved continues); when every card is
-  // already in the map there is nothing to save, so go straight on.
-  const next = () => {
-    const ds = cardDrafts();
-    if (ds.some((draft) => !draft.objectId && setupCreate(draft))) setSubmitSignal((n) => n + 1);
-    else void run(() => createApps(ds));
-  };
+  // Next: the panel saves what's new (onSaved continues), or moves on when every line is already in
+  // the map (onNothingToAdd). Over the free limit it saves nothing, stays here and shows why.
+  const next = () => setSubmitSignal((n) => n + 1);
 
   const openReadyMap = () => {
     // Setup just saved records: refetch the catalogue in the background so every screen (the Ask
@@ -329,26 +307,13 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
     setStep(keys.length === 0 ? 4 : 3);
   };
 
-  const createApps = async (source: Draft[] = drafts) => {
+  // Moves on from step 1 with the apps the add panel saved (or found already in the map). Setup never
+  // saves an app of its own here: every draft in `source` is tied to a record the panel handled, so a
+  // line the panel read differently (a "&", a ";", two names for one catalogue app) can't be sent again.
+  const createApps = async (source: Draft[]) => {
     setDrafts(source);
-    const token = await auth();
-    const nextIds = { ...serverIds };
     const created: Draft[] = [];
     const stored: Record<string, MinEAObject> = { ...hosts };
-    // Anything the add panel didn't already save goes in ONE batch (it used to be a create per row).
-    const pending = source.flatMap((draft) => {
-      const spec = draft.objectId ? null : setupCreate(draft);
-      return spec ? [{ key: draft.key, type: spec.type, name: spec.name, properties: spec.properties }] : [];
-    });
-    const made = new Map<string, MinEAObject>();
-    if (pending.length > 0) {
-      const result = await addApi.save(orgSlug!, workspaceSlug!, { creates: pending, updates: [], relationships: [] }, token);
-      pending.forEach((item, index) => {
-        const object = result.objects.find((entry) => entry.id === result.created_object_ids[index]);
-        if (object) made.set(item.key, object);
-      });
-      for (const object of result.objects) remember(object);
-    }
     // Apps the add panel just saved are only in the fresh cache (see freshCatalog), not in catalog.data.
     const savedObjects = freshCatalog().objects;
     for (const draft of source) {
@@ -358,16 +323,8 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
         created.push(draft);
         continue;
       }
-      const saved = made.get(draft.key);
-      if (!saved) {
-        created.push(draft);
-        continue;
-      }
-      stored[draft.key] = saved;
-      if (saved.type === "model") nextIds[draft.key] = saved.id;
-      created.push({ ...draft, objectId: saved.id, input: saved.name });
+      created.push(draft);
     }
-    setServerIds(nextIds);
     setDrafts(created);
     setHosts(stored);
     const { rows } = aiStepRows(
@@ -574,8 +531,6 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
           <AppAddPanel
             origin="setup"
             boxId="setup-add-box"
-            initialText={prefill}
-            pulse={prefillPulse}
             submitSignal={submitSignal}
             onTextChange={(next) => {
               setText(next);
@@ -583,12 +538,12 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
             }}
             onPendingApps={setPanelPending}
             onSaved={(receipt) => void run(() => createApps(savedDrafts(receipt)))}
-            onClose={() => setPrefill("")}
+            onNothingToAdd={(receipt) => void run(() => createApps(savedDrafts(receipt)))}
+            onClose={() => undefined}
           />
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <SetupProgress apps={catalogState.apps + panelPending} located={catalogState.located + newlyLocated} />
             <div className="flex items-center gap-2">
-              <button type="button" onClick={loadSample} className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#5b4ce6]">Load sample company</button>
               <button type="button" onClick={() => void run(skip)} className="rounded-lg px-3 py-1.5 text-[13px] text-[#6b7289]">Skip for now</button>
               <button type="button" disabled={busy || !text.trim()} onClick={next} className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50">
                 {busy ? "Saving…" : "Next →"}

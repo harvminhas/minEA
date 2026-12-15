@@ -55,6 +55,8 @@ export function AddFlow({
   onClose,
   submitSignal,
   onPendingApps,
+  limitAction,
+  onNothingToAdd,
 }: {
   origin: "setup" | "ask" | "model" | "views";
   inline?: boolean;
@@ -67,11 +69,15 @@ export function AddFlow({
   onClose?: () => void;
   submitSignal?: number;
   onPendingApps?: (count: number) => void;
+  /** What the person presses once a list over the plan's limit is short enough (Next in setup, Add elsewhere). */
+  limitAction?: "Next" | "Add";
+  /** Next / Add pressed when every line is already in the map (setup moves on). */
+  onNothingToAdd?: (receipt: AddReceipt) => void;
 }) {
   if (origin === "setup") return <SetupFlow inline={inline} />;
   const askKind = kind === "platform" ? "platform" : "app";
   if (origin === "ask" || cards || (origin === "model" && kind === "app")) {
-    return <AskAdd initialText={initialText ?? ""} kind={askKind} onSaved={onSaved} onClose={onClose} submitSignal={submitSignal} onPendingApps={onPendingApps} />;
+    return <AskAdd initialText={initialText ?? ""} kind={askKind} onSaved={onSaved} onClose={onClose} submitSignal={submitSignal} onPendingApps={onPendingApps} limitAction={limitAction} onNothingToAdd={onNothingToAdd} />;
   }
   return <AnywhereAdd origin={origin} kind={kind} initialText={initialText} compact={compact} inline={inline} onClose={onClose} />;
 }

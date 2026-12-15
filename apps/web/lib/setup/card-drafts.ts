@@ -1,4 +1,5 @@
 import { normalizeTerm, type HostingChoice } from "@/lib/setup/match-tools";
+import type { ReceiptLine } from "@/lib/setup/add-cards";
 
 type CardObject = { id: string; name: string; type: string; properties?: Record<string, unknown> | null };
 type DraftLike = { input: string; tool: { name: string } | null; objectId?: string; choice: HostingChoice; status?: string };
@@ -36,4 +37,16 @@ export function draftsFromCards<T extends DraftLike>(drafts: T[], objects: CardO
     }
     return resolved;
   });
+}
+
+/**
+ * Setup wizard, after the add cards saved: the drafts for the later steps, built only from the lines
+ * the cards handled (the receipt's `lines`), never from the pasted text read a second way. Every draft
+ * is tied to the record the cards saved or found; a line with no record is left out, so setup can't
+ * send it to be created again (which is what showed the red Free-limit error after a save).
+ */
+export function draftsFromSavedLines<T extends DraftLike>(match: (text: string) => T[], lines: ReceiptLine[], objects: CardObject[], createdIds: string[] = []): T[] {
+  if (lines.length === 0) return [];
+  const idsByInput = Object.fromEntries(lines.map((line) => [normalizeTerm(line.input), line.objectId]));
+  return draftsFromCards(match(lines.map((line) => line.input).join("\n")), objects, createdIds, idsByInput).filter((draft) => Boolean(draft.objectId));
 }

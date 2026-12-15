@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { choiceFromHosting, draftsFromCards } from "./card-drafts";
+import { choiceFromHosting, draftsFromCards, draftsFromSavedLines } from "./card-drafts";
+import { prepareRows } from "./add-plan";
+import { receiptLines } from "./add-cards";
+import { setupMatch } from "./match-tools";
 
 test("cards' location picks prefill the where step", () => {
   assert.equal(choiceFromHosting("saas"), "saas");
@@ -60,4 +63,33 @@ test("a line saved under a suggested name ties by id, so it is neither counted n
   const byId = draftsFromCards(drafts, objects, ["w1"], { "wait while": "w1" });
   assert.equal(byId[0]!.objectId, "w1");
   assert.equal(byId[1]!.objectId, undefined);
+});
+
+test("regression: after the cards saved, setup builds its drafts from the lines the cards handled, never from the pasted text read another way", () => {
+  // The add cards read "&", "and" and ";" as separators and merge two names for one catalogue app; setup's own reading (new lines and commas only) did not.
+  const text = "Acme Billing & Acme Payroll\nM365 and Microsoft 365; HubSpot, Zoom";
+  const rows = prepareRows(text, "app", []);
+  const objects = rows.map((row, index) => ({ id: `o${index}`, name: row.name, type: "application" }));
+  const ids = new Map(rows.map((row, index) => [row.key, `o${index}`]));
+  const created = [...ids.values()];
+  const lines = receiptLines(rows, ids);
+  assert.equal(lines.length, rows.length);
+  const withChoice = (names: string) => setupMatch(names).map((item) => ({ ...item, choice: "unknown" as const }));
+  // The old way: one draft per comma/new-line piece, so "Acme Billing & Acme Payroll" stays one untied line and would be sent to be created again.
+  const old = draftsFromCards(withChoice(text), objects, created);
+  assert.ok(old.some((draft) => !draft.objectId), "the old reading leaves a line with no record");
+  const drafts = draftsFromSavedLines(withChoice, lines, objects, created);
+  assert.ok(drafts.length > 0 && drafts.every((draft) => Boolean(draft.objectId)), "every draft is a record the cards saved");
+  assert.deepEqual(new Set(drafts.map((draft) => draft.objectId)), new Set(created));
+  assert.ok(!drafts.some((draft) => /&|;| and /i.test(draft.input)), "no line the cards had split is still in one piece");
+});
+
+test("lines already in the map come along by their record; nothing is made up", () => {
+  const rows = prepareRows("HubSpot, Zoom", "app", [{ id: "hub1", type: "application", name: "HubSpot", owner: "", cost: "", lifecycle: "", category: "", catalogTool: "hubspot", vendor: "HubSpot", renewal: "" }]);
+  const lines = receiptLines(rows, new Map());
+  assert.deepEqual(lines, [{ input: "HubSpot", objectId: "hub1" }]);
+  const withChoice = (names: string) => setupMatch(names).map((item) => ({ ...item, choice: "unknown" as const }));
+  const drafts = draftsFromSavedLines(withChoice, lines, [{ id: "hub1", name: "HubSpot", type: "application" }]);
+  assert.deepEqual(drafts.map((draft) => draft.objectId), ["hub1"]);
+  assert.deepEqual(draftsFromSavedLines(withChoice, [], []), []);
 });

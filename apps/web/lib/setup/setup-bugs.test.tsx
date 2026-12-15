@@ -31,12 +31,12 @@ test("bug 1: apps the cards just saved are found (fresh query cache, not the pre
   assert.ok(rows.length > 0);
 });
 
-test("bug 1: createApps, cardDrafts and goWhere all read the fresh catalogue", () => {
+test("bug 1: createApps, savedDrafts and goWhere all read the fresh catalogue", () => {
   const create = src.slice(src.indexOf("const createApps"), src.indexOf("const aiSave"));
   assert.match(create, /const savedObjects = freshCatalog\(\)\.objects;/);
   assert.match(create, /savedObjects\.find\(\(object\) => object\.id === draft\.objectId\)/);
   assert.doesNotMatch(create, /catalog\.data\?\.objects\.find/);
-  assert.match(src.slice(src.indexOf("const cardDrafts"), src.indexOf("const next = ")), /freshCatalog\(\)\.objects/);
+  assert.match(src.slice(src.indexOf("const savedDrafts"), src.indexOf("const next = ")), /freshCatalog\(\)\.objects/);
   assert.match(src.slice(src.indexOf("const goWhere"), src.indexOf("const createApps")), /const current = freshCatalog\(\);/);
 });
 

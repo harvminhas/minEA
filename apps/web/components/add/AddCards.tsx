@@ -1,16 +1,16 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MinEAObject, Relationship } from "@minea/types";
 import { addApi, billingApi, catalogLookupApi, objectsApi, toolCatalogApi } from "@/lib/api-client";
 import { useAppStore } from "@/lib/store";
 import { billingUiEnabled } from "@/lib/billing/flags";
-import { saveAddDraft, takeAddDraft } from "@/lib/add-draft";
-import { countedTypes, limitOffer, limitState, objectLimitFromError, partialSummary, pendingAppCount, restLink, roomFromDetail, roomHintText, takeFirst, type LimitState, type ObjectRoom } from "@/lib/object-limit";
+import { saveAddDraft } from "@/lib/add-draft";
+import { countedTypes, limitOffer, limitState, objectLimitFromError, pendingAppCount, roomFromDetail, roomHintText, type LimitState, type ObjectRoom } from "@/lib/object-limit";
 import { normalizeTerm } from "@/lib/setup/match-tools";
-import { LimitActions, LimitDivider, LimitPanel, RoomHint } from "@/components/add/LimitPanel";
+import { LimitPanel, RoomHint } from "@/components/add/LimitPanel";
 import { refreshLiveCatalog } from "@/lib/catalog/live-catalog";
 import { OwnerDatalists, TEAM_PICKS_ID, useOwnerPicks } from "@/components/ownership/OwnerPicks";
 import { useAuth } from "@/lib/auth-context";
@@ -28,6 +28,7 @@ import {
   logoInitials,
   logoTint,
   noticeDeadline,
+  receiptLines,
   recordSubtitle,
   savedAdded,
   savedKept,
@@ -327,64 +328,6 @@ export function AddSaved({ added, kept, todos, canUndo, motion, onUndo }: { adde
   );
 }
 
-/** After "Add the first N for now": the compact result that replaces the cards. */
-export type PartialView = {
-  summary: string;
-  notAdded: string[];
-  canUndo: boolean;
-  limit: LimitState | null;
-};
-
-export function AddPartial({ view, onUndo, onLeave }: { view: PartialView; onUndo: () => void; onLeave: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const link = view.limit ? restLink(view.limit.offer, view.limit.orgSlug) : null;
-  const count = view.notAdded.length;
-  return (
-    <div data-testid="limit-partial" role="status" className="rounded-2xl border border-[#e6e8ee] bg-white p-4">
-      <p className="text-[15px] font-semibold text-[#1c2230]"><span className="mr-1 text-[#16a34a]">✓</span>{view.summary}</p>
-      {view.canUndo && <button type="button" className="mt-1 text-[13px] font-medium text-[#3f35b5]" onClick={onUndo}>Undo</button>}
-      {count > 0 && (
-        <div className="mt-3 rounded-xl border border-[#eef0f4] bg-[#fafafb]">
-          <button
-            type="button"
-            data-testid="limit-not-added-toggle"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-            className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[13px] text-[#4b5163]"
-          >
-            <span>{count} not added · kept for later</span>
-            <span aria-hidden="true" className={`text-[#8b90a0] transition-transform ${open ? "rotate-90" : ""}`}>›</span>
-          </button>
-          {open && (
-            <div data-testid="limit-not-added" className="border-t border-[#eef0f4] px-3 py-2">
-              <p className="text-[12px] leading-5 text-[#6b7289]">{view.notAdded.join(", ")}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-                {link && <Link href={link.href} onClick={onLeave} data-testid="limit-rest-link" className="font-medium text-[#3f35b5]">{link.label}</Link>}
-                {!link && view.limit && (
-                  <>
-                    <span className="text-[#6b7289]">Ask an owner or admin to upgrade to add the rest.</span>
-                    <button
-                      type="button"
-                      className="font-medium text-[#3f35b5]"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(`${window.location.origin}${restLink("upgrade", view.limit!.orgSlug)!.href}`);
-                        setCopied(true);
-                      }}
-                    >
-                      {copied ? "Link copied" : "Copy link for your admin"}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function AddResult({
   rows,
   phase,
@@ -402,19 +345,18 @@ export function AddResult({
   onUndo,
   onCancel,
   limit = null,
-  partial = null,
-  onAddFirst = () => {},
+  limitAction = "Add",
+  blockedTick = 0,
   onLeave = () => {},
-  onUndoPartial = () => {},
 }: {
   /** Room on the plan for this Add (null: no limit on apps & AI agents). */
   limit?: LimitState | null;
-  /** After "Add the first N for now": what was saved, the rest still on the cards. */
-  partial?: PartialView | null;
-  onAddFirst?: (count: number) => void;
+  /** What the person presses once a too-long list fits: Next in setup, Add elsewhere. */
+  limitAction?: "Next" | "Add";
+  /** Counts Next / Add / Ctrl+Enter presses made while the list is over the limit. */
+  blockedTick?: number;
   /** Leaving for Plan & billing: keep the list. */
   onLeave?: () => void;
-  onUndoPartial?: () => void;
   rows: AddRow[];
   phase: AddPhase;
   error: string;
@@ -435,22 +377,18 @@ export function AddResult({
   const byId = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
   const { tenants: cloudTenants } = useCloudPicker();
   const pendingTenants = view.mode === "cards" ? cardPendingTenants(view.addCards, cloudTenants) : [];
-  if (!partial && (view.mode === "closed" || (view.mode === "saved" && !snapshot))) return null;
+  if (view.mode === "closed" || (view.mode === "saved" && !snapshot)) return null;
   return (
     <section className="max-w-full overflow-x-hidden">
       {view.motion ? <style>{MOTION_CSS}</style> : null}
-      {partial ? (
-        // The person chose "Add the first N": a compact result, the rest collapsed. No cards, no
-        // upgrade button, no Adding/Cancel footer; Next (setup) or Add carries on with what was saved.
-        <AddPartial view={partial} onUndo={onUndoPartial} onLeave={onLeave} />
-      ) : view.mode === "saved" && snapshot ? (
+      {view.mode === "saved" && snapshot ? (
         <AddSaved added={snapshot.added} kept={snapshot.kept} todos={snapshot.todos} canUndo={snapshot.canUndo} motion={view.motion} onUndo={onUndo} />
       ) : (
         <>
           <h2 className="text-[18px] font-semibold text-[#1c2230]">{view.title}</h2>
           {view.subtitle && <p className="mt-1 text-[13px] text-[#6b7289]">{view.subtitle}</p>}
           {view.mode === "cards" && limit && <div className="mt-2"><RoomHint limit={limit} /></div>}
-          {view.mode === "cards" && limit?.over && <LimitPanel limit={limit} busy={phase === "saving"} onAddFirst={onAddFirst} onLeave={onLeave} />}
+          {view.mode === "cards" && limit?.over && <LimitPanel limit={limit} action={limitAction} attempt={blockedTick} onLeave={onLeave} />}
           {view.mode === "records" && (
             <div className="mt-3 space-y-3">
               {view.recordCards.map((row) => (
@@ -473,18 +411,9 @@ export function AddResult({
           {view.mode === "cards" && (
             <>
               <div className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
-                {view.addCards.map((row, index) => {
-                  const card = <AddCard key={row.key} row={row} index={index} dim={phase === "saving"} motion={view.motion} onRemove={() => onRemove(row.key)} onChange={(patch) => onChange(row.key, patch)} pendingTenants={pendingTenants} />;
-                  // Over the plan: the cards that fit come first (paste order), the rest wait, dimmed.
-                  const fits = limit?.over ? limit.fitCards : Infinity;
-                  if (index < fits) return card;
-                  return (
-                    <Fragment key={row.key}>
-                      {index === fits && limit && <LimitDivider fits={fits} waiting={view.addCards.length - fits} label={limit.label} />}
-                      <div data-testid="limit-waiting" className="opacity-[0.72]">{card}</div>
-                    </Fragment>
-                  );
-                })}
+                {view.addCards.map((row, index) => (
+                  <AddCard key={row.key} row={row} index={index} dim={phase === "saving"} motion={view.motion} onRemove={() => onRemove(row.key)} onChange={(patch) => onChange(row.key, patch)} pendingTenants={pendingTenants} />
+                ))}
               </div>
               {view.alreadyLines.length > 0 && (
                 <div className="mt-3 space-y-2">
@@ -494,7 +423,7 @@ export function AddResult({
                 </div>
               )}
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                {view.button && limit?.over && <LimitActions limit={limit} busy={phase === "saving"} onAddFirst={onAddFirst} onLeave={onLeave} />}
+                {/* Over the limit there is no Add button: nothing is saved until the list is shorter. */}
                 {view.button && !limit?.over && (
                   <button type="button" className="rounded-xl bg-[#5b4ce6] px-4 py-2 text-[14px] font-semibold text-white" onClick={() => { if (phase !== "saving") onSave(); }}>
                     {phase === "saving" && <span className={view.motion ? "add-check mr-1" : "mr-1"}>✓</span>}
@@ -522,9 +451,15 @@ export function AskAdd({
   onClose,
   submitSignal = 0,
   onPendingApps,
+  limitAction = "Add",
+  onNothingToAdd,
 }: {
   initialText: string;
   kind?: "app" | "platform";
+  /** What the person presses once a list over the plan's limit is short enough: Next in setup, Add elsewhere. */
+  limitAction?: "Next" | "Add";
+  /** Next / Add pressed when every line is already in the map: nothing to save, so the setup wizard just moves on. */
+  onNothingToAdd?: (receipt: AddReceipt) => void;
   /** New applications the cards would still save (what fits on the plan); the setup pill adds it to the saved apps. */
   onPendingApps?: (count: number) => void;
   /** Bump to save the current rows through the same path as the cards' Add button. */
@@ -574,29 +509,25 @@ export function AskAdd({
   const [serverRoom, setServerRoom] = useState<ObjectRoom | null>(null);
   useEffect(() => setServerRoom(null), [roomQuery.dataUpdatedAt]);
   const refreshRoom = () => { void queryClient.invalidateQueries({ queryKey: roomKey }); };
-  // After "Add the first N for now": the receipt, and the rows that went (Undo puts them back).
-  const [partial, setPartial] = useState<{ summary: string; receipt: AddReceipt; rows: AddRow[]; notAdded: string[] } | null>(null);
+  // Next / Add / Add apps / Ctrl+Enter pressed while the list is over the limit: the message scrolls into view.
+  const [blockedTick, setBlockedTick] = useState(0);
   const countedInMap = useMemo(() => countedTypes(objects.map((object) => object.type)), [objects]);
   const limit: LimitState | null = useMemo(() => {
     if (!orgSlug || !loaded) return null;
-    const planned = planInputs(rows);
-    const cards = planned.filter((row) => !row.existing).length;
     // Only apps & AI agents count: a card's new tenant or server costs nothing.
-    const itemsFor = (count: number) => countedTypes(buildBatch(takeFirst(planned, count).planned, estate).creates.map((item) => item.type));
+    const adding = countedTypes(buildBatch(planInputs(rows), estate).creates.map((item) => item.type));
     return limitState({
       plan: activeOrg?.plan,
       room: serverRoom ?? roomQuery.data ?? null,
       catalogCount: countedInMap,
-      adding: itemsFor(cards),
-      cards,
-      itemsFor,
+      adding,
       offer: limitOffer(billing.data, billingUiEnabled()),
       orgSlug,
     });
   }, [orgSlug, loaded, rows, estate, activeOrg?.plan, serverRoom, roomQuery.data, countedInMap, billing.data]);
 
   const freshTypes = useMemo(() => rows.filter((row) => !row.existing).map((row) => objectTypeFor(row.kind)), [rows]);
-  const pendingApps = pendingAppCount(freshTypes, limit, Boolean(partial));
+  const pendingApps = pendingAppCount(freshTypes, limit);
   useEffect(() => {
     onPendingApps?.(pendingApps);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -619,7 +550,6 @@ export function AskAdd({
     if (textRef.current === initialText) return;
     textRef.current = initialText;
     edited.current = false;
-    setPartial(null);
     setClosed(false);
     setPhase("idle");
     setSnapshot(null);
@@ -708,8 +638,13 @@ export function AskAdd({
     setRows((current) => resolveSharedTenants(current.map((row) => (row.key === key ? { ...row, ...change } : row))));
   };
 
-  const save = async (firstCount?: number) => {
+  const save = async () => {
     if (!orgSlug || !workspaceSlug) return;
+    // Over the limit nothing is saved: the message comes into view and the person shortens the list.
+    if (limit?.over) {
+      setBlockedTick((n) => n + 1);
+      return;
+    }
     const token = await getToken();
     if (!token) {
       setError("Not signed in");
@@ -719,8 +654,7 @@ export function AskAdd({
     setPhase("saving");
     setError("");
     setStillSaving(false);
-    // "Add the first N for now": the first N new cards in paste order (cards already in the map go along).
-    const { planned, taken, fresh } = takeFirst(planInputs(rows), firstCount);
+    const planned = planInputs(rows);
     const batch = buildBatch(planned, estate);
     try {
       const before = setupState(objects, relationships);
@@ -748,8 +682,11 @@ export function AskAdd({
         const id = idByKey.get(row.key);
         if (id) idsByInput[normalizeTerm(row.input)] = id;
       }
+      // Every line the cards handled and the record it ended up as (saved now, or already in the map).
+      const lines = receiptLines(planned, idByKey);
       const receipt: AddReceipt = {
         idsByInput,
+        lines,
         question: initialText,
         added: savedAdded(names),
         names,
@@ -760,21 +697,6 @@ export function AskAdd({
         relationshipIds: saved.created_relationship_ids,
         undoUntil: Date.now() + UNDO_MS,
       };
-      if (firstCount !== undefined && firstCount < fresh) {
-        // Saved what fits; the rest stay on the cards, still waiting for an upgrade.
-        edited.current = true;
-        const went = rows.filter((row) => taken.has(row.key));
-        const waiting = rows.filter((row) => !row.existing && !taken.has(row.key));
-        const notAdded = waiting.map((row) => row.name || row.input);
-        setRows((current) => current.filter((row) => !taken.has(row.key) && !row.existing));
-        const partialReceipt: AddReceipt = { ...receipt, notAdded: waiting.map((row) => row.input) };
-        setPartial({ summary: partialSummary(firstCount, fresh - firstCount, limit?.label ?? "Free", kind === "platform" ? "platforms" : "apps"), receipt: partialReceipt, rows: went, notAdded });
-        // The rest are kept for later (they come back in the add box after an upgrade).
-        keepForUpgrade(notAdded);
-        setPhase("idle");
-        return;
-      }
-      setPartial(null);
       onSaved?.(receipt);
       setSnapshot(receipt);
       setPhase("saved");
@@ -787,6 +709,7 @@ export function AskAdd({
         const stillFits = batch.creates.length <= (refused.remaining ?? Math.max(0, refused.max - refused.current));
         setError(stillFits ? (err instanceof Error ? err.message : "") : "");
         setPhase(stillFits ? "error" : "idle");
+        if (!stillFits) setBlockedTick((n) => n + 1);
         return;
       }
       setError(addSaveErrorMessage(err));
@@ -809,30 +732,32 @@ export function AskAdd({
     if (textRef.current !== initialText || rowsFor !== initialText) return;
     const ready = rows.length > 0 && rows.some((row) => !row.existing);
     submitPending.current = false;
-    // More than the plan has room for: stay on the cards with the upgrade panel instead of sending a
-    // batch the server would refuse. After "Add the first N", Add/Next carries on with what was saved
-    // (the setup wizard moves to its next step).
+    // Over the plan's limit: save nothing, stay on the cards and bring the message into view.
     if (ready && limit?.over) {
-      if (partial) onSaved?.(partial.receipt);
+      setBlockedTick((n) => n + 1);
       return;
     }
-    if (ready) void save();
+    if (ready) {
+      void save();
+      return;
+    }
+    // Every line is already in the map: nothing to save. Setup carries on with those records.
+    const keptRows = planInputs(rows).filter((row) => row.existing);
+    onNothingToAdd?.({
+      idsByInput: {},
+      lines: receiptLines(keptRows, new Map()),
+      question: initialText,
+      added: "",
+      names: [],
+      kept: savedKept(keptRows.map((row) => row.name)),
+      todos: [],
+      canUndo: false,
+      objectIds: [],
+      relationshipIds: [],
+      undoUntil: Date.now(),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [submitSignal, rows, rowsFor, loaded, phase, initialText, limit?.over]);
-
-  const undoPartial = async () => {
-    if (!partial || !orgSlug || !workspaceSlug || Date.now() > partial.receipt.undoUntil) return;
-    const token = await getToken();
-    if (!token) return;
-    const { receipt, rows: went } = partial;
-    await addApi.undo(orgSlug, workspaceSlug, { object_ids: receipt.objectIds, relationship_ids: receipt.relationshipIds }, token);
-    for (const id of receipt.objectIds) applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { removeId: id });
-    for (const id of receipt.relationshipIds) applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { removeRelationshipId: id });
-    refreshRoom();
-    setPartial(null);
-    takeAddDraft(orgSlug, workspaceSlug);
-    setRows((current) => [...went, ...current]);
-  };
 
   const undo = async () => {
     if (!snapshot || !orgSlug || !workspaceSlug || Date.now() > snapshot.undoUntil) return;
@@ -890,10 +815,9 @@ export function AskAdd({
       onFillGap={(id, field, value) => { void fillGap(id, field, value); }}
       onSave={() => { void save(); }}
       limit={limit}
-      partial={partial ? { summary: partial.summary, notAdded: partial.notAdded, canUndo: partial.receipt.canUndo && Date.now() < partial.receipt.undoUntil, limit } : null}
-      onAddFirst={(count) => { if (phase !== "saving") void save(count); }}
-      onLeave={() => keepForUpgrade(partial?.notAdded)}
-      onUndoPartial={() => { void undoPartial(); }}
+      limitAction={limitAction}
+      blockedTick={blockedTick}
+      onLeave={() => keepForUpgrade()}
       onUndo={() => { void undo(); }}
       onCancel={() => {
         if (onClose) {

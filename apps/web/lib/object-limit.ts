@@ -8,7 +8,7 @@
  * apiFetch turns that into an ObjectLimitError whose message is the friendly line below, so every
  * single-add form that shows err.message reads "Free includes up to 50 apps & AI agents…" instead of raw JSON,
  * and a toast with the right upgrade link pops up (see ObjectLimitNotice). The Add cards pre-check
- * with GET …/objects/limit and show the upgrade panel instead.
+ * with GET …/objects/limit and, when a list is over the limit, save nothing and show the shorten-the-list message instead.
  */
 import type { BillingStatus } from "@minea/types";
 import { PLAN_LABELS, PLAN_OBJECT_LIMITS, normalizePlan, objectCreateBlockedMessage } from "@/lib/plan-features";
@@ -130,12 +130,8 @@ export interface LimitState {
   used: number;
   adding: number;
   room: number;
-  /** More is being added than fits: stop and show the upgrade panel. */
+  /** More is being added than fits: save nothing and ask the person to shorten the list. */
   over: boolean;
-  /** Cards on screen (one card can bring a new cloud tenant along, so cards ≤ items). */
-  cards: number;
-  /** How many cards, in paste order, fit in the room left. */
-  fitCards: number;
   offer: LimitOffer;
   orgSlug: string;
 }
@@ -152,10 +148,6 @@ export function limitState(input: {
   adding: number;
   offer: LimitOffer;
   orgSlug: string;
-  /** Defaults to adding (one item per card). */
-  cards?: number;
-  /** Items the first k cards create; defaults to k. */
-  itemsFor?: (cards: number) => number;
 }): LimitState | null {
   const plan = normalizePlan(input.room?.plan ?? input.plan);
   const max = input.room ? input.room.max : PLAN_OBJECT_LIMITS[plan];
@@ -163,7 +155,6 @@ export function limitState(input: {
   // The room query can lag a save made here; the catalogue already has the new items.
   const used = input.room ? Math.max(input.room.current, input.catalogCount) : input.catalogCount;
   const room = Math.max(0, max - used);
-  const cards = input.cards ?? input.adding;
   const over = input.adding > room;
   return {
     plan,
@@ -173,23 +164,9 @@ export function limitState(input: {
     adding: input.adding,
     room,
     over,
-    cards,
-    fitCards: over ? cardsThatFit(cards, input.itemsFor ?? ((k) => k), room) : cards,
     offer: input.offer,
     orgSlug: input.orgSlug,
   };
-}
-
-/** The most cards (from the top) whose items fit in `room`. itemsFor grows with the count. */
-export function cardsThatFit(cards: number, itemsFor: (count: number) => number, room: number): number {
-  let lo = 0;
-  let hi = cards;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (itemsFor(mid) <= room) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
 }
 
 /** A 403 from the server wins over the pre-check (another tab may have added items meanwhile). */
@@ -208,60 +185,32 @@ export function roomHintText(limit: LimitState): string {
   return limit.room === 0 ? `${limit.label} is full (${limit.used} of ${limit.max})` : `${limit.room} left on ${limit.label}`;
 }
 
-export function limitPanelCopy(limit: LimitState, starterPrice: string): { title: string; body: string; footnote: string } {
-  const fits = Math.min(limit.adding, limit.room);
-  const left = limit.cards - limit.fitCards;
-  const isFree = limit.plan === "free";
-  const title = limit.used > limit.max
-    ? `This workspace is over the ${limit.label} limit of ${limit.max} apps & AI agents`
-    : limit.room === 0
-      ? `${limit.label} is full: ${limit.used} of ${limit.max} apps & AI agents`
-      : `${limit.label} covers up to ${limit.max} apps & AI agents in a workspace`;
-  const more = isFree ? ` Starter (${starterPrice}) has no limit. Servers, platforms and data are always unlimited.` : "";
+/**
+ * The message when a list is over the limit. Nothing has been saved; the person shortens the list
+ * (the cards stay as they are) and presses `action` again. `link` is the one small upgrade link.
+ */
+export function overLimitCopy(limit: LimitState, action: "Next" | "Add"): { title: string; body: string; link: LimitLink | null; after: string; note: string } {
+  const free = limit.plan === "free";
+  const rule = free ? `${limit.label} includes up to ${limit.max} apps & AI agents in a workspace.` : `This workspace's limit is ${limit.max} apps & AI agents.`;
+  const have = limit.used > 0 ? ` You have ${limit.used}, so ${limit.room === 0 ? "no more fit" : `${limit.room} more fit`}.` : "";
+  const list = limit.used > 0 ? ` Your list adds ${limit.adding}.` : ` Your list has ${limit.adding}.`;
+  const remove = limit.adding - limit.room;
   const body = limit.room === 0
-    ? `${appsAgents(limit.adding)} ${limit.adding === 1 ? "is" : "are"} waiting on the cards below.${more}`
-    : `You have ${limit.used} and are adding ${limit.adding}, so ${fits} fit.${more}`;
-  const footnote = left <= 0
-    ? ""
-    : `${limit.fitCards > 0 ? `The other ${left} stay on the cards` : "They stay on the cards"}, so you can add ${left === 1 ? "it" : "them"} after upgrading.${limit.fitCards > 0 ? " Nothing is saved until you choose." : ""}`;
-  return { title, body, footnote };
-}
-
-/** After "Add the first N for now": "Added 50 apps. 69 not added (Free is full)". */
-export function partialSummary(added: number, notAdded: number, label = "Free", noun: "apps" | "platforms" = "apps"): string {
-  const one = noun === "apps" ? "app" : "platform";
-  return `Added ${added} ${added === 1 ? one : noun}. ${notAdded} not added (${label} is full)`;
-}
-
-/** The quiet link inside the collapsed "not added" row (the person already chose; no big button). */
-export function restLink(offer: LimitOffer, orgSlug: string): LimitLink | null {
-  switch (offer) {
-    case "upgrade":
-      return { label: "Upgrade to add the rest", href: starterBillingHref(orgSlug) };
-    case "business":
-      return { label: "Upgrade to Business to add the rest", href: businessGetStartedHref({ org: orgSlug, from: "add_limit" }) };
-    case "checkout-closed":
-      return { label: "Get a Business quote to add the rest", href: businessGetStartedHref({ org: orgSlug, from: "add_limit" }) };
-    case "ask-admin":
-      return null;
-  }
+    ? `Nothing has been saved. Remove the new apps from the list above, then press ${action}.`
+    : `Nothing has been saved. Shorten the list above to ${limit.room} or fewer (remove ${remove}), then press ${action}.`;
+  const link = limitLink(limit.offer, limit.orgSlug);
+  const after = limit.offer === "upgrade" ? " for no limit." : "";
+  const note = limit.offer === "ask-admin" ? "Only an owner or admin can change the plan, in Settings → Plan & billing." : "";
+  return { title: `${rule}${have}${list}`, body, link, after, note };
 }
 
 /**
- * New applications the cards would still save: the ones that fit, none once the person has chosen
- * "Add the first N" (the rest wait for an upgrade). The setup pill adds this to the saved apps.
+ * New applications the cards would still save: all of them, or none while the list is over the limit
+ * (nothing is saved then). The setup pill adds this to the saved apps.
  */
-export function pendingAppCount(freshTypes: string[], limit: Pick<LimitState, "over" | "fitCards"> | null, partialDone: boolean): number {
-  if (partialDone) return 0;
-  const fits = limit?.over ? limit.fitCards : freshTypes.length;
-  return freshTypes.slice(0, fits).filter((type) => type === "application").length;
-}
-
-/** The first `count` new rows in paste order; rows already in the map always go along (updates). */
-export function takeFirst<T extends { key: string; existing?: unknown }>(rows: T[], count?: number): { planned: T[]; taken: Set<string>; fresh: number } {
-  const fresh = rows.filter((row) => !row.existing);
-  const taken = new Set(fresh.slice(0, count ?? fresh.length).map((row) => row.key));
-  return { planned: rows.filter((row) => row.existing || taken.has(row.key)), taken, fresh: fresh.length };
+export function pendingAppCount(freshTypes: string[], limit: Pick<LimitState, "over"> | null): number {
+  if (limit?.over) return 0;
+  return freshTypes.filter((type) => type === "application").length;
 }
 
 /** Tell the app an item-limit 403 happened (ObjectLimitNotice shows the toast). */

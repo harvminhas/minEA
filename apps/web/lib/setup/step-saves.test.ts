@@ -14,12 +14,13 @@ test("the wizard makes no per-app requests anywhere", () => {
   assert.equal(loops(src), false);
 });
 
-test("step 1 (Next): the shared panel saves once; leftovers go in one batch", () => {
+test("step 1 (Next): the shared panel saves once; setup itself saves nothing there", () => {
   const save = panel.slice(panel.indexOf("const save = async"), panel.indexOf("const submitSeen"));
   assert.equal(calls(save), 1);
+  // createApps only moves on with what the panel saved: no batch of its own (that re-sent lines the panel had handled).
   const create = between("const createApps", "const aiSave");
-  assert.equal(calls(create), 1);
-  assert.match(create, /if \(pending\.length > 0\)/);
+  assert.equal(calls(create), 0);
+  assert.doesNotMatch(create, /pending|setupCreate|creates:/);
 });
 
 test("step 2: one batch for all AI answers (was one PUT per app), step 3 opens at once and waits on it", () => {
