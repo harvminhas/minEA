@@ -1,3 +1,4 @@
+import type { SuggestedDomain } from "@minea/types";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -20,6 +21,8 @@ import {
   removeRow,
   rowsToDomains,
   type OutlineRow,
+  isBulkPaste,
+  pasteIntoReview,
 } from "./capability-outline.ts";
 
 let n = 0;
@@ -509,4 +512,127 @@ test("a domain outline keeps the existing domain first and turns any other domai
   const domains = rowsToDomains(lockOutlineToDomain(columns.rows, "Finance"));
   assert.equal(domains.length, 1);
   assert.equal(domains[0]!.name, "Finance");
+});
+
+const review = (): SuggestedDomain[] => [
+  {
+    name: "Patient care",
+    id: "d1",
+    capabilities: [
+      { name: "Appointment scheduling", id: "c1", activities: ["Book visit"] },
+      { name: "Clinical documentation", activities: [] },
+    ],
+  },
+  { name: "Finance", capabilities: [{ name: "Billing", activities: ["Send invoice"] }] },
+];
+
+const names = (domain: SuggestedDomain | undefined) => domain?.capabilities.map((cap) => cap.name);
+
+test("one name, or one name with a trailing line break, is not a bulk paste into the field", () => {
+  assert.equal(isBulkPaste("Referrals"), false);
+  assert.equal(isBulkPaste("Referrals\n"), true);
+  const result = pasteIntoReview(review(), 0, null, "", "Referrals\n");
+  assert.equal(result.kind, "name");
+  assert.equal(result.draft, "Referrals");
+  assert.equal(result.message, null);
+});
+
+test("a name pasted with a line break goes in at the caret of what was typed", () => {
+  const result = pasteIntoReview(review(), 0, null, "Refer", "rals\n", { start: 5, end: 5 });
+  assert.equal(result.kind, "name");
+  assert.equal(result.draft, "Referrals");
+});
+
+test("a pasted list of capabilities is added under the selected domain, after the existing ones", () => {
+  const before = review();
+  const result = pasteIntoReview(before, 0, null, "", "Referrals\nBilling support\n");
+  assert.equal(result.kind, "list");
+  assert.deepEqual(names(result.domains[0]), ["Appointment scheduling", "Clinical documentation", "Referrals", "Billing support"]);
+  assert.deepEqual(names(result.domains[1]), ["Billing"]);
+  assert.equal(result.message, "Pasted 2 capabilities under Patient care.");
+  assert.deepEqual(before, review(), "the review that was passed in is not changed");
+});
+
+test("existing ids, descriptions and activities survive a paste", () => {
+  const result = pasteIntoReview(review(), 0, null, "", "Referrals\nBilling support");
+  assert.equal(result.domains[0]?.id, "d1");
+  assert.equal(result.domains[0]?.capabilities[0]?.id, "c1");
+  assert.deepEqual(result.domains[0]?.capabilities[0]?.activities, ["Book visit"]);
+});
+
+test("two spreadsheet columns are capability and activity", () => {
+  const result = pasteIntoReview(review(), 0, null, "", "Referrals\tReceive referral\nReferrals\tBook follow-up\nBilling support\tSend invoice");
+  assert.equal(result.kind, "columns");
+  const caps = result.domains[0]!.capabilities;
+  assert.deepEqual(caps.map((cap) => cap.name), ["Appointment scheduling", "Clinical documentation", "Referrals", "Billing support"]);
+  assert.deepEqual(caps[2]!.activities, ["Receive referral", "Book follow-up"]);
+  assert.deepEqual(caps[3]!.activities, ["Send invoice"]);
+  assert.equal(result.message, "Pasted 2 capabilities and 3 activities under Patient care, using the spreadsheet columns.");
+});
+
+test("one spreadsheet row, a capability and an activity, is added as both", () => {
+  const result = pasteIntoReview(review(), 1, null, "", "Collections\tChase payment");
+  assert.equal(result.kind, "columns");
+  assert.deepEqual(result.domains[1]!.capabilities.map((cap) => [cap.name, cap.activities]), [
+    ["Billing", ["Send invoice"]],
+    ["Collections", ["Chase payment"]],
+  ]);
+});
+
+test("three columns are domain, capability and activity: the selected domain keeps its rows, another domain is added", () => {
+  const result = pasteIntoReview(
+    review(),
+    0,
+    null,
+    "",
+    "Patient care\tReferrals\tReceive referral\nOperations\tFacilities\tBook room\nFinance\tBudgeting\tSet budget",
+    undefined,
+    (domain) => ({ ...domain, icon: "building", color: "blue" }),
+  );
+  assert.deepEqual(result.domains.map((domain) => domain.name), ["Patient care", "Finance", "Operations"]);
+  assert.deepEqual(names(result.domains[0]), ["Appointment scheduling", "Clinical documentation", "Referrals"]);
+  assert.deepEqual(names(result.domains[2]), ["Facilities"]);
+  // A pasted domain that is already in the review adds to it rather than appearing twice.
+  assert.deepEqual(names(result.domains[1]), ["Billing", "Budgeting"]);
+  assert.ok(result.domains[2]!.icon && result.domains[2]!.color, "a new domain gets an icon and colour like any other");
+});
+
+test("a header row is read as the columns and is not added as a capability", () => {
+  const result = pasteIntoReview(review(), 0, null, "", "Capability\tActivity\nReferrals\tReceive referral");
+  assert.deepEqual(names(result.domains[0]), ["Appointment scheduling", "Clinical documentation", "Referrals"]);
+  assert.deepEqual(result.domains[0]!.capabilities[2]!.activities, ["Receive referral"]);
+});
+
+test("text already typed in the field stays as a capability when a list is pasted", () => {
+  const result = pasteIntoReview(review(), 0, null, "Intake", "Referrals\nBilling support");
+  assert.deepEqual(names(result.domains[0]), ["Appointment scheduling", "Clinical documentation", "Intake", "Referrals", "Billing support"]);
+});
+
+test("a pasted list of activities goes under that capability, after its own", () => {
+  const result = pasteIntoReview(review(), 0, 0, "", "Send reminder\nCancel visit\n");
+  assert.equal(result.kind, "list");
+  assert.deepEqual(result.domains[0]!.capabilities[0]!.activities, ["Book visit", "Send reminder", "Cancel visit"]);
+  assert.deepEqual(result.domains[0]!.capabilities[1]!.activities, []);
+  assert.deepEqual(result.domains[1]!.capabilities[0]!.activities, ["Send invoice"]);
+  assert.equal(result.message, "Pasted 2 activities under Appointment scheduling.");
+});
+
+test("activities pasted as tab-separated cells are all activities of that capability", () => {
+  const result = pasteIntoReview(review(), 0, 1, "", "Record notes\tSign off\tFile report");
+  assert.deepEqual(result.domains[0]!.capabilities[1]!.activities, ["Record notes", "Sign off", "File report"]);
+  assert.equal(result.domains[0]!.capabilities.length, 2);
+});
+
+test("one activity name is put in the field, with bullets removed", () => {
+  const result = pasteIntoReview(review(), 0, 0, "", "• Send reminder\n");
+  assert.equal(result.kind, "name");
+  assert.equal(result.draft, "Send reminder");
+});
+
+test("nothing to paste, or a field that is not in the review, changes nothing", () => {
+  const before = review();
+  assert.equal(pasteIntoReview(before, 0, null, "", "\n\n").kind, "none");
+  assert.equal(pasteIntoReview(before, 5, null, "", "a\nb").kind, "none");
+  assert.equal(pasteIntoReview(before, 0, 9, "", "a\nb").kind, "none");
+  assert.deepEqual(before, review());
 });

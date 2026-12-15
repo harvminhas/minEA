@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, type ClipboardEvent } from "react";
 import type { SuggestedCapability, SuggestedDomain } from "@minea/types";
 import { cn } from "@/lib/utils";
 import { decorateDomain, domainTheme } from "@/lib/domain-theme";
 import { domainIcon } from "@/lib/capability-map-icons";
+import { isBulkPaste, pasteIntoReview } from "@/lib/capability-outline";
 
 function updateDomain(domains: SuggestedDomain[], index: number, patch: Partial<SuggestedDomain>): SuggestedDomain[] {
   return domains.map((domain, i) => (i === index ? { ...domain, ...patch } : domain));
@@ -51,9 +52,40 @@ export function CapabilityReview({
   const [draft, setDraft] = useState("");
   const startIndex = Math.max(0, domains.findIndex((d) => d.name === initialDomain));
   const [selected, setSelected] = useState(startIndex === -1 ? 0 : startIndex);
+  const [lastPaste, setLastPaste] = useState<{ message: string; before: SuggestedDomain[]; after: SuggestedDomain[] } | null>(null);
 
   const selectedIndex = Math.min(selected, Math.max(0, domains.length - 1));
   const active = domains[selectedIndex];
+
+  // The Undo paste line only stays while the review is exactly as the paste left it.
+  useEffect(() => {
+    if (lastPaste && JSON.stringify(domains) !== JSON.stringify(lastPaste.after)) setLastPaste(null);
+  }, [domains, lastPaste]);
+
+  // One name pastes into the field as usual. A list or spreadsheet columns are added in bulk.
+  const onBulkPaste = (event: ClipboardEvent<HTMLInputElement>, capIndex: number | null, current: string, close: () => void) => {
+    const text = event.clipboardData.getData("text");
+    if (!isBulkPaste(text)) return;
+    event.preventDefault();
+    const input = event.currentTarget;
+    const result = pasteIntoReview(domains, selectedIndex, capIndex, current, text, {
+      start: input.selectionStart ?? current.length,
+      end: input.selectionEnd ?? current.length,
+    }, decorateDomain);
+    if (result.kind === "none") return;
+    if (result.kind === "name") {
+      capIndex === null ? setCapDraft(result.draft) : setDraft(result.draft);
+      return;
+    }
+    onChange(result.domains);
+    setLastPaste(result.message ? { message: result.message, before: domains, after: result.domains } : null);
+    close();
+  };
+  const undoPaste = () => {
+    if (!lastPaste) return;
+    onChange(lastPaste.before);
+    setLastPaste(null);
+  };
 
   const closeAdd = () => {
     setAdding(null);
@@ -104,6 +136,11 @@ export function CapabilityReview({
                 ? "Only new activities will be added."
                 : "Review a domain if you want to change it — the rest will be used as suggested."}
           </p>
+          {step === 2 && (
+            <p className="mt-0.5 text-[13px] text-[#6b7289]" data-testid="preview-activity-explainer">
+              An activity is a piece of work done under a capability, like booking a visit or sending a reminder. Use + Activity to add one.
+            </p>
+          )}
         </div>
         {step === 1 ? (
           <>
@@ -235,7 +272,10 @@ export function CapabilityReview({
                 <button
                   key={domain.id ?? `n${di}`}
                   type="button"
-                  onClick={() => setSelected(di)}
+                  onClick={() => {
+                    setSelected(di);
+                    setLastPaste(null);
+                  }}
                   className={cn("flex w-full items-start gap-2 border-b border-[#f3f4f8] px-3 py-2.5 text-left last:border-b-0", on && "font-semibold")}
                   style={on ? { background: theme.tint, boxShadow: `inset 3px 0 0 ${theme.accent}` } : undefined}
                 >
@@ -331,6 +371,8 @@ export function CapabilityReview({
                             }
                           }}
                           onBlur={() => (draft.trim() ? saveAdd(selectedIndex, ci) : closeAdd())}
+                          onPaste={(e) => onBulkPaste(e, ci, draft, closeAdd)}
+                          placeholder="Activity name"
                           className="w-[9.5rem] border-0 border-b border-[#5b4ce6] bg-transparent py-0 text-[12.5px] text-[#1c2230] outline-none"
                         />
                       ) : (
@@ -338,13 +380,13 @@ export function CapabilityReview({
                           type="button"
                           data-testid="preview-add-activity-btn"
                           aria-label={`Add an activity under ${cap.name}`}
-                          className="text-[15px] leading-none text-[#5b4ce6]"
+                          className="text-[12.5px] font-medium text-[#5b4ce6]"
                           onClick={() => {
                             setAdding({ domain: selectedIndex, cap: ci });
                             setDraft("");
                           }}
                         >
-                          +
+                          + Activity
                         </button>
                       )}
                     </div>
@@ -370,6 +412,12 @@ export function CapabilityReview({
                     }
                   }}
                   onBlur={() => (capDraft.trim() ? saveCap() : (setAddingCap(false), setCapDraft("")))}
+                  onPaste={(e) =>
+                    onBulkPaste(e, null, capDraft, () => {
+                      setAddingCap(false);
+                      setCapDraft("");
+                    })
+                  }
                   placeholder="Capability name"
                   className="mt-3.5 w-[12rem] border-0 border-b border-[#5b4ce6] bg-transparent py-0 text-[12.5px] text-[#1c2230] outline-none"
                 />
@@ -386,6 +434,17 @@ export function CapabilityReview({
                   + Capability
                 </button>
               )}
+              {lastPaste ? (
+                <div
+                  data-testid="preview-paste-undo"
+                  className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#dcd7fb] bg-[#f7f6ff] px-2.5 py-1.5 text-[12.5px] text-[#3c4254]"
+                >
+                  <span>{lastPaste.message}</span>
+                  <button type="button" onClick={undoPaste} className="shrink-0 whitespace-nowrap font-semibold text-[#5b4ce6] hover:underline">
+                    Undo paste
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : (
             <p className="text-[13px] text-[#6b7289]">No domains left. Go back to add one, or try again.</p>

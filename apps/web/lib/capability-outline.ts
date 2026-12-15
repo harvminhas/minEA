@@ -623,3 +623,124 @@ export function describePaste(result: PasteResult): string | null {
   const how = result.kind === "columns" ? ", using the spreadsheet columns" : "";
   return `Pasted ${list}${where}${how}.`;
 }
+
+// ---------------------------------------------------------------------------
+// Pasting into the review step (Capabilities and activities)
+// ---------------------------------------------------------------------------
+
+/** True when pasted text is more than one plain name: it has a line break or a tab (spreadsheet columns). */
+export function isBulkPaste(text: string): boolean {
+  return /[\r\n\t]/.test(text);
+}
+
+export type ReviewPasteResult = {
+  kind: PasteResult["kind"];
+  /** The review after the paste. For one name or nothing to paste this is the review as it was. */
+  domains: SuggestedDomain[];
+  /** For one name: the text the field should now hold. */
+  draft: string;
+  /** "Pasted 2 capabilities and 3 activities under Patient care." — null when nothing was added as rows. */
+  message: string | null;
+};
+
+type Original = { kind: "domain"; value: SuggestedDomain } | { kind: "capability"; value: SuggestedCapability } | { kind: "activity"; value: string };
+
+const TARGET_ID = "review-target";
+
+/**
+ * Paste into the capability name field (capIndex null) or an activity name field of one capability on the
+ * review step, with the same parser as Add to the map. The review is laid out as outline rows with the open
+ * field as an extra row at the end of its block, so the paste lands there; nothing existing is removed.
+ */
+export function pasteIntoReview(
+  domains: SuggestedDomain[],
+  domainIndex: number,
+  capIndex: number | null,
+  draft: string,
+  text: string,
+  selection?: { start: number; end: number },
+  /** Gives a domain added by the paste its icon and colour, as + Domain does. */
+  decorate: (domain: SuggestedDomain) => SuggestedDomain = (domain) => domain,
+): ReviewPasteResult {
+  const unchanged: ReviewPasteResult = { kind: "none", domains, draft, message: null };
+  const originals = new Map<string, Original>();
+  const rows: OutlineRow[] = [];
+  const bulkDraft = norm(draft);
+  const target = (level: 1 | 2, plain: boolean): OutlineRow => ({ id: TARGET_ID, level, text: plain ? draft : bulkDraft });
+
+  // An activity field takes names only: lines and tab-separated cells are all activities.
+  const lines = capIndex === null ? text : text.split(/[\r\n\t]+/).map((line) => line.trim()).filter(Boolean).join("\n");
+
+  const build = (plainTarget: boolean) => {
+    rows.length = 0;
+    originals.clear();
+    let targetIndex = -1;
+    domains.forEach((domain, di) => {
+      const domainId = `review-d${di}`;
+      originals.set(domainId, { kind: "domain", value: domain });
+      rows.push({ id: domainId, level: 0, text: domain.name });
+      domain.capabilities.forEach((cap, ci) => {
+        const capId = `review-c${di}-${ci}`;
+        originals.set(capId, { kind: "capability", value: cap });
+        rows.push({ id: capId, level: 1, text: cap.name });
+        cap.activities.forEach((act, ai) => {
+          const actId = `review-a${di}-${ci}-${ai}`;
+          originals.set(actId, { kind: "activity", value: act });
+          rows.push({ id: actId, level: 2, text: act });
+        });
+        if (di === domainIndex && capIndex === ci) {
+          targetIndex = rows.length;
+          rows.push(target(2, plainTarget));
+        }
+      });
+      if (di === domainIndex && capIndex === null) {
+        targetIndex = rows.length;
+        rows.push(target(1, plainTarget));
+      }
+    });
+    return targetIndex;
+  };
+
+  if (!domains[domainIndex] || (capIndex !== null && !domains[domainIndex]!.capabilities[capIndex])) return unchanged;
+
+  // First ask with the field's own text, so one name is put in at the caret.
+  let targetIndex = build(true);
+  const asName = pasteIntoRow(rows, targetIndex, lines, { selection });
+  if (asName.kind === "none") return unchanged;
+  if (asName.kind === "name") {
+    return { kind: "name", domains, draft: asName.rows[targetIndex]?.text ?? draft, message: null };
+  }
+
+  // A list or columns: what was typed in the field stays as its own row, and the paste goes after it.
+  targetIndex = build(false);
+  const result = pasteIntoRow(rows, targetIndex, lines);
+  if (result.kind === "none" || result.kind === "name") return unchanged;
+
+  const out: SuggestedDomain[] = [];
+  let currentDomain: SuggestedDomain | null = null;
+  let currentCap: SuggestedCapability | null = null;
+  for (const row of result.rows) {
+    const original = originals.get(row.id);
+    const name = norm(row.text);
+    if (row.level === 0) {
+      if (original?.kind === "domain") {
+        currentDomain = { ...original.value, capabilities: [] };
+        out.push(currentDomain);
+      } else if (name) {
+        // A pasted domain that is already in the review adds to it rather than appearing twice.
+        const same = out.find((domain) => domain.name.trim().toLowerCase() === name.toLowerCase());
+        currentDomain = same ?? decorate({ name, capabilities: [] as SuggestedCapability[] });
+        if (!same) out.push(currentDomain);
+      }
+      currentCap = null;
+    } else if (row.level === 1) {
+      if (!currentDomain || (!original && !name)) continue;
+      currentCap = original?.kind === "capability" ? { ...original.value, activities: [] } : { name, activities: [] };
+      currentDomain.capabilities.push(currentCap);
+    } else {
+      if (!currentCap || (!original && !name)) continue;
+      currentCap.activities.push(original?.kind === "activity" ? original.value : name);
+    }
+  }
+  return { kind: result.kind, domains: out, draft: "", message: describePaste(result) };
+}
