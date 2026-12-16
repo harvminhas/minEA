@@ -16,6 +16,13 @@ import {
 import { cn } from "@/lib/utils";
 import { ArrowRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { InlineCreate, InlineRename, StructureKebab, type StructureDraft, type StructureTarget } from "@/components/capability-map/StructureActions";
+import { MappingTile, useAppLinkWrites } from "@/components/capability-map/CapabilityAppLinkEditor";
+
+type MappingMode = "view" | "edit";
+const MAPPING_MODES: { id: MappingMode; label: string }[] = [
+  { id: "view", label: "View" },
+  { id: "edit", label: "Edit mapping" },
+];
 
 const METRICS: { id: HeatMetric; label: string }[] = [
   { id: "coverage", label: "Coverage" },
@@ -123,7 +130,8 @@ export function CapabilityHeatMap({
   onOpenDomainPage,
   focusDomainId,
   initialMetric = "coverage",
-  structure,
+  structure: structureProp,
+  canEditMapping = false,
 }: {
   objects: readonly MinEAObject[];
   edges: readonly Relationship[];
@@ -136,8 +144,20 @@ export function CapabilityHeatMap({
   focusDomainId?: string | null;
   initialMetric?: HeatMetric;
   structure?: HeatStructureActions;
+  /** Colour by Apps offers View | Edit mapping to people who can edit. */
+  canEditMapping?: boolean;
 }) {
-  const [metric, setMetric] = useState<HeatMetric>(initialMetric);
+  const [metric, setMetricState] = useState<HeatMetric>(initialMetric);
+  const [mappingMode, setMappingMode] = useState<MappingMode>("view");
+  const setMetric = (next: HeatMetric) => {
+    setMetricState(next);
+    if (next !== "apps") setMappingMode("view");
+  };
+  const showMappingSwitch = metric === "apps" && canEditMapping;
+  const editing = showMappingSwitch && mappingMode === "edit";
+  const writes = useAppLinkWrites(objects, edges);
+  // Edit mapping hides the structure controls (+ Capability, menus, rename) so the map is only about links.
+  const structure = editing ? undefined : structureProp;
   const tree = useMemo(
     () => buildCapabilityTree(objects, edges, rows),
     [objects, edges, rows],
@@ -164,6 +184,19 @@ export function CapabilityHeatMap({
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-4">
         <Tabs label="Colour by" value={metric} options={METRICS} onChange={setMetric} testIdPrefix="heat-metric" />
+        {showMappingSwitch ? (
+          <Tabs label="Mapping" value={mappingMode} options={MAPPING_MODES} onChange={setMappingMode} testIdPrefix="heat-mapping" />
+        ) : null}
+        {editing ? (
+          <button
+            type="button"
+            data-testid="heat-mapping-done"
+            onClick={() => setMappingMode("view")}
+            className="ml-auto rounded-lg bg-[#5b4ce6] px-3.5 py-1.5 text-[13px] font-semibold text-white"
+          >
+            Done
+          </button>
+        ) : (
         <div className="ml-auto flex items-center gap-2 text-[11.5px] text-[#6b7289]">
           {LEGEND[metric].map(([color, label], i) => (
             <span key={label} className="inline-flex items-center gap-1">
@@ -179,7 +212,13 @@ export function CapabilityHeatMap({
             </span>
           ))}
         </div>
+        )}
       </div>
+      {editing ? (
+        <p className="-mt-1 mb-3 text-[12px] text-[#6b7289]" data-testid="heat-mapping-hint">
+          Each capability and activity shows its linked apps. Remove a link with ×, or type an app name in + Add an app. Paste a list of app names into the same field to link them all. Press Done to go back to the counts.
+        </p>
+      ) : null}
       <div className="flex flex-col gap-6">
         {sections.map((domain) => (
           <section key={domain.id} data-testid={`heat-domain-${domain.id}`} className="group/domain">
@@ -241,13 +280,17 @@ export function CapabilityHeatMap({
             </div>
             <div className={cn("grid gap-2.5", focusDomainId ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3")}>
               {domain.children.map((node) => (
-                <Tile key={node.id} node={node} metric={metric} onOpen={onOpen} focused={Boolean(focusDomainId) && node.domainId === focusDomainId} structure={structure} />
+                editing ? (
+                  <MappingTile key={node.id} node={node} writes={writes} />
+                ) : (
+                  <Tile key={node.id} node={node} metric={metric} onOpen={onOpen} focused={Boolean(focusDomainId) && node.domainId === focusDomainId} structure={structure} />
+                )
               ))}
             </div>
           </section>
         ))}
       </div>
-      <p className="mt-4 max-w-[820px] text-[12px] text-[#8b90a0]">{FOOTNOTE[metric]}</p>
+      {editing ? null : <p className="mt-4 max-w-[820px] text-[12px] text-[#8b90a0]">{FOOTNOTE[metric]}</p>}
     </div>
   );
 }
