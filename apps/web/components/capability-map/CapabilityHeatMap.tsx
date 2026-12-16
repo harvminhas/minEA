@@ -19,7 +19,6 @@ import { InlineCreate, InlineRename, StructureKebab, type StructureDraft, type S
 
 const METRICS: { id: HeatMetric; label: string }[] = [
   { id: "coverage", label: "Coverage" },
-  { id: "apps", label: "Apps" },
   { id: "cost", label: "Cost" },
   { id: "risk", label: "Criticality" },
   { id: "fitness", label: "Fitness" },
@@ -137,7 +136,8 @@ export function CapabilityHeatMap({
   initialMetric?: HeatMetric;
   structure?: HeatStructureActions;
 }) {
-  const [metric, setMetric] = useState<HeatMetric>(initialMetric);
+  // Apps is no longer a Colour by option; a caller asking for it opens on Coverage.
+  const [metric, setMetric] = useState<HeatMetric>(initialMetric === "apps" ? "coverage" : initialMetric);
   const tree = useMemo(
     () => buildCapabilityTree(objects, edges, rows),
     [objects, edges, rows],
@@ -282,6 +282,18 @@ function Tabs<T extends string>({ label, value, options, onChange, testIdPrefix 
   );
 }
 
+/**
+ * An activity's own result. Same labels as heatMeta, except the weak-fitness and overlap labels drop the
+ * "Weakest:" / "on <name>" hint, which repeats the activity's own name and does not fit beside it.
+ */
+function activityMeta(node: TreeNode, metric: HeatMetric): string {
+  if (metric === "fitness" && node.fitness === "weak") return "Weak";
+  if (metric === "redundancy" && (node.redundancy === "two" || node.redundancy === "many")) {
+    return node.redundancy === "many" ? "3+ apps" : "2 apps";
+  }
+  return heatMeta(node, metric);
+}
+
 function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; metric: HeatMetric; onOpen?: (id: string) => void; focused?: boolean; structure?: HeatStructureActions }) {
   const addingHere = structure?.draft?.kind === "activity" && structure.draft.parentId === node.id;
   return (
@@ -318,7 +330,8 @@ function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; me
       {node.children.length > 0 || addingHere || structure?.canCreate ? (
         <ul className="mt-2 space-y-0.5" data-testid={`heat-activities-${node.id}`}>
           {node.children.map((child) => (
-            <li key={child.id} data-testid={`heat-activity-${child.id}`} className="text-[12px] leading-4 text-[#334155]" onClick={(event) => event.stopPropagation()}>
+            <li key={child.id} data-testid={`heat-activity-${child.id}`} className="flex items-baseline justify-between gap-3 text-[12px] leading-4 text-[#334155]" onClick={(event) => event.stopPropagation()}>
+              <span className="min-w-0">
               {structure && structure.renamingId === child.id ? (
                 <InlineRename
                   value={child.name}
@@ -340,6 +353,10 @@ function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; me
               ) : (
                 <span>{child.name}</span>
               )}
+              </span>
+              <span className="shrink-0 text-right text-[11.5px] opacity-80" data-testid={`heat-activity-metric-${child.id}`}>
+                {activityMeta(child, metric)}
+              </span>
             </li>
           ))}
         </ul>
