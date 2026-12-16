@@ -201,11 +201,21 @@ test("Add to the map opens in the standard dialog, with a visible outline and ac
   assert.doesNotMatch(panel, /we'll suggest this area/i);
 });
 
-test("an app can link many activities from Map apps and from the app record, without a new dialog or table", () => {
+test("Map apps is one list of capability and activity rows; the app record keeps its activity checklist", () => {
   const mapping = src("components/capability-map/CapabilityAppMapping.tsx");
-  assert.match(mapping, /AppSupportsPanel/);
-  assert.match(mapping, /Choose activities/);
-  assert.doesNotMatch(mapping, /function LinkPicker/);
+  assert.match(mapping, /NodeLinks/);
+  assert.match(mapping, /useAppLinkWrites/);
+  assert.match(mapping, /suggested/);
+  assert.match(mapping, /Back to map/);
+  for (const old of [/Choose activities/, /Unmapped apps/, /Already on the map/, /function LinkPicker/, /Accept remaining/]) {
+    assert.doesNotMatch(mapping, old);
+  }
+  const editor = src("components/capability-map/CapabilityAppLinkEditor.tsx");
+  assert.match(editor, /relationshipsApi\.create/);
+  assert.match(editor, /SUPPORTED_BY/);
+  assert.match(editor, /Add an app/);
+  assert.doesNotMatch(editor, /Paste from/i);
+  assert.doesNotMatch(src("components/capability-map/CapabilityHeatMap.tsx"), /Edit mapping/);
   const panel = src("components/capability-map/AppSupportsPanel.tsx");
   assert.match(panel, /Tick the activities this app supports/);
   assert.match(panel, /relationshipsApi\.create/);
