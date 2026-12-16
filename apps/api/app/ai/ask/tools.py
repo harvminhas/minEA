@@ -1136,6 +1136,9 @@ TOOLS: list[AskTool] = [
             "hosting is saas, own_cloud (our cloud), on_premise (our server) or desktop. owner 'none' = no owner. "
             "ai_on true = an AI feature is turned on. Matching is loose (case, spaces). "
             "ops sets an operator per text filter (is, is_not, is_empty, is_not_empty, contains, any_of). "
+            "holds_data is customer, employee, financial or none: what the app holds, as on the Sensitive data page "
+            "(its Holds data answer, data entities linked to it, or its category default, marked holds_data_suggested). "
+            "Use holds_data=customer for which systems store or hold customer, personal or sensitive customer data. "
             "Do not use name= to match qualitative words (core, critical, strategic, important, weakest); those are not a name — use capability_health and judge from its signals. "
             "total, annual_cost_total and with_owner are the numbers to write; name only the items returned. Use total and the returned ids; do not recount."
         ),
@@ -1159,6 +1162,7 @@ TOOLS: list[AskTool] = [
                 "lifecycle": {"type": "string"},
                 "criticality": {"type": "string"},
                 "name": {"type": "string"},
+                "holds_data": {"type": "string", "description": "customer, employee, financial or none"},
                 "ops": {
                     "type": "object",
                     "description": "Optional operator per text filter, keyed by filter name: is (default), is_not, is_empty (no value; the filter's own value is ignored), is_not_empty, contains, any_of (value is a comma-separated list).",

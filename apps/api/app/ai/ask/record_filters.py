@@ -26,6 +26,7 @@ HOSTING = {
 FILTER_KEYS = (
     "type", "vendor", "owner_team", "owner_person", "owner", "hosting", "provider", "tenant", "region",
     "server", "ai_on", "renewal_within_days", "cost_min", "cost_max", "lifecycle", "criticality", "name",
+    "holds_data",
 )
 
 # Text fields that take an operator: is (default), is_not, is_empty, is_not_empty, contains, any_of.
@@ -57,6 +58,9 @@ class Facts:
     ai_on: bool = False
     # Every owner name on the item: team, named owner, contact, free-text owner, any *_owner property.
     owners: list[str] = field(default_factory=list)
+    # Holds data, as the Sensitive data page shows it (apps and platforms only; None = not recorded).
+    holds_data: list[str] | None = None
+    holds_suggested: bool = False
 
 
 def region_label(key: str) -> str:
@@ -109,6 +113,7 @@ def build_facts(graph: WorkspaceGraph) -> list[Facts]:
         facts.ai_on = isinstance(features, list) and any(isinstance(f, dict) and f.get("status") == "on" for f in features)
         facts.vendors = [v for v in facts.vendors if v]
         facts.owners = owner_names(rec, obj)
+        facts.holds_data, facts.holds_suggested = holds_data_of(obj, raw, graph.edges)
         out.append(facts)
     return out
 
@@ -247,6 +252,15 @@ def matches(f: Facts, filters: dict, today: date | None = None) -> bool:
     for key in OP_KEYS:
         if key in filters and not text_match(key, ops.get(key, "is"), str(filters[key]), _values(f, key)):
             return False
+    if "holds_data" in filters:
+        wanted = {w.strip().lower().replace(" ", "_") for w in re.split(r"[,|]", str(filters["holds_data"])) if w.strip()}
+        wanted = {{"personal": "customer", "pii": "customer", "customers": "customer", "finance": "financial"}.get(w, w) for w in wanted}
+        held = set(f.holds_data or [])
+        if "none" in wanted and len(wanted) == 1:
+            if held != {"none"}:
+                return False
+        elif not (held & (wanted - {"none"})):
+            return False
     if "ai_on" in filters and f.ai_on != bool(filters["ai_on"]):
         return False
     if "renewal_within_days" in filters:
@@ -274,6 +288,7 @@ def row(f: Facts) -> dict:
         "regions": sorted({region_label(k) for k in f.regions}),
         "servers": sorted(set(f.servers)),
         "ai_on": f.ai_on,
+        **({"holds_data": f.holds_data, **({"holds_data_suggested": True} if f.holds_suggested else {})} if f.holds_data is not None else {}),
     }
 
 
@@ -293,3 +308,58 @@ def owner_names(rec: Rec, obj: dict) -> list[str]:
         if name and fold(name) not in {fold(n) for n in out}:
             out.append(name)
     return out
+
+
+# Holds data: the same rules as the Sensitive data page (apps/web/lib/sensitive-data.ts buildSensitiveRows
+# and apps/web/lib/ai/sensitive.ts sensitiveKinds).
+HOLDS_APP_TYPES = {"application", "cloud_service"}
+HOLDS_LINKS = {"owns", "creates", "reads", "writes"}
+HOLDS_KINDS = ("customer", "financial", "employee")
+_HOLDS_ORDER = ["customer", "financial", "employee", "none"]
+_CATEGORY_DEFAULTS = {
+    "crm": ["customer"], "cx": ["customer"], "commerce": ["customer"],
+    "finance": ["financial"], "erp": ["customer", "financial"], "hr": ["employee"],
+}
+_PLATFORM_DEFAULTS = {"crm": ["customer"], "erp": ["customer", "financial"]}
+
+
+def holds_data_of(obj: dict, by_id: dict[str, dict], edges: list) -> tuple[list[str] | None, bool]:
+    """(kinds, suggested) for an app or platform. kinds is ["none"] when recorded as none; None when not recorded."""
+    if obj.get("type") not in HOLDS_APP_TYPES or obj.get("status") == "retired":
+        return None, False
+    props = obj.get("properties") or {}
+    stored = props.get("holds_data")
+    if isinstance(stored, list):
+        picked = [k for k in _HOLDS_ORDER if k in stored]
+        real = [k for k in picked if k != "none"]
+        kinds = set(real or picked)
+        suggested = False
+    elif obj.get("type") == "cloud_service":
+        kinds = set(_PLATFORM_DEFAULTS.get(props.get("platform_type") if isinstance(props.get("platform_type"), str) else "", []))
+        suggested = bool(kinds)
+    else:
+        category = props.get("category").strip().lower() if isinstance(props.get("category"), str) else ""
+        kinds = set(_CATEGORY_DEFAULTS.get(category, []))
+        suggested = bool(kinds)
+    linked: set[str] = set()
+    for edge in edges:
+        if edge.from_id != obj.get("id") or edge.relation not in HOLDS_LINKS:
+            continue
+        target = by_id.get(edge.to_id)
+        if not target or target.get("type") != "data_object":
+            continue
+        kind = (target.get("properties") or {}).get("sensitive_kind")
+        if kind in HOLDS_KINDS:
+            linked.add(kind)
+    if linked:
+        kinds = (kinds - {"none"}) | linked
+        suggested = False
+    if not kinds:
+        return None, False
+    return [k for k in _HOLDS_ORDER if k in kinds], suggested
+
+
+def holds_data_text(kinds: list[str] | None, suggested: bool) -> str:
+    if not kinds:
+        return ""
+    return "holds data: " + ", ".join(kinds) + (" (suggested)" if suggested else "")

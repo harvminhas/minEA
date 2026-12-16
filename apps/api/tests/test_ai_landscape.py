@@ -234,7 +234,9 @@ def test_data_access_on_the_fixture_matches_typescript():
 
 
 def test_the_prompts_say_customer_data_comes_from_holds_data_only():
-    assert "answer only from ai_landscape customer_data" in loop.SYSTEM
+    # Systems holding customer data: filter_records holds_data; ai_landscape customer_data is the AI view.
+    assert "use filter_records with holds_data" in loop.SYSTEM
+    assert "answer only from ai_landscape customer_data" not in loop.SYSTEM
     spec = next(item for item in tool_specs() if item["name"] == "ai_landscape")
     assert "answer only from customer_data" in spec["description"]
     assert "Can see company data is not customer data" in spec["description"]

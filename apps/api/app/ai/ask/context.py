@@ -11,7 +11,7 @@ from collections import Counter
 
 from app.ai.ask.graph import WorkspaceGraph
 from app.ai.ask.labels import hosting_label, humanize
-from app.ai.ask.record_filters import build_facts, provider_label, region_label
+from app.ai.ask.record_filters import build_facts, holds_data_text, provider_label, region_label
 from app.services.relationship_labels import relationship_words
 
 log = logging.getLogger(__name__)
@@ -100,6 +100,8 @@ def build_context(graph: WorkspaceGraph) -> str:
             parts.append(rec.lifecycle)
         if rec.criticality:
             parts.append(f"criticality {rec.criticality}")
+        if f and f.holds_data:
+            parts.append(holds_data_text(f.holds_data, f.holds_suggested))
         features = props.get("ai_features")
         if isinstance(features, list):
             on = [str(x.get("name")) for x in features if isinstance(x, dict) and x.get("status") in ACTIVE_FEATURE and x.get("name")]
