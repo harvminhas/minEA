@@ -48,7 +48,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   const searchParams = useSearchParams();
   const { basePath, orgSlug, workspaceSlug } = useTenancy();
   const { getToken } = useAuth();
-  const { canCreate, canEdit } = usePermissions();
+  const { canCreate } = usePermissions();
   const queryClient = useQueryClient();
   const catalog = useModelCatalog();
   const objects = useMemo(() => catalog.data?.objects ?? [], [catalog.data]);
@@ -336,7 +336,6 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
             onOpenDomainPage={openDomainPage}
             focusDomainId={focusDomainId}
             structure={structure}
-            canEditMapping={canEdit}
           />
         </div>
       )}
