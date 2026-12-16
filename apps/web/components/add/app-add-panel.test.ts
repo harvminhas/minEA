@@ -25,8 +25,8 @@ test("Ask keeps its prefill and returns to Ask with the confirmation", () => {
 
 test("the panel has every piece: label, Add apps, chips append, Ctrl+Enter, cards with x", () => {
   const panel = src("components/add/AppAddPanel.tsx");
-  assert.match(panel, /\{ADD_BOX_LABEL\}/);
-  assert.match(panel, /\{ADD_BOX_BUTTON\}/);
+  assert.match(panel, /\{copy\.label\}/);
+  assert.match(panel, /\{copy\.button\}/);
   assert.match(panel, /appendChipName\(text, name\)/);
   assert.match(panel, /isSubmitKey\(event\)/);
   assert.match(panel, /<AddFlow[\s\S]*cards[\s\S]*compact/);

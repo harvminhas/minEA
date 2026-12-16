@@ -13,7 +13,7 @@ import { useTenancy } from "@/lib/tenancy";
 import { askPath, modelItemPath, modelPath } from "@/lib/mvp-paths";
 import { useWorkspaceSetup } from "@/lib/setup/use-setup";
 import { applyCatalogWrite, useModelCatalog } from "@/lib/use-model-catalog";
-import { AddFlow } from "@/components/add/AddFlow";
+import { AppAddPanel } from "@/components/add/AppAddPanel";
 import { SampleCompanyBadge, SetupProgressCard } from "@/components/mvp/SetupProgressCard";
 import { AppLocationEditor } from "@/components/hosting/AppLocationEditor";
 import { setupState } from "@/lib/setup/setupMin";
@@ -531,7 +531,7 @@ function ImpactView({ opening }: { opening: OpeningModel }) {
             )}
           </div>
         )}
-        {serverAdd && <div className="mb-4"><AddFlow origin="views" kind="server" compact onClose={() => setServerAdd(false)} /></div>}
+        {serverAdd && <div className="mb-4"><AppAddPanel origin="model" kind="server" onClose={() => setServerAdd(false)} /></div>}
         {caption && <p className="mb-3 rounded-lg bg-[#fff7ed] px-3 py-2 text-[13px] text-[#9a3412]">{caption}</p>}
         <p className="mb-3 flex flex-wrap gap-x-2 text-[13px]">
           <Count n={bands.stop.length} text="apps stop" color="text-[#e11d48]" />

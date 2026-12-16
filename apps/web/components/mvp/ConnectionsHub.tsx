@@ -14,6 +14,8 @@ import { CreateApiPanel } from "@/components/integration/CreateApiPanel";
 import { CreateEventPanel } from "@/components/integration/CreateEventPanel";
 import { CreateIntegrationInfraPanel } from "@/components/integration/CreateIntegrationInfraPanel";
 import { useTenancy } from "@/lib/tenancy";
+import type { FlowEndpointRef } from "@minea/types";
+import { ConnectionAddPanel, type ConnectionKind } from "@/components/mvp/ConnectionAddPanel";
 import { usePermissions } from "@/lib/use-permissions";
 import { catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 import {
@@ -69,11 +71,20 @@ export function ConnectionsHub() {
 
   const [creating, setCreating] = useState<ConnectionsType | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // "+ Add" opens the inline From → To panel; "More details" opens the full form with what's picked.
+  const [adding, setAdding] = useState(false);
+  const [prefill, setPrefill] = useState<{ from: FlowEndpointRef | null; to: FlowEndpointRef | null; name: string } | null>(null);
 
   const startCreate = (wanted: ConnectionsType) => {
     setMenuOpen(false);
-    setCreating(wanted);
+    setPrefill(null);
+    if (wanted === "tools") {
+      setCreating(wanted);
+      return;
+    }
+    setAdding(true);
   };
+  const panelKind: ConnectionKind = type === "apis" ? "api" : type === "events" ? "event" : "flow";
 
   const onCreated = (wanted: ConnectionsType) => {
     setCreating(null);
@@ -102,6 +113,23 @@ export function ConnectionsHub() {
           />
         )}
       </div>
+      {adding && !open && (
+        <ConnectionAddPanel
+          key={panelKind}
+          initialKind={panelKind}
+          onClose={() => setAdding(false)}
+          onCreated={() => {
+            setAdding(false);
+            if (orgSlug && workspaceSlug) void queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
+          }}
+          onMoreDetails={(kind, from, to, name) => {
+            setAdding(false);
+            setPrefill({ from, to, name });
+            setCreating(kind === "api" ? "apis" : kind === "event" ? "events" : "flows");
+          }}
+        />
+      )}
+
       <div className="mb-4 inline-flex items-center rounded-lg bg-[#f3f4f8] p-0.5" role="tablist" aria-label="Connection type">
         <FilterChip label={`All ${items.length}`} on={type === "all"} onClick={() => setType("all")} />
         {TYPES.map((item) => (
@@ -126,7 +154,7 @@ export function ConnectionsHub() {
               {canCreate && (
                 <button
                   type="button"
-                  onClick={() => (type === "all" ? setMenuOpen(true) : startCreate(type))}
+                  onClick={() => startCreate(type === "all" ? "flows" : type)}
                   className="mt-2 text-[13px] font-medium text-[#5b4ce6] hover:underline"
                 >
                   {addLabel(type)}
@@ -148,13 +176,43 @@ export function ConnectionsHub() {
       )}
 
       {creating === "flows" && (
-        <CreateFlowPanel onClose={() => setCreating(null)} onSuccess={() => onCreated("flows")} />
+        <CreateFlowPanel
+          initialFrom={prefill?.from ?? null}
+          initialTo={prefill?.to ?? null}
+          initialName={prefill?.name ?? ""}
+          onClose={() => setCreating(null)}
+          onSuccess={() => onCreated("flows")}
+        />
       )}
       {creating === "apis" && (
-        <CreateApiPanel onClose={() => setCreating(null)} onSuccess={() => onCreated("apis")} />
+        <CreateApiPanel
+          initialName={prefill?.name ?? ""}
+          initialProvider={
+            prefill?.from && (prefill.from.endpoint_kind === "application" || prefill.from.endpoint_kind === "component")
+              ? { provider_id: prefill.from.endpoint_id, provider_name: prefill.from.endpoint_name, provider_kind: prefill.from.endpoint_kind }
+              : null
+          }
+          initialConsumers={prefill?.to ? [{ consumer_id: prefill.to.endpoint_id, consumer_name: prefill.to.endpoint_name, consumer_kind: "application" }] : undefined}
+          onClose={() => setCreating(null)}
+          onSuccess={() => onCreated("apis")}
+        />
       )}
       {creating === "events" && (
-        <CreateEventPanel onClose={() => setCreating(null)} onSuccess={() => onCreated("events")} />
+        <CreateEventPanel
+          initialName={prefill?.name ?? ""}
+          initialProducer={
+            prefill?.from && ["application", "component", "data_object"].includes(prefill.from.endpoint_kind)
+              ? { producer_id: prefill.from.endpoint_id, producer_name: prefill.from.endpoint_name, producer_kind: prefill.from.endpoint_kind as "application" | "component" | "data_object" }
+              : null
+          }
+          initialSubscribers={
+            prefill?.to
+              ? [{ subscriber_id: prefill.to.endpoint_id, subscriber_name: prefill.to.endpoint_name, subscriber_kind: prefill.to.endpoint_kind === "component" ? "component" : "application" }]
+              : undefined
+          }
+          onClose={() => setCreating(null)}
+          onSuccess={() => onCreated("events")}
+        />
       )}
       {creating === "tools" && (
         <CreateIntegrationInfraPanel onClose={() => setCreating(null)} onSuccess={() => onCreated("tools")} />
@@ -182,12 +240,13 @@ function AddConnectionButton({
   setMenuOpen: (open: boolean) => void;
   onPick: (type: ConnectionsType) => void;
 }) {
-  if (type !== "all") {
+  // One "+ Add" for every tab: the inline panel picks the kind (Flow, API, Event).
+  if (type !== "tools") {
     return (
       <button
         type="button"
         data-testid="connections-add"
-        onClick={() => onPick(type)}
+        onClick={() => onPick(type === "all" ? "flows" : type)}
         className="inline-flex items-center gap-1 rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white"
       >
         <Plus size={14} /> Add

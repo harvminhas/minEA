@@ -18,8 +18,10 @@ test("Connections hub creates each type with the existing Create panels, not a n
   assert.match(hub, /data-testid="connections-add-menu"/);
   assert.match(hub, /onPick=\{startCreate\}/);
   assert.doesNotMatch(hub, /CreateConnectionDialog|NewConnectionModal|one-off/);
-  // All filter: pick the type from the standard Add menu; a typed filter opens that panel directly.
-  assert.match(hub, /type !== "all"/);
+  // "+ Add" opens the inline From → To panel on every tab except Integration infra, which keeps its form.
+  assert.match(hub, /type !== "tools"/);
+  assert.match(hub, /<ConnectionAddPanel/);
+  assert.match(hub, /initialKind=\{panelKind\}/);
   assert.match(hub, /creating === "flows"/);
   assert.match(hub, /creating === "apis"/);
   assert.match(hub, /creating === "events"/);
@@ -31,4 +33,12 @@ test("the floating AI button is hidden by a flag and the component is still ther
   assert.match(chat, /export const SHOW_FLOATING_AI_BUTTON = false/);
   assert.match(chat, /fixed bottom-6 right-6/);
   assert.match(layout, /SHOW_FLOATING_AI_BUTTON && !isEmbed && !leavingGoneWorkspace && <ChatPanel \/>/);
+});
+
+test("the inline connection panel names the connection From → To and defaults to Flow", () => {
+  const panel = readFileSync(new URL("./ConnectionAddPanel.tsx", import.meta.url), "utf8");
+  assert.ok(panel.includes("${from.endpoint_name} → ${to.endpoint_name}"));
+  assert.match(panel, /if \(!nameEdited\) setName\(autoName\);/);
+  assert.match(panel, /initialKind = "flow"/);
+  assert.match(panel, /mechanism: "manual"/);
 });

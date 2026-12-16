@@ -47,6 +47,8 @@ interface Props {
   initialValues?: MinEAObject;
   initialName?: string;
   initialProducer?: EventProducerRef | null;
+  /** Subscribers picked elsewhere (the inline Add a connection panel). */
+  initialSubscribers?: EventSubscriberRef[];
   onClose: () => void;
   onSuccess: (event: MinEAObject) => void;
 }
@@ -132,6 +134,7 @@ export function CreateEventPanel({
   initialValues,
   initialName = "",
   initialProducer = null,
+  initialSubscribers,
   onClose,
   onSuccess,
 }: Props) {
@@ -155,7 +158,7 @@ export function CreateEventPanel({
   const [producer, setProducer] = useState<EventProducerRef | null>(
     isEdit ? init.producer : initialProducer ?? init.producer
   );
-  const [subscribers, setSubscribers] = useState<EventSubscriberRef[]>(init.subscribers);
+  const [subscribers, setSubscribers] = useState<EventSubscriberRef[]>(!isEdit && initialSubscribers ? initialSubscribers : init.subscribers);
   const [brokerKey, setBrokerKey] = useState(init.brokerKey);
   const [audience, setAudience] = useState<string>(init.audience);
   const [criticality, setCriticality] = useState<string>(init.criticality);

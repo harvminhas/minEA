@@ -23,7 +23,7 @@ export function splitAddList(text: string): string[] {
   const normalized = text.replace(/\s+and\s+/gi, ",").replace(/\s*&\s*/g, ",");
   const seen = new Set<string>();
   const items: string[] = [];
-  for (const part of normalized.split(/[\n,;]+/)) {
+  for (const part of normalized.split(/[\n\t,;]+/)) {
     const trimmed = part.trim();
     const key = normalizeTerm(trimmed);
     if (!key || seen.has(key)) continue;

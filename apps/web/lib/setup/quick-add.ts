@@ -4,11 +4,27 @@ import { dedupeKey } from "@/lib/setup/add-plan";
 export const ADD_BOX_LABEL = "Add applications: type the names, separated by commas or new lines";
 export const ADD_BOX_BUTTON = "Add apps";
 
+/** The add box of each Technology page (and the Locations tab), locked to that page's type. */
+export type AddBoxKind = "app" | "platform" | "server" | "location" | "data_store";
+
+export const ADD_BOX_COPY: Record<AddBoxKind, { label: string; button: string; placeholder: string; noun: [string, string] }> = {
+  app: { label: ADD_BOX_LABEL, button: ADD_BOX_BUTTON, placeholder: "Slack, Zoom, HubSpot", noun: ["app", "apps"] },
+  platform: { label: "Add platforms: type the names, separated by commas or new lines", button: "Add platforms", placeholder: "Azure, AWS, Salesforce Platform", noun: ["platform", "platforms"] },
+  server: { label: "Add servers & devices: type the names, separated by commas or new lines", button: "Add servers", placeholder: "ESX01, SQL-PROD-02", noun: ["server", "servers"] },
+  location: { label: "Add locations: type the names, separated by commas or new lines", button: "Add locations", placeholder: "Head office, Warehouse", noun: ["location", "locations"] },
+  data_store: { label: "Add data stores: type the names, separated by commas or new lines", button: "Add data stores", placeholder: "Customer database, Orders warehouse", noun: ["data store", "data stores"] },
+};
+
+/** Names in the box (commas, semicolons, new lines, tabs), for the pasted-list line. */
+export function namesInBox(text: string): number {
+  return new Set(text.split(/[\n\t,;]+/).map((part) => part.trim().toLowerCase()).filter(Boolean)).size;
+}
+
 /** Everyday products first; the rest of the catalog (EDI, label printing...) follows in catalog order. */
 const COMMON_FIRST = ["Slack", "Zoom Workplace", "Google Workspace", "Microsoft 365", "HubSpot", "Dropbox", "QuickBooks Online", "Salesforce", "Okta", "Shopify"];
 
 /** Common catalog products of this kind the workspace doesn't have yet, in catalog order. */
-export function quickAddSuggestions(kind: "app" | "platform", existingNames: string[], limit = 5): string[] {
+export function quickAddSuggestions(kind: "app" | "platform" | "server", existingNames: string[], limit = 5): string[] {
   const have = new Set(existingNames.map(dedupeKey).filter(Boolean));
   const out: string[] = [];
   const rank = (name: string) => { const i = COMMON_FIRST.indexOf(name); return i < 0 ? COMMON_FIRST.length : i; };

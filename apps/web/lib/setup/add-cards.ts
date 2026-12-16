@@ -90,7 +90,7 @@ export function logoTint(name: string, custom: boolean): string {
 export function cardQuestion(row: AddRow): CardQuestion {
   if (row.existing) return "none";
   if (row.status === "weak" || row.status === "pick") return "fuzzy";
-  if (row.kind === "server" || row.kind === "location" || row.kind === "vendor" || row.kind === "capability") return "none";
+  if (row.kind === "server" || row.kind === "location" || row.kind === "vendor" || row.kind === "capability" || row.kind === "data_store") return "none";
   if (row.kind === "platform") {
     const known = row.choice === "saas" || row.choice === "paas" || row.choice === "self_hosted" || row.tool?.hosting === "saas" || row.tool?.hosting === "paas";
     return known ? "none" : "hosting";
@@ -122,9 +122,19 @@ export function recordsTitle(rows: { name: string }[]): string {
   return `You already have all ${rows.length}`;
 }
 
+const NOUNS: Record<string, [string, string]> = {
+  app: ["app", "apps"],
+  platform: ["platform", "platforms"],
+  server: ["server", "servers"],
+  location: ["location", "locations"],
+  data_store: ["data store", "data stores"],
+};
+
 function addNoun(rows: { kind: string }[]): string {
-  const platform = rows.length > 0 && rows.every((row) => row.kind === "platform");
-  if (platform) return rows.length === 1 ? "platform" : "platforms";
+  const kinds = new Set(rows.map((row) => row.kind));
+  const only = kinds.size === 1 ? NOUNS[rows[0]!.kind] : undefined;
+  if (only) return rows.length === 1 ? only[0] : only[1];
+  if (kinds.size > 1) return rows.length === 1 ? "item" : "items";
   return rows.length === 1 ? "app" : "apps";
 }
 
@@ -154,9 +164,10 @@ export function catalogHostingLine(row: AddRow): string | null {
   return "Cloud app (SaaS), nothing to ask";
 }
 
-export function savedAdded(names: string[]): string {
+export function savedAdded(names: string[], kinds: string[] = []): string {
   if (names.length === 0) return "";
-  return `Added ${names.length} ${names.length === 1 ? "app" : "apps"}: ${names.join(", ")}.`;
+  const rows = kinds.length === names.length ? kinds.map((kind) => ({ kind })) : names.map(() => ({ kind: "app" }));
+  return `Added ${names.length} ${addNoun(rows)}: ${names.join(", ")}.`;
 }
 
 export function undoneSentence(names: string[]): string {

@@ -8,7 +8,7 @@ import { splitAddList } from "@/lib/setup/add-intent";
 import { defaultTenantName, findTenant, providerForVendor, regionAttributes, tenantProperties, type CloudProvider } from "@/lib/hosting/cloud";
 import { defaultHosting, isSetupApp, matchEntries, normalizeTerm, planHosting, type HostingChoice, type MatchItem, type ToolKind, type ToolRecord } from "@/lib/setup/match-tools";
 
-export type AddKind = "app" | "platform" | "server" | "location" | "capability" | "vendor";
+export type AddKind = "app" | "platform" | "server" | "location" | "capability" | "vendor" | "data_store";
 
 const EDITION = new Set(["online", "cloud", "workplace"]);
 
@@ -119,6 +119,9 @@ export type AddRow = {
   /** Picked a new tenant typed on another card: same name, so the save makes one record. */
   tenantShared?: boolean;
   tenantSharedWith?: string;
+  /** Data stores: the store type and data domain chosen on the preview card. */
+  storeType?: string;
+  dataDomainId?: string;
 };
 
 export function objectTypeFor(kind: AddKind): string {
@@ -127,14 +130,16 @@ export function objectTypeFor(kind: AddKind): string {
   if (kind === "server") return "model";
   if (kind === "location") return "location";
   if (kind === "capability") return "capability";
+  if (kind === "data_store") return "data_store";
   return "external_party";
 }
 
 export function kindLabel(kind: AddKind, count: number): string {
-  const word = kind === "app" ? "app" : kind === "platform" ? "platform" : kind === "server" ? "server" : kind === "location" ? "location" : kind === "capability" ? "capability" : "vendor";
+  const word = kind === "app" ? "app" : kind === "platform" ? "platform" : kind === "server" ? "server" : kind === "location" ? "location" : kind === "capability" ? "capability" : kind === "data_store" ? "data store" : "vendor";
   if (count === 1) return word;
   if (word === "app") return "apps";
   if (word === "capability") return "capabilities";
+  if (word === "data store") return "data stores";
   return `${word}s`;
 }
 
@@ -164,7 +169,8 @@ export function collapseMatches(items: MatchItem[]): MatchItem[] {
 }
 
 export function findExisting(item: Pick<MatchItem, "input" | "tool">, kind: AddKind, estate: EstateItem[]): EstateItem | null {
-  const types = kind === "app" ? new Set(["application", "cloud_service"]) : new Set([objectTypeFor(kind)]);
+  // Each add box is locked to its page's type: an app named like a platform is still a new app.
+  const types = new Set([objectTypeFor(kind)]);
   const keys = new Set<string>([dedupeKey(item.input)]);
   if (item.tool) {
     keys.add(dedupeKey(item.tool.name));
@@ -405,6 +411,12 @@ function createProperties(row: PlanInput): Record<string, unknown> {
     };
   }
   if (row.kind === "location") return { location_type: "other" };
+  if (row.kind === "data_store") {
+    return {
+      ...(row.storeType ? { store_type: row.storeType } : {}),
+      ...(row.dataDomainId ? { data_domain_id: row.dataDomainId } : {}),
+    };
+  }
   if (row.kind === "vendor") return {};
   if (row.kind === "capability") return { domain_id: row.domainId };
   const properties: Record<string, unknown> = {};

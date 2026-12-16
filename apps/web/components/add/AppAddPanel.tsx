@@ -7,8 +7,9 @@ import type { AddReceipt } from "@/lib/setup/add-cards";
 import { useModelCatalog } from "@/lib/use-model-catalog";
 import { useTenancy } from "@/lib/tenancy";
 import { takeAddDraft } from "@/lib/add-draft";
-import { APP_OR_PLATFORM_BODY, applicationAddHint, nextPreset } from "@/lib/setup/type-guidance";
-import { ADD_BOX_BUTTON, ADD_BOX_LABEL, appendChipName, canSubmitAdd, isSubmitKey, quickAddSuggestions, textHasName } from "@/lib/setup/quick-add";
+import { APP_OR_PLATFORM_BODY, typeGuidance } from "@/lib/setup/type-guidance";
+import { ADD_BOX_COPY, appendChipName, canSubmitAdd, isSubmitKey, namesInBox, quickAddSuggestions, textHasName, type AddBoxKind } from "@/lib/setup/quick-add";
+import { splitAddList } from "@/lib/setup/add-intent";
 
 /**
  * THE add-apps experience: labelled box, Add apps button, quick-add chips that append to the text,
@@ -17,6 +18,7 @@ import { ADD_BOX_BUTTON, ADD_BOX_LABEL, appendChipName, canSubmitAdd, isSubmitKe
  */
 export function AppAddPanel({
   origin,
+  kind = "app",
   initialText = "",
   pulse = 0,
   onSaved,
@@ -29,6 +31,8 @@ export function AppAddPanel({
   onNothingToAdd,
 }: {
   origin: "model" | "ask" | "setup";
+  /** The page's own type. Each page adds only this type: no type picker. */
+  kind?: AddBoxKind;
   /** Prefill (Ask: the names parsed from the question). */
   initialText?: string;
   /** Bump to focus and briefly highlight the box (the page's "+ Add" button). */
@@ -49,14 +53,21 @@ export function AppAddPanel({
 }) {
   const catalog = useModelCatalog();
   const [addText, setAddText] = useState(initialText);
-  const [kindLocked, setKindLocked] = useState(false);
-  const [kindChoice, setKindChoice] = useState<"app" | "platform">("app");
   const [saved, setSaved] = useState(false);
   const [submit, setSubmit] = useState(0);
   const [highlight, setHighlight] = useState(false);
   const [whatOpen, setWhatOpen] = useState(false);
   const boxRef = useRef<HTMLTextAreaElement>(null);
-  const kind = kindLocked ? kindChoice : nextPreset("app", addText, false) === "platform" ? "platform" : "app";
+  const copy = ADD_BOX_COPY[kind];
+  // Applications keep every name an app. A name that looks like a platform gets a small note instead.
+  const platformLike = useMemo(() => {
+    if (kind !== "app") return [];
+    return splitAddList(addText).filter((name) => {
+      const guidance = typeGuidance(name);
+      return (guidance.mode === "suggest" && guidance.kind === "platform") || guidance.mode === "both";
+    });
+  }, [kind, addText]);
+  const nameCount = namesInBox(addText);
 
   // A new prefill (e.g. a new question on Ask) replaces the box text.
   const lastInitial = useRef(initialText);
@@ -72,7 +83,7 @@ export function AppAddPanel({
   const [restored, setRestored] = useState(0);
   useEffect(() => {
     // Ask's box holds the names from its question; the draft returns to Model > Applications.
-    if (!orgSlug || !workspaceSlug || origin === "ask") return;
+    if (!orgSlug || !workspaceSlug || origin === "ask" || kind !== "app") return;
     const draft = takeAddDraft(orgSlug, workspaceSlug);
     if (!draft) return;
     setAddText(draft.text);
@@ -81,7 +92,10 @@ export function AppAddPanel({
   }, [orgSlug, workspaceSlug, origin]);
 
   const appNames = useMemo(() => (catalog.data?.objects ?? []).map((object) => object.name), [catalog.data?.objects]);
-  const suggestions = useMemo(() => quickAddSuggestions("app", appNames, 5).filter((name) => !textHasName(addText, name)), [appNames, addText]);
+  const suggestions = useMemo(
+    () => (kind === "app" || kind === "platform" || kind === "server" ? quickAddSuggestions(kind, appNames, 5) : []).filter((name) => !textHasName(addText, name)),
+    [appNames, addText, kind],
+  );
   const submitAdd = () => {
     if (!canSubmitAdd(addText, saved)) return;
     setSaved(false);
@@ -99,8 +113,6 @@ export function AppAddPanel({
 
   const close = () => {
     setSaved(false);
-    setKindLocked(false);
-    setKindChoice("app");
     onClose();
   };
   useEffect(() => {
@@ -115,13 +127,13 @@ export function AppAddPanel({
     setSubmit((n) => n + 1);
   }, [submitSignal]);
 
-  const hint = applicationAddHint(addText, kind, kindLocked);
 
   return (
     <div
       className="mb-4"
       data-testid="app-add-panel"
       data-origin={origin}
+      data-kind={kind}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || saved) return;
         event.preventDefault();
@@ -129,7 +141,7 @@ export function AppAddPanel({
       }}
     >
       <label htmlFor={boxId} className="mb-1.5 block text-[13px] font-semibold text-[#1c2230]">
-        {ADD_BOX_LABEL}
+        {copy.label}
       </label>
       <div className="mb-2 flex items-start gap-2">
         <textarea
@@ -148,7 +160,20 @@ export function AppAddPanel({
             submitAdd();
           }}
           rows={2}
-          placeholder="Slack, Zoom, the server in the back room"
+          placeholder={copy.placeholder}
+          onPaste={(event) => {
+            // A pasted list (lines or spreadsheet cells) lands one name per line, so every name is kept.
+            const pasted = event.clipboardData.getData("text");
+            if (!/[\r\n\t]/.test(pasted)) return;
+            event.preventDefault();
+            const names = pasted.split(/[\r\n\t]+/).map((part) => part.trim()).filter(Boolean);
+            const el = event.currentTarget;
+            const before = addText.slice(0, el.selectionStart ?? addText.length);
+            const after = addText.slice(el.selectionEnd ?? addText.length);
+            const joined = [before.replace(/[\s,]+$/, ""), names.join("\n"), after.replace(/^[\s,]+/, "")].filter(Boolean).join("\n");
+            setAddText(joined);
+            setSaved(false);
+          }}
           className={cn(
             "min-w-0 flex-1 rounded-xl border-2 border-[#c9c3f7] bg-white px-3 py-2 text-[14px] shadow-sm outline-none transition-shadow duration-300 focus:border-[#5b4ce6]",
             highlight && "animate-pulse ring-4 ring-[#5b4ce6]/40"
@@ -162,9 +187,20 @@ export function AppAddPanel({
           title="Ctrl+Enter"
           className="shrink-0 rounded-xl bg-[#5b4ce6] px-4 py-2 text-[14px] font-semibold text-white disabled:cursor-not-allowed disabled:bg-[#c9c3f7]"
         >
-          {ADD_BOX_BUTTON}
+          {copy.button}
         </button>
       </div>
+      {nameCount > 1 && !saved && (
+        <p data-testid="add-list-detected" className="mb-2 text-[12px] text-[#4a43c9]">
+          {nameCount} {copy.noun[1]} detected. Press <kbd className="rounded border border-[#d5d8e0] bg-white px-1 text-[10.5px]">Ctrl+Enter</kbd> to add all {nameCount}
+        </p>
+      )}
+      {platformLike.length > 0 && (
+        <p data-testid="add-platform-note" className="mb-2 text-[12px] text-[#6b7289]">
+          {platformLike.length === 1 ? `${platformLike[0]} looks like a platform. It will be added as an app here.` : `${platformLike.join(", ")} look like platforms. They will be added as apps here.`}{" "}
+          Platforms go on Platforms &amp; cloud.
+        </p>
+      )}
       {restored > 0 && (
         <p data-testid="add-restored" className="mb-2 text-[12px] text-[#4b5163]">
           Your list is back: the {restored} {restored === 1 ? "item" : "items"} not added last time.
@@ -195,38 +231,24 @@ export function AppAddPanel({
           </button>
         )}
       </div>
-      {/* The app-vs-platform rule stays one click away instead of a paragraph under every box. */}
-      <div className="mb-1 text-[12px] leading-5">
-        <button
-          type="button"
-          data-testid="what-counts-toggle"
-          aria-expanded={whatOpen}
-          aria-controls={`${boxId}-what-counts`}
-          onClick={() => setWhatOpen((open) => !open)}
-          className="font-medium text-[#5b4ce6] hover:underline"
-        >
-          <span aria-hidden>{whatOpen ? "▾" : "▸"}</span> What counts as an app?
-        </button>
-        {whatOpen && (
-          <p id={`${boxId}-what-counts`} className="mt-1 rounded-lg bg-[#fafafb] px-3 py-2 text-[#6b7289]">
-            {APP_OR_PLATFORM_BODY}
-          </p>
-        )}
-      </div>
-      {hint && (
-        <p className="mb-3 text-[12px] text-[#4b5163]">
-          {hint}:{" "}
+      {kind === "app" && (
+        <div className="mb-1 text-[12px] leading-5">
           <button
             type="button"
-            className="font-medium text-[#3f35b5]"
-            onClick={() => {
-              setKindLocked(true);
-              setKindChoice(kind === "platform" ? "app" : "platform");
-            }}
+            data-testid="what-counts-toggle"
+            aria-expanded={whatOpen}
+            aria-controls={`${boxId}-what-counts`}
+            onClick={() => setWhatOpen((open) => !open)}
+            className="font-medium text-[#5b4ce6] hover:underline"
           >
-            change
+            <span aria-hidden>{whatOpen ? "▾" : "▸"}</span> What counts as an app?
           </button>
-        </p>
+          {whatOpen && (
+            <p id={`${boxId}-what-counts`} className="mt-1 rounded-lg bg-[#fafafb] px-3 py-2 text-[#6b7289]">
+              {APP_OR_PLATFORM_BODY}
+            </p>
+          )}
+        </div>
       )}
       <AddFlow
         // The setup wizard shows the same cards as Model > Applications.

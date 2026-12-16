@@ -47,6 +47,8 @@ interface Props {
   initialValues?: MinEAObject;
   initialName?: string;
   initialProvider?: ApiProviderRef | null;
+  /** Consumers picked elsewhere (the inline Add a connection panel). */
+  initialConsumers?: ApiConsumerRef[];
   onClose: () => void;
   onSuccess: (apiId: string) => void;
 }
@@ -143,6 +145,7 @@ export function CreateApiPanel({
   initialValues,
   initialName = "",
   initialProvider = null,
+  initialConsumers,
   onClose,
   onSuccess,
 }: Props) {
@@ -165,7 +168,7 @@ export function CreateApiPanel({
   const [provider, setProvider] = useState<ApiProviderRef | null>(
     isEdit ? init.provider : initialProvider ?? init.provider
   );
-  const [consumers, setConsumers] = useState<ApiConsumerRef[]>(init.consumers);
+  const [consumers, setConsumers] = useState<ApiConsumerRef[]>(!isEdit && initialConsumers ? initialConsumers : init.consumers);
   const [gatewayKey, setGatewayKey] = useState(init.gatewayKey);
   const [audience, setAudience] = useState<string>(init.audience);
   const [criticality, setCriticality] = useState<string>(init.criticality);

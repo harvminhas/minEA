@@ -11,6 +11,7 @@ import { objectsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { CreateDataPanel } from "@/components/data/CreateDataPanel";
+import { AppAddPanel } from "@/components/add/AppAddPanel";
 import { DataDomainSelect, DomainAssignmentLabel } from "@/components/data/DataDomainSelect";
 import { DataGovernanceGapBanner } from "@/components/data/DataGovernanceGapBanner";
 import { EntityDetailPanel } from "@/components/data/EntityDetailPanel";
@@ -280,6 +281,18 @@ export function DataLayerList({ typePath }: { typePath: string }) {
   const enabled = useAuthQueryEnabled();
 
   const [showCreate, setShowCreate] = useState(false);
+  // Data stores add with the same box as the other Technology pages.
+  const [addingStores, setAddingStores] = useState(false);
+  const [addPulse, setAddPulse] = useState(0);
+  const isStores = config.createKind === "store";
+  const openAdd = () => {
+    if (!isStores) {
+      setShowCreate(true);
+      return;
+    }
+    setAddingStores(true);
+    setAddPulse((n) => n + 1);
+  };
   // ?open=<id> (from an app's "Connected through" line) opens that record.
   const openParam = useSearchParams()?.get("open") ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(openParam);
@@ -357,7 +370,7 @@ export function DataLayerList({ typePath }: { typePath: string }) {
           {canCreate && (
             <button
               type="button"
-              onClick={() => setShowCreate(true)}
+              onClick={openAdd}
               className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
             >
               <Plus size={14} />
@@ -373,6 +386,11 @@ export function DataLayerList({ typePath }: { typePath: string }) {
         />
 
         <div className="flex-1 overflow-y-auto p-8">
+          {canCreate && isStores && addingStores && (
+            <div className="mb-6">
+              <AppAddPanel origin="model" kind="data_store" pulse={addPulse} onClose={() => setAddingStores(false)} onSaved={() => refresh()} />
+            </div>
+          )}
           {isLoading ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {[1, 2, 3].map((i) => (
@@ -385,7 +403,7 @@ export function DataLayerList({ typePath }: { typePath: string }) {
               {canCreate && (
                 <button
                   type="button"
-                  onClick={() => setShowCreate(true)}
+                  onClick={openAdd}
                   className="text-amber-600 hover:underline text-sm"
                 >
                   Add your first {config.titlePlural.slice(0, -1)} →
@@ -399,6 +417,7 @@ export function DataLayerList({ typePath }: { typePath: string }) {
           )}
         </div>
       </div>
+
 
       {canCreate && showCreate && (
         <CreateDataPanel

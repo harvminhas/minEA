@@ -50,6 +50,7 @@ import { setupState } from "@/lib/setup/setupMin";
 import { useWorkspaceSetup } from "@/lib/setup/use-setup";
 import { useTenancy } from "@/lib/tenancy";
 import { applyCatalogWrite, catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
+import { useDataDomainOptions } from "@/lib/use-data-domains";
 
 const UNDO_MS = 10 * 60 * 1000;
 
@@ -238,6 +239,39 @@ function CardWhere({ row, onChange, pending }: { row: AddRow; onChange: (patch: 
   );
 }
 
+const STORE_TYPES: { value: string; label: string }[] = [
+  { value: "relational_db", label: "Relational DB" },
+  { value: "document_db", label: "Document DB" },
+  { value: "data_warehouse", label: "Data Warehouse" },
+  { value: "data_lake", label: "Data Lake" },
+  { value: "file_store", label: "File Store" },
+  { value: "cache", label: "Cache" },
+];
+
+/** Data store preview card: store type and data domain, both optional and editable later. */
+function StoreFields({ row, onChange }: { row: AddRow; onChange: (patch: Partial<AddRow>) => void }) {
+  const { options } = useDataDomainOptions();
+  const select = "h-8 min-w-0 flex-1 rounded-lg border border-[#e6e8ee] bg-white px-2 text-[12px] text-[#1c2230]";
+  return (
+    <div className="mt-3 grid grid-cols-2 gap-2 text-[12px] text-[#4b5163]">
+      <label className="flex min-w-0 flex-col gap-1">
+        Store type
+        <select data-testid="store-type" value={row.storeType ?? ""} onChange={(event) => onChange({ storeType: event.target.value })} className={select}>
+          <option value="">Not set</option>
+          {STORE_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1">
+        Data domain
+        <select data-testid="store-domain" value={row.dataDomainId ?? ""} onChange={(event) => onChange({ dataDomainId: event.target.value })} className={select}>
+          <option value="">Unassigned</option>
+          {options.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
+      </label>
+    </div>
+  );
+}
+
 export function AddCard({ row, index, dim, motion, onRemove, onChange, pendingTenants = [] }: { row: AddRow; index: number; dim: boolean; motion: boolean; onRemove: () => void; onChange: (patch: Partial<AddRow>) => void; pendingTenants?: PendingTenant[] }) {
   const question = cardQuestion(row);
   const [open, setOpen] = useState(false);
@@ -289,6 +323,7 @@ export function AddCard({ row, index, dim, motion, onRemove, onChange, pendingTe
         )}
         {row.hint && <p className="mt-2 text-[13px] text-[#9a3412]">{row.hint}</p>}
       </div>
+      {row.kind === "data_store" && <StoreFields row={row} onChange={onChange} />}
     </article>
   );
 }
@@ -455,7 +490,7 @@ export function AskAdd({
   onNothingToAdd,
 }: {
   initialText: string;
-  kind?: "app" | "platform";
+  kind?: "app" | "platform" | "server" | "location" | "data_store";
   /** What the person presses once a list over the plan's limit is short enough: Next in setup, Add elsewhere. */
   limitAction?: "Next" | "Add";
   /** Next / Add pressed when every line is already in the map: nothing to save, so the setup wizard just moves on. */
@@ -668,6 +703,7 @@ export function AskAdd({
       for (const relationship of saved.relationships) applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { relationship });
       const created = planned.filter((row) => !row.existing);
       const names = created.map((row) => row.name);
+      const kinds = created.map((row) => row.kind as string);
       const kept = planned.filter((row) => row.existing).map((row) => row.name);
       const afterObjects = [...objects, ...saved.objects.filter((object) => object.type === "application").map((object) => ({ type: object.type }))];
       const afterRels = [...relationships, ...saved.relationships.map((rel) => ({ type: rel.type }))];
@@ -688,7 +724,7 @@ export function AskAdd({
         idsByInput,
         lines,
         question: initialText,
-        added: savedAdded(names),
+        added: savedAdded(names, kinds),
         names,
         kept: savedKept(kept),
         todos: todoLines(planned.map((row) => ({ name: row.name, kind: row.kind, kept: Boolean(row.existing), updating: false, owner: "", renewal: "", choice: row.choice, hint: row.hint, tool: row.status === "matched" ? row.tool : null }))),

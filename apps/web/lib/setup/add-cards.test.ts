@@ -60,7 +60,8 @@ function row(partial: Partial<AddRow> & Pick<AddRow, "name" | "status">): AddRow
 
 describe("ask add cards", () => {
   it("shows one existing card and no confirmation for add ms 365", () => {
-    const view = describeAddResult({ text: "ms 365", estate: [m365], phase: "idle" });
+    // Each add box is locked to its page's type: "ms 365" matches the Microsoft 365 app, not a platform.
+    const view = describeAddResult({ text: "ms 365", estate: [{ ...m365, type: "application" }], phase: "idle" });
     assert.equal(view.mode, "records");
     assert.equal(view.recordCards.length, 1);
     assert.equal(view.title, "You already have Microsoft 365");
@@ -69,6 +70,10 @@ describe("ask add cards", () => {
     assert.equal(view.showsAdded, false);
     const text = `${view.title} ${view.button ?? ""}`;
     assert.doesNotMatch(text, /Added|skipped|Read as a list/);
+    // A platform named Microsoft 365 doesn't make "ms 365" an existing app.
+    const asApp = describeAddResult({ text: "ms 365", estate: [m365], phase: "idle" });
+    assert.equal(asApp.mode, "cards");
+    assert.equal(asApp.addCards.length, 1);
   });
 
   it("keeps the confirmation off until save resolves", () => {
