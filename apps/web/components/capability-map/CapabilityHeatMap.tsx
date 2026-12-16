@@ -321,14 +321,21 @@ function AppLine({ owner, apps, dark }: { owner: string; apps: string[]; dark: b
   const hidden = apps.length - shown.length;
   return (
     <div
-      className={cn("mt-px text-[11px] leading-[15px]", dark ? "text-emerald-50/80" : "opacity-70")}
+      className="mt-0.5 flex flex-wrap items-center gap-1"
       data-testid="heat-app-line"
       onClick={(event) => event.stopPropagation()}
     >
-      {shown.join(", ")}
+      {shown.map((app) => (
+        <span
+          key={app}
+          data-testid="heat-app-chip"
+          className="inline-flex h-[17px] max-w-full items-center truncate rounded-full bg-[#ede9fe] px-1.5 text-[10.5px] font-medium leading-none text-[#3f35b5]"
+        >
+          {app}
+        </span>
+      ))}
       {hidden > 0 ? (
         <>
-          {", "}
           <button
             ref={moreRef}
             type="button"
@@ -336,7 +343,7 @@ function AppLine({ owner, apps, dark }: { owner: string; apps: string[]; dark: b
             aria-haspopup="dialog"
             data-testid="heat-app-more"
             className={cn(
-              "rounded-[3px] text-[11px] font-medium underline decoration-dotted underline-offset-2",
+              "rounded-[3px] text-[10.5px] font-medium leading-[17px] underline decoration-dotted underline-offset-2",
               dark ? "text-emerald-50" : "text-[#5b4ce6]",
               open && (dark ? "bg-white/20" : "bg-[#ece9ff]"),
             )}
@@ -463,27 +470,18 @@ function Tile({ node, metric, appNames, onOpen, focused, structure }: { node: Tr
             <li key={child.id} data-testid={`heat-activity-${child.id}`} className="text-[12px] leading-4 text-[#334155]" onClick={(event) => event.stopPropagation()}>
               <div className="flex items-baseline justify-between gap-3">
               <span className="min-w-0">
-              {structure && structure.renamingId === child.id ? (
-                <InlineRename
-                  value={child.name}
-                  editing
-                  ariaLabel="Activity name"
-                  className="text-[12px]"
-                  onClose={() => structure.setRenamingId(null)}
-                  onSave={(name) => structure.rename(child.id, name)}
-                />
-              ) : structure?.canEdit ? (
-                <button
-                  type="button"
-                  data-testid={`heat-activity-name-${child.id}`}
-                  className="text-left"
-                  onClick={() => structure.setRenamingId(child.id)}
-                >
-                  {child.name}
-                </button>
-              ) : (
-                <span>{child.name}</span>
-              )}
+              {/* An activity name opens its detail page (for editors and viewers); rename it there. */}
+              <button
+                type="button"
+                data-testid={`heat-activity-name-${child.id}`}
+                className="text-left hover:underline"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpen?.(child.id);
+                }}
+              >
+                {child.name}
+              </button>
               </span>
               <span className="shrink-0 text-right text-[11.5px] opacity-80" data-testid={`heat-activity-metric-${child.id}`}>
                 {activityMeta(child, metric)}

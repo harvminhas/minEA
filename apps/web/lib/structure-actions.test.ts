@@ -143,7 +143,7 @@ test("deleting the open capability from its detail page returns to Model › Cap
   assert.match(page, /useStructureActions\(objects, \{ onDeleted \}\)/);
 });
 
-test("the architect map shows a visible + Activity on each card and + Capability in each domain, and activity names rename on click", () => {
+test("the architect map shows a visible + Activity on each card and + Capability in each domain, and tile activity names open the activity page", () => {
   const heat = src("components/capability-map/CapabilityHeatMap.tsx");
   assert.match(heat, /\+ Capability/);
   assert.match(heat, /\+ Activity/);
@@ -151,7 +151,7 @@ test("the architect map shows a visible + Activity on each card and + Capability
   assert.match(heat, /heat-add-activity-/);
   assert.match(heat, /structure\.setRenamingId\(domain\.id\)/);
   assert.match(heat, /structure\.setRenamingId\(node\.id\)/);
-  assert.match(heat, /structure\.setRenamingId\(child\.id\)/);
+  assert.doesNotMatch(heat, /structure\.setRenamingId\(child\.id\)/); // tile activity names open the activity page; rename is on that page
   const section = src("components/mvp/CapabilitiesSection.tsx");
   assert.match(section, /\+ Capability/);
   assert.match(section, /\+ Activity/);

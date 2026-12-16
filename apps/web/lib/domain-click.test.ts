@@ -19,7 +19,8 @@ test("map: a domain name opens the domain page and a capability name opens the c
   assert.doesNotMatch(heat, /if \(structure\?\.canEdit\) structure\.setRenamingId\(domain\.id\)/);
   assert.doesNotMatch(heat, /if \(structure\?\.canEdit\) structure\.setRenamingId\(node\.id\)/);
   assert.match(heat, /onOpenDomain\?\.\(domain\.id\)/); // the "N capabilities" count still filters
-  assert.match(heat, /structure\.setRenamingId\(child\.id\)/); // activity names keep inline rename
+  assert.doesNotMatch(heat, /structure\.setRenamingId\(child\.id\)/); // activity names open the activity page instead of renaming
+  assert.match(heat, /onOpen\?\.\(child\.id\)/);
   assert.match(heat, /structure\.setRenamingId\(domain\.id\)/); // ⋮ › Rename stays
   assert.match(heat, /structure\.setRenamingId\(node\.id\)/);
 });
