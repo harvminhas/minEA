@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { MinEAObject, Relationship } from "@minea/types";
 import type { CatalogRow } from "@/lib/model-catalog";
 import {
@@ -144,6 +145,10 @@ export function CapabilityHeatMap({
   );
   const domains = focusDomainId ? tree.filter((node) => node.id === focusDomainId) : tree;
   const sections = (domains.length ? domains : tree).filter((node) => node.children.length > 0 || node.id !== "no-domain");
+  const appNames = useMemo(
+    () => new Map(objects.filter((o) => o.type === "application" || o.type === "cloud_service").map((o) => [o.id, o.name])),
+    [objects],
+  );
   const allTiles = flatten(tree, "l2");
   const tiles = focusDomainId ? tilesInDomain(allTiles, focusDomainId) : allTiles;
   const appIds = new Set(objects.filter((o) => o.type === "application" || o.type === "cloud_service").map((o) => o.id));
@@ -241,7 +246,7 @@ export function CapabilityHeatMap({
             </div>
             <div className={cn("grid gap-2.5", focusDomainId ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3")}>
               {domain.children.map((node) => (
-                <Tile key={node.id} node={node} metric={metric} onOpen={onOpen} focused={Boolean(focusDomainId) && node.domainId === focusDomainId} structure={structure} />
+                <Tile key={node.id} node={node} metric={metric} appNames={appNames} onOpen={onOpen} focused={Boolean(focusDomainId) && node.domainId === focusDomainId} structure={structure} />
               ))}
             </div>
           </section>
@@ -294,8 +299,132 @@ function activityMeta(node: TreeNode, metric: HeatMetric): string {
   return heatMeta(node, metric);
 }
 
-function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; metric: HeatMetric; onOpen?: (id: string) => void; focused?: boolean; structure?: HeatStructureActions }) {
+const APP_LINE_LIMIT = 3;
+
+/** Names of the apps linked directly to this capability or activity (not the rolled-up apps of its activities). */
+function directAppNames(node: TreeNode, appNames: Map<string, string>): string[] {
+  return node.appIds
+    .map((id) => appNames.get(id))
+    .filter((name): name is string => Boolean(name))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Quieter line under a result: the first few linked app names, then "+N more", which opens a small
+ * list of every app linked to that row. Nothing is shown when the row has no apps.
+ */
+function AppLine({ owner, apps, dark }: { owner: string; apps: string[]; dark: boolean }) {
+  const [open, setOpen] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  if (apps.length === 0) return null;
+  const shown = apps.slice(0, APP_LINE_LIMIT);
+  const hidden = apps.length - shown.length;
+  return (
+    <div
+      className={cn("mt-px text-[11px] leading-[15px]", dark ? "text-emerald-50/80" : "opacity-70")}
+      data-testid="heat-app-line"
+      onClick={(event) => event.stopPropagation()}
+    >
+      {shown.join(", ")}
+      {hidden > 0 ? (
+        <>
+          {", "}
+          <button
+            ref={moreRef}
+            type="button"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            data-testid="heat-app-more"
+            className={cn(
+              "rounded-[3px] text-[11px] font-medium underline decoration-dotted underline-offset-2",
+              dark ? "text-emerald-50" : "text-[#5b4ce6]",
+              open && (dark ? "bg-white/20" : "bg-[#ece9ff]"),
+            )}
+            onClick={(event) => {
+              event.stopPropagation();
+              setOpen((v) => !v);
+            }}
+          >
+            +{hidden} more
+          </button>
+        </>
+      ) : null}
+      {open && moreRef.current ? (
+        <AppListPopover owner={owner} apps={apps} anchor={moreRef.current} onClose={() => setOpen(false)} />
+      ) : null}
+    </div>
+  );
+}
+
+/** Small list of every app linked to one row, anchored beside "+N more" (to its right, or left if there is no room). */
+function AppListPopover({ owner, apps, anchor, onClose }: { owner: string; apps: string[]; anchor: HTMLElement; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const pop = ref.current;
+    if (!pop) return;
+    const r = anchor.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    const h = pop.offsetHeight;
+    const gap = 8;
+    const margin = 8;
+    let left = r.right + gap;
+    if (left + w > window.innerWidth - margin) left = r.left - gap - w;
+    if (left < margin) left = Math.max(margin, Math.min(r.left, window.innerWidth - margin - w));
+    let top = r.top + r.height / 2 - h / 2;
+    top = Math.max(margin, Math.min(top, window.innerHeight - margin - h));
+    setPos({ left, top });
+  }, [anchor]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    const onAway = (event: Event) => {
+      const t = event.target as Node | null;
+      if (t && (ref.current?.contains(t) || anchor.contains(t))) return;
+      onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onAway);
+    window.addEventListener("scroll", onAway, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onAway);
+      window.removeEventListener("scroll", onAway, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [anchor, onClose]);
+  return createPortal(
+    <div
+      ref={ref}
+      role="dialog"
+      aria-label={"Apps linked to " + owner}
+      data-testid="heat-app-popover"
+      className="fixed z-50 w-[230px] rounded-[10px] border border-[#e2e8f0] bg-white px-3 py-2.5 text-[12px] text-[#1c2230] shadow-[0_10px_24px_rgba(15,23,42,0.14),0_2px_6px_rgba(15,23,42,0.08)]"
+      style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, visibility: pos ? "visible" : "hidden" }}
+      onClick={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      <div className="mb-1.5 text-[11px] text-[#6b7289]">
+        Apps linked to <span className="font-semibold text-[#1c2230]">{owner}</span> · {apps.length}
+      </div>
+      <ul className="flex flex-col gap-1">
+        {apps.map((app) => (
+          <li key={app} className="flex items-center gap-[7px]">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#94a3b8]" />
+            {app}
+          </li>
+        ))}
+      </ul>
+    </div>,
+    document.body,
+  );
+}
+
+function Tile({ node, metric, appNames, onOpen, focused, structure }: { node: TreeNode; metric: HeatMetric; appNames: Map<string, string>; onOpen?: (id: string) => void; focused?: boolean; structure?: HeatStructureActions }) {
   const addingHere = structure?.draft?.kind === "activity" && structure.draft.parentId === node.id;
+  const dark = heatClass(node, metric) === "cost-3";
   return (
     <div
       id={`heat-node-${node.id}`}
@@ -327,10 +456,12 @@ function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; me
         </button>
       )}
       <div className="mt-0.5 text-[11.5px]">{heatMeta(node, metric)}</div>
+      <AppLine owner={node.name} apps={directAppNames(node, appNames)} dark={dark} />
       {node.children.length > 0 || addingHere || structure?.canCreate ? (
         <ul className="mt-2 space-y-0.5" data-testid={`heat-activities-${node.id}`}>
           {node.children.map((child) => (
-            <li key={child.id} data-testid={`heat-activity-${child.id}`} className="flex items-baseline justify-between gap-3 text-[12px] leading-4 text-[#334155]" onClick={(event) => event.stopPropagation()}>
+            <li key={child.id} data-testid={`heat-activity-${child.id}`} className="text-[12px] leading-4 text-[#334155]" onClick={(event) => event.stopPropagation()}>
+              <div className="flex items-baseline justify-between gap-3">
               <span className="min-w-0">
               {structure && structure.renamingId === child.id ? (
                 <InlineRename
@@ -357,6 +488,8 @@ function Tile({ node, metric, onOpen, focused, structure }: { node: TreeNode; me
               <span className="shrink-0 text-right text-[11.5px] opacity-80" data-testid={`heat-activity-metric-${child.id}`}>
                 {activityMeta(child, metric)}
               </span>
+              </div>
+              <AppLine owner={child.name} apps={directAppNames(child, appNames)} dark={dark} />
             </li>
           ))}
         </ul>
