@@ -90,12 +90,10 @@ function InitiativeRow({
   row,
   orgSlug,
   workspaceSlug,
-  color,
 }: {
   row: PipelineInitiativeRow;
   orgSlug: string;
   workspaceSlug: string;
-  color: string;
 }) {
   return (
     <tr className="border-b border-gray-100 hover:bg-stone-50/50">
@@ -116,21 +114,6 @@ function InitiativeRow({
             {row.blocked && <AlertTriangle size={11} className="flex-shrink-0" />}
             {row.subline}
           </p>
-        )}
-      </td>
-      <td className="px-4 py-3 align-top whitespace-nowrap">
-        {row.productName ? (
-          <span className="inline-flex items-center gap-1.5 text-sm text-gray-700">
-            <span
-              className="h-5 w-5 rounded flex items-center justify-center text-white text-[9px] font-bold"
-              style={{ backgroundColor: color }}
-            >
-              {row.productCode}
-            </span>
-            {row.productName}
-          </span>
-        ) : (
-          <span className="text-gray-400">—</span>
         )}
       </td>
       <td className="px-4 py-3 align-top text-sm text-gray-700">{row.typeLabel}</td>
@@ -392,7 +375,7 @@ export function InvestmentPipelineView() {
           <table className="w-full min-w-[800px] border-collapse text-sm">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50/80">
-                {["Initiative", "Product", "Type", "Status", "Effort", "Spend", "Target"].map((col) => (
+                {["Initiative", "Type", "Status", "Effort", "Spend", "Target"].map((col) => (
                   <th
                     key={col}
                     className="px-4 py-2.5 text-left text-[10px] font-semibold uppercase tracking-wider text-gray-400"
@@ -416,7 +399,6 @@ export function InvestmentPipelineView() {
                     row={row}
                     orgSlug={orgSlug}
                     workspaceSlug={workspaceSlug}
-                    color={productColor(row.productId, i)}
                   />
                 ))
               )}

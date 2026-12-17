@@ -27,8 +27,6 @@ interface Props {
 export function SystemDetailsTab({
   object,
   linkedCapabilities,
-  productLinks,
-  productLinksLoading = false,
   relationships,
   nameById,
   flows = [],
@@ -84,27 +82,6 @@ export function SystemDetailsTab({
               </span>
             ))}
           </div>
-        )}
-      </SystemDrawerSection>
-
-      <SystemDrawerSection title="Products" count={productLinks.length}>
-        {productLinksLoading ? (
-          <p className="text-sm text-gray-400">Loading products…</p>
-        ) : productLinks.length === 0 ? (
-          <p className="text-sm text-gray-400">
-            Not included in any product. Products assign systems from the Products tab.
-          </p>
-        ) : (
-          <ul className="space-y-2">
-            {productLinks.map((link) => (
-              <li
-                key={link.id}
-                className="py-2.5 px-3 bg-stone-50 rounded-lg text-sm text-gray-900"
-              >
-                {link.name}
-              </li>
-            ))}
-          </ul>
         )}
       </SystemDrawerSection>
 

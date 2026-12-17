@@ -14,7 +14,7 @@ import { SEVERITY_STYLE } from "@/lib/tech-debt-utils";
 import { cn } from "@/lib/utils";
 
 const AGE_ALERT_DAYS = 7;
-const COL_COUNT = 8;
+const COL_COUNT = 7;
 
 function SortHeader({
   label,
@@ -129,22 +129,6 @@ function DebtTableRow({
           <span className="text-sm text-gray-400">—</span>
         )}
       </td>
-      <td className="px-4 py-3">
-        <div className="flex flex-wrap gap-1 max-w-[200px]">
-          {row.rollupProducts.length > 0 ? (
-            row.rollupProducts.map((p) => (
-              <span
-                key={p.id}
-                className="text-[10px] bg-white text-gray-600 border border-gray-200 rounded px-1.5 py-0.5"
-              >
-                {p.name}
-              </span>
-            ))
-          ) : (
-            <span className="text-sm text-gray-400">—</span>
-          )}
-        </div>
-      </td>
       <td className="px-4 py-3 min-w-[140px]">
         <AssigneeCell owner={row.item.owner} />
       </td>
@@ -230,11 +214,6 @@ export function TechDebtTable({
                 label="Object"
                 active={sortKey === "object"}
                 onClick={() => toggleSort("object")}
-              />
-              <SortHeader
-                label="Products"
-                active={sortKey === "products"}
-                onClick={() => toggleSort("products")}
               />
               <SortHeader
                 label="Assignee"

@@ -9,14 +9,13 @@ import {
   LayoutGrid,
   List,
   Loader2,
-  Package,
   Tag,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTenancy } from "@/lib/tenancy";
-import { objectsApi, productsApi } from "@/lib/api-client";
+import { objectsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { CreateTechDebtPanel } from "@/components/risk/CreateTechDebtPanel";
@@ -26,11 +25,9 @@ import {
   buildTechDebtViewRows,
   debtAffectPills,
   filterTechDebtRows,
-  productFilterOptions,
   summarizeTechDebt,
   techDebtObjectName,
   techDebtSeverityBadgeLabel,
-  type ProductFilter,
   type SeverityFilter,
   type TechDebtViewRow,
   type TypeFilter,
@@ -129,7 +126,7 @@ function TechDebtLoadingState({ layout }: { layout: TechDebtLayout }) {
     >
       <Loader2 className="h-9 w-9 animate-spin text-violet-600" aria-hidden />
       <p className="mt-4 text-sm font-medium text-gray-700">Loading tech debt</p>
-      <p className="mt-1 text-xs text-gray-400">Fetching items and product roll-ups…</p>
+      <p className="mt-1 text-xs text-gray-400">Fetching tech debt items…</p>
     </div>
   );
 }
@@ -278,7 +275,6 @@ export function TechDebtView(props: TechDebtViewProps = {}) {
   const [linkingId, setLinkingId] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [productFilter, setProductFilter] = useState<ProductFilter>("all");
   const [showResolved, setShowResolved] = useState(false);
   const [viewLayout, setViewLayout] = useState<TechDebtLayout>("grid");
 
@@ -295,15 +291,6 @@ export function TechDebtView(props: TechDebtViewProps = {}) {
 
   const listLoading = isLoading || (isPending && !data);
 
-  const { data: productsData } = useQuery({
-    queryKey: ["products", orgSlug, workspaceSlug],
-    queryFn: async () => {
-      const token = await getToken();
-      return productsApi.list(orgSlug, workspaceSlug, token!);
-    },
-    enabled,
-  });
-
   const rows = useMemo(() => buildTechDebtViewRows(data?.items ?? []), [data?.items]);
   const summary = useMemo(() => summarizeTechDebt(rows), [rows]);
 
@@ -312,15 +299,14 @@ export function TechDebtView(props: TechDebtViewProps = {}) {
       filterTechDebtRows(rows, {
         severity: severityFilter,
         type: typeFilter,
-        productId: productFilter,
+        productId: "all",
         showOpenOnly: !showResolved,
       }),
-    [rows, severityFilter, typeFilter, productFilter, showResolved]
+    [rows, severityFilter, typeFilter, showResolved]
   );
 
   const attached = filtered.filter((r) => r.isAttached);
   const unattached = filtered.filter((r) => !r.isAttached);
-  const productOptions = productFilterOptions(productsData?.items ?? []);
 
   const selected = (data?.items ?? []).find((o) => o.id === selectedId) ?? null;
   const linking = (data?.items ?? []).find((o) => o.id === linkingId) ?? null;
@@ -331,14 +317,13 @@ export function TechDebtView(props: TechDebtViewProps = {}) {
   };
 
   const exportCsv = () => {
-    const header = ["Name", "Severity", "Type", "Status", "Object", "Products", "Owner", "Age (days)"];
+    const header = ["Name", "Severity", "Type", "Status", "Object", "Owner", "Age (days)"];
     const csvRows = filtered.map((row) => [
       row.item.name,
       row.props.severity ?? "",
       row.typeLabel,
       row.props.debt_status ?? "",
       techDebtObjectName(row) ?? "",
-      row.rollupProducts.map((p) => p.name).join("; "),
       row.item.owner ?? "",
       String(row.ageDays),
     ]);
@@ -361,12 +346,11 @@ export function TechDebtView(props: TechDebtViewProps = {}) {
               key: "all",
               value: String(summary.allOpen),
               subtext: `${summary.critical} critical`,
-              active: !showResolved && severityFilter === "all" && typeFilter === "all" && productFilter === "all",
+              active: !showResolved && severityFilter === "all" && typeFilter === "all",
               onClick: () => {
                 setShowResolved(false);
                 setSeverityFilter("all");
                 setTypeFilter("all");
-                setProductFilter("all");
               },
             },
             {
@@ -431,18 +415,6 @@ export function TechDebtView(props: TechDebtViewProps = {}) {
                 { value: "architecture_drift", label: "Architecture" },
               ]}
             />
-            {productOptions.length > 0 && (
-              <FilterDropdown
-                icon={Package}
-                label="Product"
-                value={productFilter}
-                onChange={(v) => setProductFilter(v as ProductFilter)}
-                options={[
-                  { value: "all", label: "All products" },
-                  ...productOptions.map((p) => ({ value: p.id, label: p.name })),
-                ]}
-              />
-            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

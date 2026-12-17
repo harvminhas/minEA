@@ -5,9 +5,19 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Edit2, ExternalLink, MoreHorizontal, Trash2, X } from "lucide-react";
+import { Edit2, ExternalLink, MoreHorizontal, Plus, Trash2, X } from "lucide-react";
 import type { RoadmapItemProperties, RoadmapSegment, RoadmapTimelineView, RoadmapTrack } from "@minea/types";
-import { objectsApi } from "@/lib/api-client";
+import { objectsApi, relationshipsApi } from "@/lib/api-client";
+import { LinkAffectsDialog } from "@/components/strategy/LinkAffectsDialog";
+import {
+  affectsFromRelationships,
+  ROADMAP_AFFECTS_FETCH_TYPES,
+  roadmapAffectsTypeBadge,
+  syncRoadmapAffectsRelationships,
+  type RoadmapAffectsRef,
+} from "@/lib/roadmap-affects";
+import { recordOpenPath } from "@/lib/record-href";
+import { catalogQueryKey } from "@/lib/use-model-catalog";
 import { useTenancy } from "@/lib/tenancy";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import {
@@ -50,11 +60,12 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
   const router = useRouter();
   const { canEdit, canDelete } = usePermissions();
   const { getToken } = useAuth();
-  const { orgSlug, workspaceSlug } = useTenancy();
+  const { orgSlug, workspaceSlug, basePath } = useTenancy();
   const queryClient = useQueryClient();
   const enabled = useAuthQueryEnabled();
 
   const [showEditForm, setShowEditForm] = useState(false);
+  const [showAffectsDialog, setShowAffectsDialog] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -79,17 +90,63 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
   const timelineBinding = useMemo(() => resolveTimelineBinding(props, tracks), [props, tracks]);
   const kindLabel = roadmapKindLabel(props);
   const ownerName = roadmap?.point_of_contact_name ?? roadmap?.owner_team_name ?? roadmap?.owner;
-  const subtitleParts = [kindLabel, props.product?.product_name, roadmap?.owner_team_name ?? roadmap?.owner]
+  const subtitleParts = [kindLabel, roadmap?.owner_team_name ?? roadmap?.owner]
     .filter(Boolean);
   const spend = roadmap ? resolveRoadmapSpend(props) : null;
   const categoryValue = props.investment_category ?? defaultInvestmentCategory(props.roadmap_kind ?? "epic");
   const categoryLabel = INVESTMENT_CATEGORIES.find((c) => c.value === categoryValue)?.label;
   const riskStyle = props.risk ? ROADMAP_RISK_STYLE[props.risk] : null;
 
+  const affectsQueryKey = ["roadmap-affects", orgSlug, workspaceSlug, roadmapId] as const;
+
+  const { data: affectsData } = useQuery({
+    queryKey: affectsQueryKey,
+    enabled,
+    queryFn: async () => {
+      const token = await getToken();
+      if (!token) return { items: [] as RoadmapAffectsRef[], catalogObjects: [] as { id: string; type: string; properties?: Record<string, unknown> | null }[] };
+      const [rels, ...lists] = await Promise.all([
+        relationshipsApi.list(orgSlug, workspaceSlug, { from_object_id: roadmapId }, token),
+        ...ROADMAP_AFFECTS_FETCH_TYPES.map((type) =>
+          objectsApi.list(orgSlug, workspaceSlug, { type }, token)
+        ),
+      ]);
+      const nameById = new Map<string, { name: string; type?: string }>();
+      const catalogObjects: { id: string; type: string; properties?: Record<string, unknown> | null }[] = [];
+      for (const res of lists) {
+        for (const obj of res.items) {
+          nameById.set(obj.id, { name: obj.name, type: obj.type });
+          catalogObjects.push({ id: obj.id, type: obj.type, properties: obj.properties ?? null });
+        }
+      }
+      return {
+        items: affectsFromRelationships(rels, roadmapId, nameById),
+        catalogObjects,
+      };
+    },
+  });
+
+  const affectsItems = affectsData?.items ?? [];
+  const affectsCatalogObjects = affectsData?.catalogObjects ?? [];
+
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey });
+    queryClient.invalidateQueries({ queryKey: affectsQueryKey });
     queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "roadmap_item"] });
+    queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
   };
+
+  const saveAffects = useMutation({
+    mutationFn: async (next: RoadmapAffectsRef[]) => {
+      const token = await getToken();
+      if (!token) throw new Error("Not signed in");
+      await syncRoadmapAffectsRelationships(orgSlug, workspaceSlug, roadmapId, next, token);
+    },
+    onSuccess: () => {
+      setShowAffectsDialog(false);
+      refresh();
+    },
+  });
 
   const saveTracks = useMutation({
     mutationFn: async (nextTracks: RoadmapTrack[]) => {
@@ -396,6 +453,71 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
         )}
       </div>
 
+      <div className="rounded-xl border border-gray-200 bg-white p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Affects</p>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Applications, platforms, servers, and capabilities connected to this roadmap item
+            </p>
+          </div>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setShowAffectsDialog(true)}
+              disabled={saveAffects.isPending}
+              className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            >
+              <Plus size={13} />
+              Add
+            </button>
+          )}
+        </div>
+        {affectsItems.length === 0 ? (
+          <p className="text-sm text-gray-400 italic mt-3">No affected items linked yet.</p>
+        ) : (
+          <div className="flex flex-wrap gap-2 mt-3">
+            {affectsItems.map((item) => {
+              const href = recordOpenPath(
+                basePath,
+                { id: item.object_id, object: { id: item.object_id, type: item.object_type } },
+                affectsCatalogObjects
+              );
+              return (
+                <span
+                  key={item.object_id}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50/70 px-3 py-1 text-xs text-violet-950"
+                >
+                  {href ? (
+                    <Link href={href} className="font-medium hover:underline">
+                      {item.object_name}
+                    </Link>
+                  ) : (
+                    <span className="font-medium">{item.object_name}</span>
+                  )}
+                  <span className="text-[10px] text-violet-500">
+                    {roadmapAffectsTypeBadge(item.object_type)}
+                  </span>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveAffects.mutate(affectsItems.filter((a) => a.object_id !== item.object_id))
+                      }
+                      disabled={saveAffects.isPending}
+                      aria-label={"Remove " + item.object_name}
+                      className="text-violet-400 hover:text-violet-700 disabled:opacity-50"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       <RoadmapTimeline
         tracks={tracks}
         timelineBinding={timelineBinding}
@@ -445,6 +567,14 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
               : undefined
           }
           saving={saveTracks.isPending || saveTimelineView.isPending}
+        />
+      )}
+
+      {canEdit && showAffectsDialog && (
+        <LinkAffectsDialog
+          selected={affectsItems}
+          onClose={() => setShowAffectsDialog(false)}
+          onApply={(next) => saveAffects.mutate(next)}
         />
       )}
 

@@ -88,6 +88,17 @@ class RelationshipRulesTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 _create("authenticates_via", source, target)
 
+    def test_roadmap_item_affects_systems_platforms_servers_and_capabilities(self):
+        for target in (
+            "application",
+            "solution",
+            "technical_capability",
+            "cloud_service",
+            "model",
+            "capability",
+        ):
+            self.assertEqual(_create("affects", "roadmap_item", target).type, "affects")
+
     def test_a_system_cannot_sign_in_with_itself(self):
         same = uuid4()
         with self.assertRaises(ValidationError) as ctx:

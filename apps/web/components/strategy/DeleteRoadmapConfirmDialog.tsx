@@ -68,12 +68,6 @@ export function DeleteRoadmapConfirmDialog({
               <span style={{ color: STRATEGY_LAYER_COLOR }}>{kindLabel}</span>
               <span>·</span>
               <span>{statusLabel}</span>
-              {props.product?.product_name && (
-                <>
-                  <span>·</span>
-                  <span>{props.product.product_name}</span>
-                </>
-              )}
             </div>
             <p className="text-xs text-gray-400 mt-1.5">Timeline: {timelineLabel}</p>
           </div>

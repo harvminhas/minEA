@@ -17,6 +17,16 @@
   [
     "affects",
     "roadmap_item",
+    "cloud_service"
+  ],
+  [
+    "affects",
+    "roadmap_item",
+    "model"
+  ],
+  [
+    "affects",
+    "roadmap_item",
     "solution"
   ],
   [
@@ -33,6 +43,16 @@
     "affects",
     "tech_debt",
     "application"
+  ],
+  [
+    "affects",
+    "tech_debt",
+    "business_domain"
+  ],
+  [
+    "affects",
+    "tech_debt",
+    "capability"
   ],
   [
     "affects",
@@ -1068,15 +1088,5 @@
     "writes",
     "technical_capability",
     "data_store"
-  ],
-  [
-    "affects",
-    "tech_debt",
-    "capability"
-  ],
-  [
-    "affects",
-    "tech_debt",
-    "business_domain"
   ]
 ]

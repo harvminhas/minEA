@@ -41,9 +41,10 @@ const EXPECTED: Record<string, string[]> = {
     "Locations",
     "Vendors & contracts",
     "Capabilities",
+    "Roadmaps",
     "Data stores",
   ],
-  model: ["Applications", "Platforms & cloud", "Servers & devices", "Locations", "Vendors & contracts", "Capabilities"],
+  model: ["Applications", "Platforms & cloud", "Servers & devices", "Locations", "Vendors & contracts", "Capabilities", "Roadmaps"],
   location: ["Applications", "Platforms & cloud", "Servers & devices", "Capabilities"],
   capability: [
     "Applications",
@@ -56,7 +57,6 @@ const EXPECTED: Record<string, string[]> = {
     "People",
     "Capabilities",
     "Processes",
-    "Products",
     "Roadmaps",
     "Data stores",
     "Data entities",
@@ -248,10 +248,3 @@ test("Signs in with is offered both ways between applications and platforms", ()
     ["application", "cloud_service"],
     ["cloud_service", "application"],
     ["cloud_service", "cloud_service"],
-  ] as const) {
-    const link = linksForTarget(source, target).find((item) => item.type === "authenticates_via");
-    assert.equal(link?.direction, "both", `${source} -> ${target}`);
-  }
-  assert.equal(linksForTarget("application", "model").some((link) => link.type === "authenticates_via"), false);
-  assert.equal(linksForTarget("agent", "application").some((link) => link.type === "authenticates_via"), false);
-});

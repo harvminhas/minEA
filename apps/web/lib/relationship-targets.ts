@@ -27,14 +27,13 @@ export const LINK_SIDEBAR: readonly { label: string; types: readonly string[] }[
   { label: "Owners & teams", types: ["team", "role", "contact"] },
   { label: "Capabilities", types: ["capability"] },
   { label: "Processes", types: ["process"] },
-  { label: "Products", types: ["product"] },
   { label: "Roadmaps", types: ["roadmap_item"] },
   { label: "Data", types: ["data_store", "data_object", "data_domain"] },
 ];
 
 /** Link kinds stored on their own APIs (not relationship triples), offered from a source type. */
 export const SIDE_LINK_TARGETS: Record<string, readonly string[]> = {
-  capability: ["process", "product", "contact", "team"],
+  capability: ["process", "contact", "team"],
 };
 
 export function isSideLinkType(type: string): boolean {
@@ -131,7 +130,6 @@ export const NAME_ONLY_LINK_TYPES = new Set([
   "data_domain",
   "roadmap_item",
   "process",
-  "product",
   "contact",
   "team",
 ]);

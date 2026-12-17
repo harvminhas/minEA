@@ -12,7 +12,6 @@ import { capabilityMapApi, objectsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { DomainMappingTab } from "@/components/capability-map/DomainMappingTab";
 import { DomainProcessesTab } from "@/components/capability-map/DomainProcessesTab";
-import { DomainProductsTab } from "@/components/capability-map/DomainProductsTab";
 import { DomainHistoryTab } from "@/components/capability-map/DomainHistoryTab";
 import { capabilityMapPath, executiveMapPathFor } from "@/lib/capability-map-paths";
 import { cameFromViews } from "@/lib/views-hub/routes";
@@ -336,9 +335,6 @@ export function DomainDetailPage({ domainId }: Props) {
             </div>
             <div id="domain-section-processes" className="border-t border-gray-100">
               <DomainProcessesTab domain={domain} />
-            </div>
-            <div id="domain-section-products" className="border-t border-gray-100">
-              <DomainProductsTab domain={domain} />
             </div>
           </div>
         )}

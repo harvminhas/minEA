@@ -272,7 +272,7 @@ export function DomainOverviewTab({ domain, onSwitchTab, onEditCapability, onRef
   return (
     <>
       <div className="p-8 space-y-6 max-w-6xl">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <StatCard
             label="Capabilities"
             value={domain.stats.capability_count}
@@ -286,11 +286,6 @@ export function DomainOverviewTab({ domain, onSwitchTab, onEditCapability, onRef
             label="Systems"
             value={domain.stats.mapped_system_count}
             hint="mapped"
-          />
-          <StatCard
-            label="Products"
-            value={productsLoading ? "…" : linkedProducts.length}
-            hint="consuming"
           />
           <StatCard
             label="Roadmap"
@@ -367,34 +362,12 @@ export function DomainOverviewTab({ domain, onSwitchTab, onEditCapability, onRef
               )}
             </SectionCard>
 
-            <SectionCard
-              title="Products"
-              action={<TabLinkButton label="View all" onClick={() => onSwitchTab("products")} />}
-            >
-              {productsLoading ? (
-                <p className="text-sm text-gray-400">Loading…</p>
-              ) : linkedProducts.length === 0 ? (
-                <p className="text-sm text-gray-400 italic">No products linked yet</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {linkedProducts.map((product) => (
-                    <span
-                      key={product.id}
-                      className="inline-flex rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-sm font-medium text-gray-700"
-                    >
-                      {product.name}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </SectionCard>
-
             <SectionCard title="Roadmap">
               {roadmapsLoading ? (
                 <p className="text-sm text-gray-400">Loading…</p>
               ) : domainRoadmaps.length === 0 ? (
                 <p className="text-sm text-gray-400 italic">
-                  No active roadmap items for products in this domain
+                  No active roadmap items in this domain
                 </p>
               ) : (
                 <div className="space-y-3">

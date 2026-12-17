@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
 import { useTenancy } from "@/lib/tenancy";
-import { objectsApi, productsApi } from "@/lib/api-client";
+import { objectsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import type { TechDebtAffectsRef } from "@minea/types";
 import { cn } from "@/lib/utils";
@@ -25,15 +25,6 @@ export function PickAffectedDialog({ selected, onClose, onApply }: Props) {
   const enabled = useAuthQueryEnabled();
   const [search, setSearch] = useState("");
   const [picked, setPicked] = useState<TechDebtAffectsRef | null>(selected);
-
-  const { data: productsData, isLoading: loadingProducts } = useQuery({
-    queryKey: ["products", orgSlug, workspaceSlug],
-    queryFn: async () => {
-      const token = await getToken();
-      return productsApi.list(orgSlug, workspaceSlug, token!);
-    },
-    enabled,
-  });
 
   const { data: appsData, isLoading: loadingApps } = useQuery({
     queryKey: ["objects", orgSlug, workspaceSlug, "application"],
@@ -55,12 +46,6 @@ export function PickAffectedDialog({ selected, onClose, onApply }: Props) {
 
   const items = useMemo(() => {
     const list: PickItem[] = [
-      ...(productsData?.items ?? []).map((p) => ({
-        object_id: p.id,
-        object_name: p.name,
-        object_kind: "product" as const,
-        group: "Products",
-      })),
       ...(appsData?.items ?? []).map((a) => ({
         object_id: a.id,
         object_name: a.name,
@@ -82,9 +67,9 @@ export function PickAffectedDialog({ selected, onClose, onApply }: Props) {
             item.group.toLowerCase().includes(q)
         )
       : list;
-  }, [productsData, appsData, componentsData, search]);
+  }, [appsData, componentsData, search]);
 
-  const isLoading = loadingProducts || loadingApps || loadingComponents;
+  const isLoading = loadingApps || loadingComponents;
 
   return createPortal(
     <>
@@ -94,7 +79,7 @@ export function PickAffectedDialog({ selected, onClose, onApply }: Props) {
           <div>
             <h3 className="text-sm font-semibold text-gray-900">Affects</h3>
             <p className="text-xs text-gray-400 mt-0.5">
-              Attach to a product, system, or component
+              Attach to a system or component
             </p>
           </div>
           <button type="button" onClick={onClose} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400">
@@ -109,7 +94,7 @@ export function PickAffectedDialog({ selected, onClose, onApply }: Props) {
               autoFocus
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search products, systems, components…"
+              placeholder="Search systems, components…"
               className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-red-500"
             />
           </div>

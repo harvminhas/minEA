@@ -3,14 +3,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/auth-context";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Plus, X } from "lucide-react";
 import { useTenancy } from "@/lib/tenancy";
 import { objectsApi, relationshipsApi } from "@/lib/api-client";
 import { OwnershipFields } from "@/components/ownership/OwnershipFields";
 import { useOwnershipForm } from "@/hooks/use-ownership-form";
 import { LinkDebtDialog } from "@/components/strategy/LinkDebtDialog";
-import { PickProductDialog } from "@/components/strategy/PickProductDialog";
+import { LinkAffectsDialog } from "@/components/strategy/LinkAffectsDialog";
+import {
+  affectsFromRelationships,
+  ROADMAP_AFFECTS_FETCH_TYPES,
+  roadmapAffectsTypeBadge,
+  syncRoadmapAffectsRelationships,
+  type RoadmapAffectsRef,
+} from "@/lib/roadmap-affects";
+import { catalogQueryKey } from "@/lib/use-model-catalog";
 import {
   buildRoadmapProperties,
   isoToMonthInput,
@@ -29,14 +37,12 @@ import {
 } from "@/lib/roadmap-utils";
 import { aiRoleFromProperties } from "@/lib/ai-role-utils";
 import { AiRoleField } from "@/components/ui/AiRoleField";
-import type { AiRole, MinEAObject, RoadmapDebtRef, RoadmapItemProperties, RoadmapProductRef } from "@minea/types";
+import type { AiRole, MinEAObject, RoadmapDebtRef, RoadmapItemProperties } from "@minea/types";
 import { cn } from "@/lib/utils";
 
 interface Props {
   initialValues?: MinEAObject;
-  defaultProduct?: RoadmapProductRef | null;
   defaultOwner?: string;
-  lockProduct?: boolean;
   debtCandidates?: RoadmapDebtRef[];
   onClose: () => void;
   onSuccess: (roadmapId: string) => void;
@@ -113,7 +119,6 @@ function initFromRoadmap(item?: MinEAObject) {
     outcome: props.outcome ?? "",
     tags: (item?.tags ?? []).join(", "),
     kind: props.roadmap_kind ?? "initiative",
-    product: props.product ?? null,
     resolvesDebt: props.resolves_debt ?? [],
     owner: item?.owner ?? "",
     risk: props.risk ?? "",
@@ -173,9 +178,7 @@ async function syncRoadmapRelationships(
 
 export function CreateRoadmapPanel({
   initialValues,
-  defaultProduct,
   defaultOwner,
-  lockProduct = false,
   debtCandidates,
   onClose,
   onSuccess,
@@ -185,6 +188,7 @@ export function CreateRoadmapPanel({
 
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug } = useTenancy();
+  const queryClient = useQueryClient();
   const [mounted, setMounted] = useState(false);
 
   const [title, setTitle] = useState(init.title);
@@ -192,7 +196,8 @@ export function CreateRoadmapPanel({
   const [outcome, setOutcome] = useState(init.outcome);
   const [tags, setTags] = useState(init.tags);
   const [kind, setKind] = useState<string>(init.kind);
-  const [product, setProduct] = useState<RoadmapProductRef | null>(init.product ?? defaultProduct ?? null);
+  const [affects, setAffects] = useState<RoadmapAffectsRef[]>([]);
+  const [affectsHydrated, setAffectsHydrated] = useState(!isEdit);
   const [resolvesDebt, setResolvesDebt] = useState<RoadmapDebtRef[]>(init.resolvesDebt);
   const ownership = useOwnershipForm({ ...init, owner: init.owner || defaultOwner || "" });
   const [risk, setRisk] = useState<string>(init.risk);
@@ -208,10 +213,39 @@ export function CreateRoadmapPanel({
   const [aiRole, setAiRole] = useState<AiRole>(init.aiRole);
   const [blockedReason, setBlockedReason] = useState(init.blockedReason);
   const [error, setError] = useState<string | null>(null);
-  const [showProductDialog, setShowProductDialog] = useState(false);
+  const [showAffectsDialog, setShowAffectsDialog] = useState(false);
   const [showDebtDialog, setShowDebtDialog] = useState(false);
 
   useEffect(() => setMounted(true), []);
+
+  const { data: existingAffects } = useQuery({
+    queryKey: ["roadmap-affects", orgSlug, workspaceSlug, initialValues?.id],
+    enabled: isEdit && Boolean(initialValues?.id),
+    queryFn: async () => {
+      const token = await getToken();
+      if (!token || !initialValues?.id) return [];
+      const [rels, ...lists] = await Promise.all([
+        relationshipsApi.list(orgSlug, workspaceSlug, { from_object_id: initialValues.id }, token),
+        ...ROADMAP_AFFECTS_FETCH_TYPES.map((type) =>
+          objectsApi.list(orgSlug, workspaceSlug, { type }, token)
+        ),
+      ]);
+      const nameById = new Map<string, { name: string; type?: string }>();
+      for (const res of lists) {
+        for (const obj of res.items) {
+          nameById.set(obj.id, { name: obj.name, type: obj.type });
+        }
+      }
+      return affectsFromRelationships(rels, initialValues.id, nameById);
+    },
+  });
+
+  useEffect(() => {
+    if (isEdit && existingAffects && !affectsHydrated) {
+      setAffects(existingAffects);
+      setAffectsHydrated(true);
+    }
+  }, [isEdit, existingAffects, affectsHydrated]);
 
   const durationOptions = useMemo(
     () => RELATIVE_DURATION_OPTIONS[timelineUnit].map((n) => ({ value: String(n), label: String(n) })),
@@ -222,7 +256,6 @@ export function CreateRoadmapPanel({
     const parsedCost = cost.trim() ? Number(cost.replace(/,/g, "")) : null;
     return buildRoadmapProperties({
       kind,
-      product,
       resolvesDebt,
       roadmapStatus,
       timelineMode,
@@ -242,7 +275,6 @@ export function CreateRoadmapPanel({
     });
   }, [
     kind,
-    product,
     resolvesDebt,
     roadmapStatus,
     timelineMode,
@@ -282,6 +314,11 @@ export function CreateRoadmapPanel({
       if (isEdit && initialValues) {
         const item = await objectsApi.update(orgSlug, workspaceSlug, initialValues.id, body, token);
         await syncRoadmapRelationships(orgSlug, workspaceSlug, initialValues.id, resolvesDebt, token);
+        if (affectsHydrated) {
+          await syncRoadmapAffectsRelationships(orgSlug, workspaceSlug, initialValues.id, affects, token);
+        }
+        queryClient.invalidateQueries({ queryKey: ["roadmap-affects", orgSlug, workspaceSlug, initialValues.id] });
+        queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
         return item;
       }
 
@@ -292,6 +329,11 @@ export function CreateRoadmapPanel({
         token
       );
       await syncRoadmapRelationships(orgSlug, workspaceSlug, item.id, resolvesDebt, token);
+      if (affects.length > 0) {
+        await syncRoadmapAffectsRelationships(orgSlug, workspaceSlug, item.id, affects, token);
+      }
+      queryClient.invalidateQueries({ queryKey: ["roadmap-affects", orgSlug, workspaceSlug, item.id] });
+      queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
       return item;
     },
     onSuccess: (item) => onSuccess(item.id),
@@ -385,38 +427,41 @@ export function CreateRoadmapPanel({
               <SectionHeader>Attachment</SectionHeader>
               <div className="space-y-3">
                 <div>
-                  <FieldLabel>For product</FieldLabel>
-                  {lockProduct && product ? (
-                    <div className="w-full rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800">
-                      {product.product_name}
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setShowProductDialog(true)}
-                        className={cn(
-                          "flex-1 text-left rounded-md border px-3 py-2 text-sm transition-colors",
-                          product
-                            ? "border-gray-200 text-gray-800 hover:border-violet-300"
-                            : "border-dashed border-gray-300 text-gray-400 hover:border-violet-300"
-                        )}
+                  <FieldLabel>Affects</FieldLabel>
+                  <div className="rounded-lg border border-gray-200 min-h-[44px] p-2.5 flex flex-wrap gap-1.5 items-center">
+                    {affects.map((item) => (
+                      <span
+                        key={item.object_id}
+                        className="inline-flex items-center gap-1.5 text-xs bg-violet-50 text-violet-900 border border-violet-200 px-2 py-0.5 rounded-full max-w-full"
                       >
-                        {product ? product.product_name : "None (optional)"}
-                      </button>
-                      {product && (
+                        <span className="truncate">{item.object_name}</span>
+                        <span className="text-[10px] text-violet-500 shrink-0">
+                          {roadmapAffectsTypeBadge(item.object_type)}
+                        </span>
                         <button
                           type="button"
-                          onClick={() => setProduct(null)}
-                          className="p-2 rounded-md border border-gray-200 text-gray-400 hover:text-gray-600 hover:bg-gray-50"
-                          aria-label="Clear product"
+                          onClick={() =>
+                            setAffects((list) => list.filter((a) => a.object_id !== item.object_id))
+                          }
+                          className="opacity-60 hover:opacity-100 flex-shrink-0"
+                          aria-label={"Remove " + item.object_name}
                         >
-                          <X size={14} />
+                          <X size={12} />
                         </button>
-                      )}
-                    </div>
-                  )}
-                  <p className="text-[11px] text-gray-400 mt-1.5">Optional — link to a product when relevant</p>
+                      </span>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setShowAffectsDialog(true)}
+                      className="inline-flex items-center gap-1 text-xs text-violet-600 border border-dashed border-violet-300 px-2 py-0.5 rounded-full hover:bg-violet-50 transition-colors"
+                    >
+                      <Plus size={12} />
+                      Link item
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-gray-400 mt-1.5">
+                    Optional — connect to the applications, platforms, servers, or capabilities this affects
+                  </p>
                 </div>
 
                 <div>
@@ -455,7 +500,7 @@ export function CreateRoadmapPanel({
                     </button>
                   </div>
                   <p className="text-[11px] text-gray-400 mt-1.5">
-                    Linking debt makes the business case visible on the product card
+                    Linking debt shows this roadmap item as the planned fix on the debt item.
                   </p>
                 </div>
 
@@ -662,13 +707,14 @@ export function CreateRoadmapPanel({
         </div>
       </div>
 
-      {showProductDialog && (
-        <PickProductDialog
-          selected={product}
-          onClose={() => setShowProductDialog(false)}
+      {showAffectsDialog && (
+        <LinkAffectsDialog
+          selected={affects}
+          onClose={() => setShowAffectsDialog(false)}
           onApply={(next) => {
-            setProduct(next);
-            setShowProductDialog(false);
+            setAffects(next);
+            setAffectsHydrated(true);
+            setShowAffectsDialog(false);
           }}
         />
       )}

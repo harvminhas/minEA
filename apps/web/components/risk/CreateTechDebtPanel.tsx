@@ -381,8 +381,8 @@ export function CreateTechDebtPanel({
                       {affects
                         ? affectsLabel(affects)
                         : allowUnattached
-                          ? "Optional — search products, systems, components…"
-                          : "Search products, systems, components…"}
+                          ? "Optional — search systems, components…"
+                          : "Search systems, components…"}
                     </button>
                   )}
                   <p className="text-[11px] text-gray-400 mt-1.5">
@@ -391,8 +391,8 @@ export function CreateTechDebtPanel({
                       : lockedObjectAffects
                         ? "This debt is recorded against the open object."
                         : allowUnattached
-                          ? "Leave unattached to track floating debt, or link to roll up to products automatically"
-                          : "Attach to the thing it most directly affects — rolls up to products automatically"}
+                          ? "Leave unattached to track floating debt, or attach to the system or component it affects"
+                          : "Attach to the system or component it most directly affects"}
                   </p>
                 </div>
 

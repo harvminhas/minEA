@@ -74,11 +74,6 @@ export function debtAffectPills(row: TechDebtViewRow): { label: string; kind: st
       kind: techDebtHostKindLabel(affects.object_kind ?? "application"),
     });
   }
-  for (const product of row.rollupProducts) {
-    if (!pills.some((p) => p.label === product.name)) {
-      pills.push({ label: product.name, kind: "Product" });
-    }
-  }
   return pills;
 }
 

@@ -188,7 +188,6 @@ export function formatRoadmapTimelineLabel(props: RoadmapItemProperties): string
 
 export function buildRoadmapProperties(params: {
   kind: string;
-  product: RoadmapItemProperties["product"];
   resolvesDebt: RoadmapItemProperties["resolves_debt"];
   roadmapStatus: string;
   timelineMode: "date_bound" | "relative";
@@ -214,7 +213,6 @@ export function buildRoadmapProperties(params: {
 
   return {
     roadmap_kind: params.kind as RoadmapItemProperties["roadmap_kind"],
-    product: params.product ?? undefined,
     resolves_debt: params.resolvesDebt && params.resolvesDebt.length > 0 ? params.resolvesDebt : undefined,
     roadmap_status: params.roadmapStatus as RoadmapItemProperties["roadmap_status"],
     timeline_mode: params.timelineMode,
@@ -1007,7 +1005,7 @@ export function roadmapCardFromObject(item: MinEAObject): RoadmapCardModel {
     name: item.name,
     kindLabel: roadmapKindLabel(props) || "Item",
     statusLabel: ROADMAP_STATUS_LABEL[props.roadmap_status ?? "discovery"] ?? "Discovery",
-    subtitle: [props.product?.product_name, item.point_of_contact_name ?? item.owner_team_name ?? item.owner]
+    subtitle: [item.point_of_contact_name ?? item.owner_team_name ?? item.owner]
       .filter(Boolean)
       .join(" · "),
     spendLabel: formatRoadmapSpendDisplay(props),
