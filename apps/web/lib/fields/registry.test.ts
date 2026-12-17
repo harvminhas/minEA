@@ -667,3 +667,23 @@ test("Platform for moves an app off its other platform", () => {
 test("the owner field reads Owned by", () => {
   assert.equal(REGISTRY.application.find((field) => field.key === "owner")?.label, "Owned by");
 });
+
+test("People & teams pick fields save the id beside the name (flow owner, agent escalation)", () => {
+  const all = Object.values(REGISTRY).flat();
+  const owner = all.find((d) => d.key === "manual_owner")!;
+  const escalate = all.find((d) => d.key === "human_escalation_point")!;
+  assert.equal(owner.editor, "ownerRef");
+  assert.equal(escalate.editor, "ownerRef");
+  assert.equal(escalate.ref?.mode, "person");
+  const rec = { id: "f1", object_type: "integration_flow", name: "Flow", properties: {} } as unknown as FieldRecord;
+  assert.deepEqual(toPatch(owner, { kind: "team", id: "t1", name: "Finance" }, rec, []), {
+    object: { properties: { manual_owner: "Finance", manual_owner_id: "t1", manual_owner_type: "team" } },
+  });
+  assert.deepEqual(toPatch(owner, "", rec, []), {
+    object: { properties: { manual_owner: null, manual_owner_id: null, manual_owner_type: null } },
+  });
+  assert.deepEqual(toPatch(escalate, { kind: "person", id: "p1", name: "Ana Ruiz" }, rec, []), {
+    object: { properties: { human_escalation_point: "Ana Ruiz", human_escalation_contact_id: "p1" } },
+  });
+  for (const k of ["manual_owner_id", "manual_owner_type", "human_escalation_contact_id"]) assert.ok((INTERNAL_KEYS as readonly string[]).includes(k), k);
+});

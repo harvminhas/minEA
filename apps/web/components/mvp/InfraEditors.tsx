@@ -28,6 +28,7 @@ import { friendlyError } from "@/lib/row-saving";
 import { OWN_LOGIN, OWN_LOGIN_LABEL, SIGN_IN_EDGE, isIdentityProvider, orderSignInChoices, signInCounts, signInSuggestion, toggleSignInPick } from "@/lib/sign-in";
 import { infraStatus } from "@/lib/infra/status";
 import { OwnershipFields } from "@/components/ownership/OwnershipFields";
+import { OwnerPicker } from "@/components/people/OwnerPicker";
 import { CostSection } from "@/components/mvp/CostSection";
 import { ActsAsPicker } from "@/components/mvp/ActsAsPicker";
 import { AiFeaturesSection } from "@/components/mvp/AiFeaturesSection";
@@ -699,6 +700,27 @@ export function InlineField({
         onCancel={close}
         onSave={(value) => void persist(value)}
       />
+    );
+  } else if (editing && def.editor === "ownerRef" && def.ref) {
+    const ref = def.ref;
+    const stored = record.properties[ref.idKey];
+    const id = typeof stored === "string" ? stored : "";
+    const kind = ref.kindKey ? (record.properties[ref.kindKey] === "team" ? "team" : "person") : ref.mode === "team" ? "team" : "person";
+    const name = String(readField(def, record, edges) ?? "");
+    editor = (
+      <div className="w-[260px] text-left">
+        <OwnerPicker
+          mode={ref.mode}
+          label={def.label}
+          autoFocus
+          defaultOpen
+          noneLabel="Not set"
+          value={id ? { kind, id, name } : null}
+          legacyName={id ? null : name}
+          onDismiss={close}
+          onPick={(pick) => void persist(pick ?? "")}
+        />
+      </div>
     );
   } else if (editing && def.editor === "choices") {
     editor = (

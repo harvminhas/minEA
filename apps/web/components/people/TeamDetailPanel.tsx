@@ -8,11 +8,11 @@ import { useTenancy } from "@/lib/tenancy";
 import { peopleApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { InlineText } from "@/components/people/InlineText";
+import { OwnerPicker } from "@/components/people/OwnerPicker";
 import { PersonPicker, type PersonChoice } from "@/components/people/PersonPicker";
 import { useRefreshPeople, useResolvePerson } from "@/components/people/usePeople";
 import {
   BulkAssignDialog,
-  ownerOptions,
   useOwnershipData,
   useOwnershipWrite,
 } from "@/components/mvp/OwnersPage";
@@ -22,8 +22,6 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import type { OwnerRef, OwnershipBulkRequest, TeamUpdate } from "@minea/types";
 
-const selectClass =
-  "rounded-md border border-[#e6e8ee] bg-white px-2 py-1.5 text-[13px] text-[#1c2230]";
 const sectionLabel = "text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8b90a0]";
 
 interface Props {
@@ -109,9 +107,6 @@ export function TeamDetailPanel({ teamId, onClose, onUpdate }: Props) {
   const owned = teamOwnedRows(data.items, teamId);
   const groups = groupByType(owned, (r) => r.item.type, (r) => r.item.name);
   const members = team?.members ?? [];
-  const targets = ownerOptions(data.teams, data.contacts).filter(
-    (o) => o.value !== `team:${teamId}`,
-  );
   const linked = alsoLinked(team?.accountabilities ?? []);
 
   const run = (body: Omit<OwnershipBulkRequest, "owner">, done: string) =>
@@ -354,19 +349,17 @@ export function TeamDetailPanel({ teamId, onClose, onUpdate }: Props) {
         {picked.size > 0 && (
           <div className="flex items-center gap-2 border-t border-[#e6e8ee] bg-white px-8 py-3 text-[13px]">
             <span className="font-semibold">{picked.size} selected</span>
-            <select
-              aria-label="Move to"
-              value={moveTo}
-              onChange={(e) => setMoveTo(e.target.value)}
-              className={cn(selectClass, "ml-auto")}
-            >
-              <option value="">Move to…</option>
-              {targets.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+            <OwnerPicker
+              mode="both"
+              label="Move to"
+              placeholder="Move to…"
+              dropUp
+              align="right"
+              excludeIds={[teamId]}
+              className="ml-auto w-[260px]"
+              value={moveTo ? { kind: moveTo.startsWith("team:") ? "team" : "person", id: moveTo.split(":")[1]! } : null}
+              onPick={(pick) => setMoveTo(pick ? `${pick.kind === "team" ? "team" : "contact"}:${pick.id}` : "")}
+            />
             <button
               type="button"
               disabled={!moveTo || write.isPending}

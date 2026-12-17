@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import type { OwnershipListResponse, PeopleContact } from "@minea/types";
+import type { OwnershipListResponse, PeopleContact, Team } from "@minea/types";
 import {
   PEOPLE_REFRESH_KEYS,
   applyBulkToOwnership,
   applySetRolesToOwnership,
   restoreOwnershipCache,
   seedCreatedContact,
+  seedCreatedTeam,
   syncNavCountsFromLists,
   updateOwnershipCache,
 } from "./people-cache.ts";
@@ -95,4 +96,25 @@ test("setting roles on one record (Ownership card) updates the cached list", () 
   assert.equal(a2.roles.business_owner?.team_name, "Sales");
   assert.equal(a2.roles.technical_owner?.contact_name, "Pat");
   assert.equal(out.unowned_count, 0);
+});
+
+const team = (id: string, name: string): Team => ({ id, name, workspace_id: "w", org_id: "o", role_count: 0, created_at: "", updated_at: "" });
+
+test("team created from a picker is seeded into every cached team list for that workspace, sidebar count up, no refetch", () => {
+  const qc = new QueryClient();
+  qc.setQueryData(["teams", "acme", "main"], { items: [team("t1", "Finance"), team("t3", "Sales")], total: 2 });
+  qc.setQueryData(["people-teams", "acme", "main"], { items: [team("t1", "Finance")], total: 1 });
+  qc.setQueryData(["teams", "acme", "other"], { items: [team("x", "Elsewhere")], total: 1 });
+  qc.setQueryData(["model-nav-extras", "acme", "main"], { "people/contacts": 4, "people/teams": 2 });
+  seedCreatedTeam(qc, "acme", "main", team("n1", "Data Office"));
+  assert.deepEqual(qc.getQueryData<{ items: Team[] }>(["teams", "acme", "main"])?.items.map((t) => t.name), ["Data Office", "Finance", "Sales"]);
+  assert.equal(qc.getQueryData<{ total: number }>(["teams", "acme", "main"])?.total, 3);
+  assert.deepEqual(qc.getQueryData<{ items: Team[] }>(["people-teams", "acme", "main"])?.items.map((t) => t.id), ["n1", "t1"]);
+  assert.deepEqual(qc.getQueryData<{ items: Team[] }>(["teams", "acme", "other"])?.items.map((t) => t.id), ["x"], "other workspaces untouched");
+  assert.equal((qc.getQueryData(["model-nav-extras", "acme", "main"]) as Record<string, number>)["people/teams"], 3);
+  assert.equal(qc.getQueryState(["teams", "acme", "main"])?.fetchStatus, "idle");
+  // Seeding twice does not duplicate or double count.
+  seedCreatedTeam(qc, "acme", "main", team("n1", "Data Office"));
+  assert.equal(qc.getQueryData<{ items: Team[] }>(["teams", "acme", "main"])?.items.length, 3);
+  assert.equal((qc.getQueryData(["model-nav-extras", "acme", "main"]) as Record<string, number>)["people/teams"], 3);
 });

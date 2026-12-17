@@ -10,13 +10,15 @@ import { useMutation } from "@tanstack/react-query";
 
 import { useTenancy } from "@/lib/tenancy";
 
-import { dataApi } from "@/lib/api-client";
+import { dataApi, objectsApi } from "@/lib/api-client";
 
 import { DataDomainSelect } from "@/components/data/DataDomainSelect";
 
 import { FormDrawer, FormField, FormSection, formFieldClass } from "@/components/ui/FormDrawer";
 
 import { useDataDomainOptions } from "@/lib/use-data-domains";
+
+import { OwnerPicker, type OwnerPick } from "@/components/people/OwnerPicker";
 
 
 
@@ -94,7 +96,7 @@ export function CreateDataPanel({ kind, onClose, onSuccess }: Props) {
 
   const [storeType, setStoreType] = useState("relational_db");
 
-  const [owningTeam, setOwningTeam] = useState("");
+  const [owningTeam, setOwningTeam] = useState<OwnerPick | null>(null);
 
   const [domainClassification, setDomainClassification] = useState("financial");
 
@@ -150,7 +152,7 @@ export function CreateDataPanel({ kind, onClose, onSuccess }: Props) {
 
       }
 
-      return dataApi.createDomain(orgSlug, workspaceSlug, {
+      const domain = await dataApi.createDomain(orgSlug, workspaceSlug, {
 
         name,
 
@@ -158,9 +160,19 @@ export function CreateDataPanel({ kind, onClose, onSuccess }: Props) {
 
         classification: domainClassification || undefined,
 
-        owning_team: owningTeam || undefined,
+        owning_team: owningTeam?.name || undefined,
 
       }, token!);
+
+      // Link the owning team from People & teams by id (the team then shows it under what it owns).
+
+      if (owningTeam) {
+
+        await objectsApi.update(orgSlug, workspaceSlug, domain.id, { owner_team_id: owningTeam.id, owner_team_name: owningTeam.name }, token!);
+
+      }
+
+      return domain;
 
     },
 
@@ -348,17 +360,23 @@ export function CreateDataPanel({ kind, onClose, onSuccess }: Props) {
 
             <FormField label="Owning team">
 
-              <input
+              <div className="mb-3">
 
-                value={owningTeam}
+                <OwnerPicker
 
-                onChange={(e) => setOwningTeam(e.target.value)}
+                  mode="team"
 
-                placeholder="Finance team"
+                  label="Owning team"
 
-                className={`${formFieldClass} mb-3`}
+                  noneLabel="No team"
 
-              />
+                  value={owningTeam}
+
+                  onPick={setOwningTeam}
+
+                />
+
+              </div>
 
             </FormField>
 

@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { cloudRegionsApi, cloudsApi, workspacesApi, type CloudRegionRow, type CloudTenantRow } from "@/lib/api-client";
+import { cloudRegionsApi, cloudsApi, objectsApi, workspacesApi, type CloudRegionRow, type CloudTenantRow } from "@/lib/api-client";
+import { OwnerPicker, usePeopleTeams, type OwnerPick } from "@/components/people/OwnerPicker";
+import { exactOwner } from "@/lib/owner-picker";
 import { useAuth } from "@/lib/auth-context";
 import { usePermissions } from "@/lib/use-permissions";
 import { catalogQueryKey } from "@/lib/use-model-catalog";
@@ -136,8 +138,18 @@ export function CloudsTenantsPage() {
               <TenantEdit
                 row={editing}
                 custom={custom}
+                orgSlug={orgSlug}
+                workspace={workspace}
                 onCancel={() => setEditing(null)}
-                onSave={(body) => void act(`${String(body.name ?? editing.name)} saved`, (token) => cloudsApi.editTenant(orgSlug, workspace, editing.id, body, token)).then(() => setEditing(null))}
+                onSave={(body, owner) =>
+                  void act(`${String(body.name ?? editing.name)} saved`, async (token) => {
+                    await cloudsApi.editTenant(orgSlug, workspace, editing.id, body, token);
+                    // The owner is a team from People & teams, linked by id on the platform record.
+                    if (owner !== undefined) {
+                      await objectsApi.update(orgSlug, workspace, editing.id, { owner_team_id: owner?.id ?? null, owner_team_name: owner?.name ?? null }, token);
+                    }
+                  }).then(() => setEditing(null))
+                }
               />
             )}
           </div>
@@ -186,11 +198,16 @@ function RegionRow({ row, custom, onRename, onMerge, onDelete }: { row: CloudReg
   );
 }
 
-function TenantEdit({ row, custom, onCancel, onSave }: { row: CloudTenantRow; custom: CustomRegion[]; onCancel: () => void; onSave: (body: Record<string, unknown>) => void }) {
-  const [values, setValues] = useState({ name: row.name, provider: (row.provider || "other") as CloudProvider, tenant_id: row.tenant_id, owner: row.owner, annual_cost: row.annual_cost });
+function TenantEdit({ row, custom, orgSlug, workspace, onCancel, onSave }: { row: CloudTenantRow; custom: CustomRegion[]; orgSlug: string; workspace: string; onCancel: () => void; onSave: (body: Record<string, unknown>, owner: OwnerPick | null | undefined) => void }) {
+  const [values, setValues] = useState({ name: row.name, provider: (row.provider || "other") as CloudProvider, tenant_id: row.tenant_id, annual_cost: row.annual_cost });
+  const { teams } = usePeopleTeams({ orgSlug, workspaceSlug: workspace, people: false });
+  const linked = row.owner ? exactOwner(teams, row.owner) : undefined;
+  // undefined = owner not changed here.
+  const [owner, setOwner] = useState<OwnerPick | null | undefined>(undefined);
+  const ownerValue = owner !== undefined ? owner : linked ? { kind: "team" as const, id: linked.id, name: linked.name } : null;
   const [used, setUsed] = useState<string[]>(row.regions_used);
   const regions = providerRegions(values.provider, custom);
-  const field = (key: "name" | "tenant_id" | "owner" | "annual_cost", label: string) => (
+  const field = (key: "name" | "tenant_id" | "annual_cost", label: string) => (
     <label className="block text-[12px] text-[#6b7289]">{label}
       <input value={values[key]} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#e6e8ee] px-2 py-1.5 text-[13px] text-[#1c2230]" />
     </label>
@@ -206,7 +223,19 @@ function TenantEdit({ row, custom, onCancel, onSave }: { row: CloudTenantRow; cu
           </select>
         </label>
         {field("tenant_id", "Tenant / subscription / account / project ID")}
-        {field("owner", "Owner")}
+        <label className="block text-[12px] text-[#6b7289]">Owner
+          <OwnerPicker
+            mode="team"
+            label="Owner"
+            noneLabel="No owner"
+            orgSlug={orgSlug}
+            workspaceSlug={workspace}
+            className="mt-1"
+            value={ownerValue}
+            legacyName={owner === undefined && !linked ? row.owner : null}
+            onPick={setOwner}
+          />
+        </label>
         {field("annual_cost", "Cost per year ($)")}
       </div>
       <p className="mt-3 text-[12px] text-[#6b7289]">Regions used (listed first when picking a region for this tenant)</p>
@@ -220,7 +249,7 @@ function TenantEdit({ row, custom, onCancel, onSave }: { row: CloudTenantRow; cu
         {regions.length === 0 && <span className="text-[#8b90a0]">No regions for this provider yet. Add a custom one below.</span>}
       </div>
       <div className="mt-3 flex gap-2">
-        <button type="button" className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white" onClick={() => onSave({ ...values, regions_used: used })}>Save</button>
+        <button type="button" className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white" onClick={() => onSave({ ...values, regions_used: used }, owner)}>Save</button>
         <button type="button" className="text-[13px] text-[#6b7289]" onClick={onCancel}>Cancel</button>
       </div>
     </div>

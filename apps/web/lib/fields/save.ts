@@ -132,6 +132,24 @@ export function toPatch(
   typeOf?: (id: string) => string | undefined
 ): FieldPatch {
   const empty = blank(value);
+  if (def.editor === "ownerRef" && def.ref && def.source.kind === "prop") {
+    // The name stays where older readers look; the picked People & teams id is written beside it.
+    // A plain string is name-only text (older records): keep it and drop any stale id.
+    const pick = empty
+      ? null
+      : typeof value === "object"
+        ? (value as { id?: string; name?: string; kind?: string })
+        : { name: String(value).trim() };
+    return {
+      object: {
+        properties: {
+          [def.source.key]: pick?.name ?? null,
+          [def.ref.idKey]: pick?.id ?? null,
+          ...(def.ref.kindKey ? { [def.ref.kindKey]: pick?.kind ?? null } : {}),
+        },
+      },
+    };
+  }
   if (def.source.kind === "owner") {
     const next: OwnershipValue = empty
       ? { ownerTeamId: "", ownerTeamName: "", pointOfContactId: "", pointOfContactName: "" }

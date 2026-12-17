@@ -34,6 +34,7 @@ import type {
   MinEAObject,
 } from "@minea/types";
 import { cn } from "@/lib/utils";
+import { OwnerPicker } from "@/components/people/OwnerPicker";
 
 function FieldLabel({ children, required }: { children: React.ReactNode; required?: boolean }) {
   return (
@@ -80,6 +81,9 @@ export interface FlowFormState {
   to: FlowEndpointRef | null;
   mechanism: FlowMechanism;
   manualOwner: string;
+  /** Picked from People & teams (empty for text saved before the picker). */
+  manualOwnerId: string;
+  manualOwnerKind: "person" | "team" | "";
   manualTrigger: FlowManualTrigger;
   schedule: string;
   platform: string;
@@ -170,11 +174,15 @@ export function FlowFormContent({ state, onChange, lockFrom }: Props) {
           </p>
           <div>
             <FieldLabel>Responsible owner</FieldLabel>
-            <input
-              value={state.manualOwner}
-              onChange={(e) => onChange({ manualOwner: e.target.value })}
-              placeholder="e.g. Sales Ops"
-              className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            <OwnerPicker
+              mode="both"
+              label="Responsible owner"
+              noneLabel="No owner"
+              value={state.manualOwnerId && state.manualOwnerKind ? { kind: state.manualOwnerKind, id: state.manualOwnerId, name: state.manualOwner } : null}
+              legacyName={state.manualOwnerId ? null : state.manualOwner}
+              onPick={(pick) =>
+                onChange({ manualOwner: pick?.name ?? "", manualOwnerId: pick?.id ?? "", manualOwnerKind: pick?.kind ?? "" })
+              }
             />
           </div>
           <div>
@@ -324,6 +332,8 @@ export function flowFormStateFromFlow(flow: MinEAObject): FlowFormState {
     to: props.to ?? legacyFlowEndpointFromSide(props.destinations),
     mechanism: props.mechanism ?? "manual",
     manualOwner: props.manual_owner ?? "",
+    manualOwnerId: props.manual_owner_id ?? "",
+    manualOwnerKind: props.manual_owner_type ?? "",
     manualTrigger: props.manual_trigger ?? "per_transaction",
     schedule: props.schedule ?? "",
     platform: props.platform ?? "",
@@ -343,6 +353,14 @@ export function buildFlowProperties(
 
   if (state.mechanism === "manual") {
     if (state.manualOwner.trim()) properties.manual_owner = state.manualOwner.trim();
+    else if (options?.isEdit) properties.manual_owner = null;
+    if (state.manualOwnerId) {
+      properties.manual_owner_id = state.manualOwnerId;
+      properties.manual_owner_type = state.manualOwnerKind || null;
+    } else if (options?.isEdit) {
+      properties.manual_owner_id = null;
+      properties.manual_owner_type = null;
+    }
     properties.manual_trigger = state.manualTrigger;
   }
   if (state.mechanism === "batch_scheduled" || state.mechanism === "file_based") {

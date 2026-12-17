@@ -36,6 +36,7 @@ import { CostLinesEditor } from "@/components/mvp/CostSection";
 import { VendorField } from "@/components/mvp/VendorField";
 import { type CostLine, parseLegacyAnnualCost, readCostLines } from "@/lib/cost/math";
 import { OwnershipFields } from "@/components/ownership/OwnershipFields";
+import { OwnerPicker } from "@/components/people/OwnerPicker";
 import { useOwnershipForm } from "@/hooks/use-ownership-form";
 import { AiRoleField } from "@/components/ui/AiRoleField";
 import {
@@ -74,10 +75,15 @@ function systemLifecycleOptions(current: string) {
 type FormPropertyField = {
   key: string;
   label: string;
-  type: "text" | "number" | "select";
+  type: "text" | "number" | "select" | "person";
   options?: string[];
   optionLabels?: Record<string, string>;
+  /** person: the People id is written here beside the name. */
+  idKey?: string;
 };
+
+/** Properties are held as strings here; a stored null id reads back as "null". */
+const storedId = (value: string | undefined) => (value && value !== "null" && value !== "undefined" ? value : "");
 
 const SYSTEM_CATALOG_FIELDS: FormPropertyField[] = [
   { key: "vendor", label: "Vendor", type: "text" },
@@ -123,7 +129,7 @@ const TYPE_FIELDS: Record<string, FormPropertyField[]> = {
       options: ["suggest", "act_with_approval", "act_autonomously"],
     },
     { key: "scope", label: "Scope", type: "text" },
-    { key: "human_escalation_point", label: "Human Escalation Point", type: "text" },
+    { key: "human_escalation_point", label: "Human Escalation Point", type: "person", idKey: "human_escalation_contact_id" },
     {
       key: "eu_ai_act_risk_class",
       label: "EU AI Act Risk Class",
@@ -316,6 +322,7 @@ export function ObjectForm({ objectType, initialValues, onClose, onSuccess }: Pr
         if (val) {
           props[field.key] = field.type === "number" ? Number(val) : val;
         }
+        if (field.idKey) props[field.idKey] = storedId(properties[field.idKey]) || null;
       }
       const storedAiRole = aiRoleForProperties(aiRole);
       if (storedAiRole) props.ai_role = storedAiRole;
@@ -616,6 +623,19 @@ export function ObjectForm({ objectType, initialValues, onClose, onSuccess }: Pr
                         <option key={option} value={option}>{field.optionLabels?.[option] ?? option}</option>
                       ))}
                     </select>
+                  ) : field.type === "person" && field.idKey ? (
+                    <div className="mb-3">
+                      <OwnerPicker
+                        mode="person"
+                        label={field.label}
+                        noneLabel="Not set"
+                        value={storedId(properties[field.idKey]) ? { kind: "person", id: storedId(properties[field.idKey]), name: properties[field.key] } : null}
+                        legacyName={storedId(properties[field.idKey]) ? null : properties[field.key]}
+                        onPick={(pick) =>
+                          setProperties((current) => ({ ...current, [field.key]: pick?.name ?? "", [field.idKey!]: pick?.id ?? "" }))
+                        }
+                      />
+                    </div>
                   ) : (
                     <input
                       type={field.type}

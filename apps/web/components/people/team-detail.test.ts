@@ -66,10 +66,12 @@ test("person page: inline edits, team chips, owns directly / via team, move ever
 });
 
 test("every person picker can add a new person (member, lead, owner fields)", () => {
-  assert.match(src("../mvp/OwnershipCard.tsx"), /<PersonPicker/);
+  // Owner fields use the shared People & teams picker (type to filter, + New person / + New team).
+  assert.match(src("../mvp/OwnershipCard.tsx"), /<OwnerPicker/);
   assert.match(src("./LeavingDialog.tsx"), /<PersonPicker/);
   assert.match(src("./OwnershipRolesView.tsx"), /<PersonPicker/);
-  assert.match(src("../ownership/OwnershipFields.tsx"), /Type a new name to add them to People/);
+  assert.match(src("../ownership/OwnershipFields.tsx"), /<OwnerPicker/);
+  assert.match(src("./OwnerPicker.tsx"), /New \{row\.kind\}|New \$\{/);
 });
 
 test("Roles are retired from the UI: nav, pages and the role forms are gone", () => {

@@ -41,6 +41,8 @@ export type Editor =
   | "tags"
   | "choices"
   | "owner"
+  /** A person and/or team from People & teams, kept as a name prop plus the picked id beside it. */
+  | "ownerRef"
   | "relation"
   | "costLines"
   | "custom"
@@ -65,6 +67,8 @@ export type FieldDef = {
   showIf?: (o: { properties: Record<string, unknown>; type: string }) => boolean;
   readOnlyReason?: string;
   table?: boolean;
+  /** ownerRef: where the picked id (and kind, for person-or-team) is written, and what can be picked. */
+  ref?: { idKey: string; kindKey?: string; mode: "person" | "team" | "both" };
 };
 
 export type RecordType =
@@ -99,6 +103,9 @@ export const INTERNAL_KEYS = [
   "vendor", // kept beside the supplied_by link; the Vendor field writes both
   "eu_ai_act_risk_class",
   "sign_in", // "own_login" when Signs in with is Own login (no SSO); the field writes it
+  "manual_owner_id", // People & teams pick beside Responsible owner
+  "manual_owner_type",
+  "human_escalation_contact_id", // People pick beside Escalates to
 ] as const;
 
 /** Fixed-options multi-select for properties.holds_data (order = stored order). */
@@ -469,7 +476,7 @@ export const REGISTRY: Record<RecordType, FieldDef[]> = {
     { key: "from", label: "From", section: "basics", editor: "custom", source: { kind: "prop", key: "from" }, required: true },
     { key: "to", label: "To", section: "basics", editor: "custom", source: { kind: "prop", key: "to" }, required: true },
     { key: "mechanism", label: "Mechanism", section: "basics", editor: "select", source: { kind: "prop", key: "mechanism" }, options: byValue(FLOW_MECHANISMS), required: true },
-    { key: "manual_owner", label: "Responsible owner", section: "basics", editor: "text", source: { kind: "prop", key: "manual_owner" }, showIf: flowManual },
+    { key: "manual_owner", label: "Responsible owner", section: "basics", editor: "ownerRef", source: { kind: "prop", key: "manual_owner" }, ref: { idKey: "manual_owner_id", kindKey: "manual_owner_type", mode: "both" }, showIf: flowManual },
     { key: "manual_trigger", label: "Trigger", section: "basics", editor: "select", source: { kind: "prop", key: "manual_trigger" }, options: byValue(FLOW_MANUAL_TRIGGERS), showIf: flowManual },
     { key: "schedule", label: "Schedule", section: "basics", editor: "text", source: { kind: "prop", key: "schedule" }, showIf: flowSchedule },
     { key: "platform", label: "Platform", section: "basics", editor: "text", source: { kind: "prop", key: "platform" }, showIf: flowPlatform },
@@ -612,7 +619,7 @@ export const REGISTRY: Record<RecordType, FieldDef[]> = {
     },
     { key: "acts_as", label: "Acts as", section: "hosting", editor: "custom", source: { kind: "prop", key: "acts_as" } },
     { key: "cost", label: "Annual cost", section: "cost", editor: "costLines", source: { kind: "prop", key: "cost_lines" } },
-    { key: "human_escalation_point", label: "Escalates to (person)", section: "lifecycle", editor: "text", source: { kind: "prop", key: "human_escalation_point" } },
+    { key: "human_escalation_point", label: "Escalates to (person)", section: "lifecycle", editor: "ownerRef", source: { kind: "prop", key: "human_escalation_point" }, ref: { idKey: "human_escalation_contact_id", mode: "person" } },
     descriptionCol,
   ],
   ai_model: [

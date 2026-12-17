@@ -551,6 +551,9 @@ export interface IntegrationFlowProperties {
   to?: FlowEndpointRef;
   mechanism?: FlowMechanism;
   manual_owner?: string;
+  /** People & teams record the manual owner was picked from. */
+  manual_owner_id?: string | null;
+  manual_owner_type?: "person" | "team" | null;
   manual_trigger?: FlowManualTrigger;
   /** Batch / scheduled or file-based flows */
   schedule?: string;

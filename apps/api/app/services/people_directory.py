@@ -62,7 +62,7 @@ async def list_directory(db: AsyncSession, workspace_id: uuid.UUID) -> dict[str,
     extras = await contact_extras_available(db)
     ws = {"ws": workspace_id}
     teams = (await db.execute(text(
-        f"SELECT x.id, x.name, x.description, x.lead_name, x.lead_email, ({_usage_sql('team')}) AS usage"
+        f"SELECT x.id, x.name, x.description, x.lead_name, x.lead_email, x.lead_contact_id, ({_usage_sql('team')}) AS usage"
         " FROM teams x WHERE x.workspace_id = :ws ORDER BY lower(x.name)"), ws)).mappings().all()
     person_cols = "x.phone, x.title, x.notes" if extras else "NULL AS phone, NULL AS title, NULL AS notes"
     people = (await db.execute(text(

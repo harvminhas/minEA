@@ -16,12 +16,13 @@ test("a typed name reuses the existing spelling; new names are kept tidy", () =>
   assert.equal(canonicalOwner("   ", picks), "");
 });
 
-test("setup step 4 and the owner gap editor offer the picks", () => {
+test("setup step 4 offers the picks; the owner gap editor picks from People & teams", () => {
   const setup = readFileSync(new URL("../components/mvp/setup-flow.tsx", import.meta.url), "utf8");
   assert.match(setup, /useOwnerPicks\(apps\.map\(\(app\) => app\.ownerTeam\), apps\.map\(\(app\) => app\.ownerName\)\)/);
   assert.match(setup, /list=\{TEAM_PICKS_ID\}/);
   assert.match(setup, /list=\{PERSON_PICKS_ID\}/);
   assert.match(setup, /canonicalOwner\(app\.ownerTeam/);
   const cards = readFileSync(new URL("../components/add/AddCards.tsx", import.meta.url), "utf8");
-  assert.match(cards, /kind === "owner" \? TEAM_PICKS_ID/);
+  assert.match(cards, /kind === "owner" \? \([\s\S]*?<OwnerPicker\s+mode="team"/);
+  assert.match(cards, /owner_team_id: teamId/);
 });

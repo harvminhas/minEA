@@ -76,6 +76,31 @@ export function seedCreatedContact(qc: QueryClient, org: string, ws: string, con
   if (addContactToLists(qc, contact)) bumpNavCount(qc, "people/contacts", 1);
 }
 
+type TeamList = { items: Team[]; total?: number } | undefined;
+
+/** Put a newly created team into every cached team list for this workspace (sorted by name, like the API). */
+export function addTeamToLists(qc: QueryClient, org: string, ws: string, team: Team) {
+  let added = false;
+  for (const prefix of ["teams", "people-teams"]) {
+    for (const [key, data] of qc.getQueriesData<TeamList>({ queryKey: [prefix, org, ws] })) {
+      if (!data?.items) continue;
+      if (data.items.some((t) => t.id === team.id)) continue;
+      added = true;
+      qc.setQueryData<TeamList>(key, {
+        ...data,
+        items: [...data.items, team].sort(byName),
+        total: (data.total ?? data.items.length) + 1,
+      });
+    }
+  }
+  return added;
+}
+
+/** A team made from a picker: show it everywhere straight away and bump the sidebar count, without refetching. */
+export function seedCreatedTeam(qc: QueryClient, org: string, ws: string, team: Team) {
+  if (addTeamToLists(qc, org, ws, team)) bumpNavCount(qc, "people/teams", 1);
+}
+
 /** Change a sidebar count in the cached nav extras without refetching them (7 GETs). */
 export function bumpNavCount(qc: QueryClient, field: "people/contacts" | "people/teams", delta: number) {
   qc.setQueriesData<Record<string, number> | undefined>({ queryKey: ["model-nav-extras"] }, (old) =>

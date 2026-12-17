@@ -1,12 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useAuth } from "@/lib/auth-context";
-import { peopleApi } from "@/lib/api-client";
-import { useTenancy } from "@/lib/tenancy";
-import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
-import { NameCombobox } from "@/components/ui/NameCombobox";
+import { OwnerPicker } from "@/components/people/OwnerPicker";
 import type { OwnershipValue } from "@/lib/owner-fields";
 
 interface Props {
@@ -20,6 +14,7 @@ interface Props {
   pocLabel?: string;
 }
 
+/** Owner team + point of contact, picked (or added) from People & teams and saved by id. */
 export function OwnershipFields({
   value,
   onChange,
@@ -30,64 +25,6 @@ export function OwnershipFields({
   teamLabel = "Owner (team)",
   pocLabel = "Point of contact (optional)",
 }: Props) {
-  const { getToken } = useAuth();
-  const { orgSlug, workspaceSlug } = useTenancy();
-  const enabled = useAuthQueryEnabled();
-
-  const { data: teamsData } = useQuery({
-    queryKey: ["teams", orgSlug, workspaceSlug],
-    enabled,
-    queryFn: async () => {
-      const token = await getToken();
-      return peopleApi.listTeams(orgSlug, workspaceSlug, token!);
-    },
-  });
-
-  const { data: contactsData } = useQuery({
-    queryKey: ["people-contacts", orgSlug, workspaceSlug, value.ownerTeamId],
-    enabled,
-    queryFn: async () => {
-      const token = await getToken();
-      return peopleApi.listContacts(
-        orgSlug,
-        workspaceSlug,
-        token!,
-        value.ownerTeamId || undefined
-      );
-    },
-  });
-
-  const teams = teamsData?.items ?? [];
-  const teamOptions = useMemo(
-    () => teams.map((team) => ({ id: team.id, label: team.name })),
-    [teams]
-  );
-  const contactOptions = useMemo(
-    () => (contactsData?.items ?? []).map((c) => ({ id: c.id, label: c.name })),
-    [contactsData]
-  );
-
-  function handleTeamChange(name: string, option?: { id: string; label: string }) {
-    const previousTeamKey = value.ownerTeamId || value.ownerTeamName.trim().toLowerCase();
-    const nextTeamKey = option?.id ?? name.trim().toLowerCase();
-    const teamChanged = previousTeamKey !== nextTeamKey;
-
-    onChange({
-      ...value,
-      ownerTeamName: name,
-      ownerTeamId: option?.id ?? "",
-      ...(teamChanged && !keepContactOnTeamChange ? { pointOfContactId: "", pointOfContactName: "" } : {}),
-    });
-  }
-
-  function handlePocChange(name: string, option?: { id: string; label: string }) {
-    onChange({
-      ...value,
-      pointOfContactName: name,
-      pointOfContactId: option?.id ?? "",
-    });
-  }
-
   return (
     <div className={`space-y-3 ${className}`}>
       <div>
@@ -95,13 +32,22 @@ export function OwnershipFields({
           {teamLabel}
           {required && <span className="text-red-500"> *</span>}
         </label>
-        <NameCombobox
-          value={value.ownerTeamName}
-          onChange={handleTeamChange}
-          options={teamOptions}
-          placeholder="Select or type a team…"
-          required={required}
-          hint="From People & teams. Type a new name to create the team on save."
+        <OwnerPicker
+          mode="team"
+          label={teamLabel}
+          value={value.ownerTeamId ? { kind: "team", id: value.ownerTeamId, name: value.ownerTeamName } : null}
+          legacyName={value.ownerTeamId ? null : value.ownerTeamName}
+          noneLabel={required ? undefined : "No team"}
+          onPick={(pick) => {
+            const nextId = pick?.id ?? "";
+            const teamChanged = nextId !== value.ownerTeamId;
+            onChange({
+              ...value,
+              ownerTeamId: nextId,
+              ownerTeamName: pick?.name ?? "",
+              ...(teamChanged && !keepContactOnTeamChange ? { pointOfContactId: "", pointOfContactName: "" } : {}),
+            });
+          }}
         />
       </div>
 
@@ -110,13 +56,13 @@ export function OwnershipFields({
           {pocLabel}
           {pocRequired && <span className="text-red-500"> *</span>}
         </label>
-        <NameCombobox
-          value={value.pointOfContactName}
-          onChange={handlePocChange}
-          options={contactOptions}
-          placeholder="Select or type a person…"
-          required={pocRequired}
-          hint="From People & teams. Type a new name to add them to People on save."
+        <OwnerPicker
+          mode="person"
+          label={pocLabel}
+          value={value.pointOfContactId ? { kind: "person", id: value.pointOfContactId, name: value.pointOfContactName } : null}
+          legacyName={value.pointOfContactId ? null : value.pointOfContactName}
+          noneLabel={pocRequired ? undefined : "No person"}
+          onPick={(pick) => onChange({ ...value, pointOfContactId: pick?.id ?? "", pointOfContactName: pick?.name ?? "" })}
         />
       </div>
     </div>

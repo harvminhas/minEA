@@ -467,7 +467,7 @@ export const addApi = {
 };
 
 export type DirectoryKind = "team" | "person" | "role";
-export type DirectoryRow = { id: string; name: string; usage: number; description?: string | null; lead_name?: string | null; lead_email?: string | null; email?: string | null; phone?: string | null; title?: string | null; notes?: string | null; team_id?: string | null; team_name?: string | null; role_kind?: string | null };
+export type DirectoryRow = { id: string; name: string; usage: number; description?: string | null; lead_name?: string | null; lead_email?: string | null; lead_contact_id?: string | null; email?: string | null; phone?: string | null; title?: string | null; notes?: string | null; team_id?: string | null; team_name?: string | null; role_kind?: string | null };
 export type PeopleDirectory = { teams: DirectoryRow[]; people: DirectoryRow[]; roles: DirectoryRow[]; contactExtras: boolean; duplicates: Record<DirectoryKind, string[][]> };
 
 export const peopleDirectoryApi = {

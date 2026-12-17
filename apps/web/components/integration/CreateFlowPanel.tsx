@@ -54,6 +54,8 @@ export function CreateFlowPanel({
           to: initialTo,
           mechanism: "manual",
           manualOwner: "",
+          manualOwnerId: "",
+          manualOwnerKind: "",
           manualTrigger: "per_transaction",
           schedule: "",
           platform: "",

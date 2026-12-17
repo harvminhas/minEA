@@ -4,9 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { peopleDirectoryApi, workspacesApi, type DirectoryKind, type DirectoryRow, type PeopleDirectory } from "@/lib/api-client";
+import { peopleApi, peopleDirectoryApi, workspacesApi, type DirectoryKind, type DirectoryRow, type PeopleDirectory } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { usePermissions } from "@/lib/use-permissions";
+import { OwnerPicker, type OwnerPick } from "@/components/people/OwnerPicker";
 
 const TABS: { kind: DirectoryKind; label: string; key: keyof Pick<PeopleDirectory, "teams" | "people" | "roles"> }[] = [
   { kind: "team", label: "Teams", key: "teams" },
@@ -154,16 +155,28 @@ export function PeopleTeamsPage() {
           row={editing}
           kind={tab}
           extras={directory.data?.contactExtras ?? false}
+          orgSlug={orgSlug}
+          workspace={workspace}
           onCancel={() => setEditing(null)}
-          onSave={(body) => void act(`${body.name ?? editing.name} saved`, (token) => peopleDirectoryApi.edit(orgSlug, workspace, tab, editing.id, body, token)).then(() => setEditing(null))}
+          onSave={(body, lead) =>
+            void act(`${body.name ?? editing.name} saved`, async (token) => {
+              await peopleDirectoryApi.edit(orgSlug, workspace, tab, editing.id, body, token);
+              // The lead is a person from People, saved by id (name and email follow it).
+              if (tab === "team" && lead !== undefined) {
+                await peopleApi.updateTeam(orgSlug, workspace, editing.id, { lead_contact_id: lead?.id ?? null }, token);
+              }
+            }).then(() => setEditing(null))
+          }
         />
       )}
     </main>
   );
 }
 
-function EditDialog({ row, kind, extras, onCancel, onSave }: { row: DirectoryRow; kind: DirectoryKind; extras: boolean; onCancel: () => void; onSave: (body: Record<string, string>) => void }) {
-  const fields = DIRECTORY_FIELDS[kind].filter((field) => extras || !field.needsExtras);
+function EditDialog({ row, kind, extras, orgSlug, workspace, onCancel, onSave }: { row: DirectoryRow; kind: DirectoryKind; extras: boolean; orgSlug: string; workspace: string; onCancel: () => void; onSave: (body: Record<string, string>, lead: OwnerPick | null | undefined) => void }) {
+  // A team's lead is picked from People (below), not typed.
+  const fields = DIRECTORY_FIELDS[kind].filter((field) => (extras || !field.needsExtras) && !(kind === "team" && (field.key === "lead_name" || field.key === "lead_email")));
+  const [lead, setLead] = useState<OwnerPick | null | undefined>(undefined);
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries([["name", row.name], ...fields.map((field) => [field.key, String(row[field.key] ?? "")])]));
   return (
     <div className="mt-4 rounded-2xl border border-[#c9c3ff] bg-[#faf9ff] p-4" data-testid="people-edit">
@@ -174,10 +187,25 @@ function EditDialog({ row, kind, extras, onCancel, onSave }: { row: DirectoryRow
             <input value={values[field.key] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))} className="mt-1 w-full rounded-lg border border-[#e6e8ee] px-2 py-1.5 text-[13px] text-[#1c2230]" />
           </label>
         ))}
+        {kind === "team" && (
+          <label className="block text-[12px] text-[#6b7289]">Lead
+            <OwnerPicker
+              mode="person"
+              label="Lead"
+              noneLabel="No lead"
+              orgSlug={orgSlug}
+              workspaceSlug={workspace}
+              className="mt-1"
+              value={lead !== undefined ? lead : row.lead_contact_id ? { kind: "person", id: row.lead_contact_id, name: row.lead_name } : null}
+              legacyName={lead === undefined && !row.lead_contact_id ? row.lead_name : null}
+              onPick={setLead}
+            />
+          </label>
+        )}
       </div>
       {!extras && kind === "person" && <p className="mt-2 text-[12px] text-[#6b7289]">Phone, title and notes appear once migration 050 is applied.</p>}
       <div className="mt-3 flex gap-2">
-        <button type="button" className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white" onClick={() => onSave(values)}>Save</button>
+        <button type="button" className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white" onClick={() => onSave(values, lead)}>Save</button>
         <button type="button" className="text-[13px] text-[#6b7289]" onClick={onCancel}>Cancel</button>
       </div>
     </div>

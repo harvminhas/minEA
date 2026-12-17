@@ -12,7 +12,7 @@ import { countedTypes, limitOffer, limitState, objectLimitFromError, pendingAppC
 import { normalizeTerm } from "@/lib/setup/match-tools";
 import { LimitPanel, RoomHint } from "@/components/add/LimitPanel";
 import { refreshLiveCatalog } from "@/lib/catalog/live-catalog";
-import { OwnerDatalists, TEAM_PICKS_ID, useOwnerPicks } from "@/components/ownership/OwnerPicks";
+import { OwnerPicker } from "@/components/people/OwnerPicker";
 import { useAuth } from "@/lib/auth-context";
 import { readCostLines } from "@/lib/cost/math";
 import { annualCost } from "@/lib/cost/service";
@@ -99,13 +99,7 @@ function dependents(id: string, relationships: Relationship[], objects: MinEAObj
     .filter(Boolean);
 }
 
-/** Teams already in the workspace, offered while typing an owner (typing a new one still works). */
-function TeamPickList() {
-  const picks = useOwnerPicks();
-  return <OwnerDatalists teams={picks.teams} people={picks.people} />;
-}
-
-function GapFieldEditor({ label, kind, onSave }: { label: string; kind: GapField; onSave: (value: string) => void }) {
+function GapFieldEditor({ label, kind, onSave }: { label: string; kind: GapField; onSave: (value: string, teamId?: string) => void }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   if (!open) {
@@ -116,11 +110,27 @@ function GapFieldEditor({ label, kind, onSave }: { label: string; kind: GapField
     );
   }
   return (
+    kind === "owner" ? (
+      // Owner team from People & teams (pick or + New team), linked by id.
+      <OwnerPicker
+        mode="team"
+        label={label}
+        autoFocus
+        defaultOpen
+        compact
+        className="w-[220px]"
+        onDismiss={() => setOpen(false)}
+        onPick={(pick) => {
+          if (pick) onSave(pick.name, pick.id);
+          setOpen(false);
+        }}
+      />
+    ) : (
     <form className="flex gap-1" onSubmit={(event) => { event.preventDefault(); if (value.trim()) onSave(value.trim()); setOpen(false); }}>
-      {kind === "owner" && <TeamPickList />}
-      <input autoFocus type={kind === "renewal" ? "date" : "text"} list={kind === "owner" ? TEAM_PICKS_ID : undefined} autoComplete={kind === "owner" ? "off" : undefined} value={value} onChange={(event) => setValue(event.target.value)} className="h-7 rounded-lg border border-[#e6e8ee] px-2 text-[12px]" />
+      <input autoFocus type={kind === "renewal" ? "date" : "text"} value={value} onChange={(event) => setValue(event.target.value)} className="h-7 rounded-lg border border-[#e6e8ee] px-2 text-[12px]" />
       <button type="submit" className="rounded-lg bg-[#5b4ce6] px-2 text-[12px] font-semibold text-white">Save</button>
     </form>
+    )
   );
 }
 
@@ -139,7 +149,7 @@ export function RecordCard({
   objects: MinEAObject[];
   basePath: string;
   onAskNew: () => void;
-  onFillGap: (field: GapField, value: string) => void;
+  onFillGap: (field: GapField, value: string, teamId?: string) => void;
 }) {
   const props = object?.properties ?? {};
   const vendor = typeof props.vendor === "string" ? props.vendor : "";
@@ -168,7 +178,7 @@ export function RecordCard({
         <div><dt className="text-[#6b7289]">Depends on it</dt><dd>{names.length === 0 ? "—" : `${names.length} ${names.length === 1 ? "app" : "apps"}`}<span className="block text-[12px] text-[#6b7289]">{names.join(", ")}</span></dd></div>
       </dl>
       <div className="mt-3 text-[13px]">
-        {gap ? <GapFieldEditor label={gap.label} kind={gap.field} onSave={(value) => onFillGap(gap.field, value)} /> : <p className="text-[#047857]">Nothing missing{noticeDays > 0 && renewalRaw ? ` · notice by ${noticeDeadline(renewalRaw, noticeDays)}` : ""}</p>}
+        {gap ? <GapFieldEditor label={gap.label} kind={gap.field} onSave={(value, teamId) => onFillGap(gap.field, value, teamId)} /> : <p className="text-[#047857]">Nothing missing{noticeDays > 0 && renewalRaw ? ` · notice by ${noticeDeadline(renewalRaw, noticeDays)}` : ""}</p>}
       </div>
       <div className="mt-3 flex gap-3 text-[13px]">
         {object && <Link className="font-medium text-[#3f35b5]" href={modelItemPath(basePath, sectionFor(object.type), object.id)}>Open</Link>}
@@ -328,7 +338,7 @@ export function AddCard({ row, index, dim, motion, onRemove, onChange, pendingTe
   );
 }
 
-export function AlreadyLine({ row, object, onFillGap, basePath }: { row: AddRow; object: MinEAObject | undefined; onFillGap: (field: GapField, value: string) => void; basePath: string }) {
+export function AlreadyLine({ row, object, onFillGap, basePath }: { row: AddRow; object: MinEAObject | undefined; onFillGap: (field: GapField, value: string, teamId?: string) => void; basePath: string }) {
   const props = object?.properties ?? {};
   const owner = [object?.owner_team_name, object?.point_of_contact_name].filter(Boolean).join(" · ") || object?.owner || row.existing?.owner || "";
   const renewal = typeof props.contract_renewal === "string" ? props.contract_renewal : row.existing?.renewal || "";
@@ -341,7 +351,7 @@ export function AlreadyLine({ row, object, onFillGap, basePath }: { row: AddRow;
       <ItemLogo name={row.name} size={24} />
       <span>{row.name} is already in your map</span>
       <span className="text-[#6b7289]">{[row.existing?.category, cost].filter(Boolean).join(" · ")}</span>
-      {gap && <GapFieldEditor label={gap.label} kind={gap.field} onSave={(value) => onFillGap(gap.field, value)} />}
+      {gap && <GapFieldEditor label={gap.label} kind={gap.field} onSave={(value, teamId) => onFillGap(gap.field, value, teamId)} />}
       {object && <Link className="ml-auto font-medium text-[#3f35b5]" href={modelItemPath(basePath, sectionFor(object.type), object.id)}>Open</Link>}
     </div>
   );
@@ -403,7 +413,7 @@ export function AddResult({
   onRemove: (key: string) => void;
   onChange: (key: string, patch: Partial<AddRow>) => void;
   onAddAsNew: (key: string) => void;
-  onFillGap: (id: string, field: GapField, value: string) => void;
+  onFillGap: (id: string, field: GapField, value: string, teamId?: string) => void;
   onSave: () => void;
   onUndo: () => void;
   onCancel: () => void;
@@ -435,7 +445,7 @@ export function AddResult({
                   objects={objects}
                   basePath={basePath}
                   onAskNew={() => onAddAsNew(row.key)}
-                  onFillGap={(field, value) => row.existing && onFillGap(row.existing.id, field, value)}
+                  onFillGap={(field, value, teamId) => row.existing && onFillGap(row.existing.id, field, value, teamId)}
                 />
               ))}
             </div>
@@ -453,7 +463,7 @@ export function AddResult({
               {view.alreadyLines.length > 0 && (
                 <div className="mt-3 space-y-2">
                   {view.alreadyLines.map((row) => (
-                    <AlreadyLine key={row.key} row={row} object={row.existing ? byId.get(row.existing.id) : undefined} basePath={basePath} onFillGap={(field, value) => row.existing && onFillGap(row.existing.id, field, value)} />
+                    <AlreadyLine key={row.key} row={row} object={row.existing ? byId.get(row.existing.id) : undefined} basePath={basePath} onFillGap={(field, value, teamId) => row.existing && onFillGap(row.existing.id, field, value, teamId)} />
                   ))}
                 </div>
               )}
@@ -816,12 +826,14 @@ export function AskAdd({
     setSnapshot(undone);
   };
 
-  const fillGap = async (id: string, field: GapField, value: string) => {
+  const fillGap = async (id: string, field: GapField, value: string, teamId?: string) => {
     if (!orgSlug || !workspaceSlug) return;
     const token = await getToken();
     if (!token) return;
     const body = field === "owner"
-      ? { owner: value, owner_team_name: value }
+      ? teamId
+        ? { owner_team_id: teamId, owner_team_name: value }
+        : { owner: value, owner_team_name: value }
       : { properties: field === "renewal" ? { contract_renewal: value } : { criticality: value } };
     const object = await objectsApi.update(orgSlug, workspaceSlug, id, body, token);
     applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object });
@@ -848,7 +860,7 @@ export function AskAdd({
       }}
       onChange={patch}
       onAddAsNew={(key) => patch(key, { existing: null, status: "custom", tool: null, choice: "unknown", name: rows.find((row) => row.key === key)?.input || "" })}
-      onFillGap={(id, field, value) => { void fillGap(id, field, value); }}
+      onFillGap={(id, field, value, teamId) => { void fillGap(id, field, value, teamId); }}
       onSave={() => { void save(); }}
       limit={limit}
       limitAction={limitAction}

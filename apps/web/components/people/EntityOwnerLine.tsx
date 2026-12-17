@@ -9,8 +9,7 @@ import { peopleApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { accountabilityEntityKindOf } from "@/lib/people-utils";
 import { isOwnerAccountability, ownerLineLabel, resolveEntityOwners, type EntityOwnerRef } from "@/lib/entity-owner";
-import { PersonPicker, type PersonChoice } from "@/components/people/PersonPicker";
-import { useResolvePerson } from "@/components/people/usePeople";
+import { OwnerPicker } from "@/components/people/OwnerPicker";
 import { cn } from "@/lib/utils";
 
 async function addOwnerAccountability(
@@ -52,7 +51,6 @@ export function EntityOwnerLine({
   const queryClient = useQueryClient();
   const enabled = useAuthQueryEnabled(orgSlug, workspaceSlug, objectId);
   const entityKind = accountabilityEntityKindOf(objectType) ?? objectType;
-  const resolvePerson = useResolvePerson();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,24 +75,6 @@ export function EntityOwnerLine({
       const token = await getToken();
       if (!token || !orgSlug || !workspaceSlug) return { items: [] as EntityAccountability[] };
       return peopleApi.listEntityAccountabilities(orgSlug, workspaceSlug, "object", objectId, token);
-    },
-  });
-  const peopleQuery = useQuery({
-    queryKey: ["people-contacts", orgSlug, workspaceSlug],
-    enabled: enabled && open,
-    queryFn: async () => {
-      const token = await getToken();
-      if (!token || !orgSlug || !workspaceSlug) return { items: [] };
-      return peopleApi.listContacts(orgSlug, workspaceSlug, token);
-    },
-  });
-  const teamsQuery = useQuery({
-    queryKey: ["people-teams", orgSlug, workspaceSlug],
-    enabled: enabled && open,
-    queryFn: async () => {
-      const token = await getToken();
-      if (!token || !orgSlug || !workspaceSlug) return { items: [] };
-      return peopleApi.listTeams(orgSlug, workspaceSlug, token);
     },
   });
 
@@ -151,7 +131,7 @@ export function EntityOwnerLine({
         const hit = data?.items?.find((c) => c.id === subject.id);
         if (hit) return hit.name;
       }
-      return peopleQuery.data?.items.find((c) => c.id === subject.id)?.name ?? "Owner";
+      return "Owner";
     }
     for (const prefix of ["people-teams", "teams"]) {
       for (const [, data] of queryClient.getQueriesData<{ items: Team[] } | undefined>({ queryKey: [prefix] })) {
@@ -187,18 +167,6 @@ export function EntityOwnerLine({
       );
     }, optimistic);
     setOpen(false);
-  };
-
-  const onPickPerson = async (choice: PersonChoice) => {
-    if ("contactId" in choice && choice.contactId === null) return;
-    const id = await resolvePerson(choice);
-    if (!id) return;
-    await replaceWith({ type: "contact", id });
-  };
-
-  const onPickTeam = async (teamId: string) => {
-    if (!teamId) return;
-    await replaceWith({ type: "team", id: teamId });
   };
 
   const onRemove = async (owner: EntityOwnerRef) => {
@@ -253,34 +221,16 @@ export function EntityOwnerLine({
               ))}
             </ul>
           ) : null}
-          <PersonPicker
-            people={peopleQuery.data?.items ?? []}
-            onPick={(choice) => void onPickPerson(choice)}
-            label="Owner"
-            placeholder="Assign a person…"
+          <OwnerPicker
+            mode="both"
+            label="Assign owner"
+            placeholder="Type to find or add a person or team…"
             disabled={busy}
+            autoFocus
+            onPick={(pick) => {
+              if (pick) void replaceWith({ type: pick.kind === "team" ? "team" : "contact", id: pick.id });
+            }}
           />
-          <label className="mt-2 block text-[11px] font-semibold tracking-[0.08em] text-[#8b90a0]">
-            OR A TEAM
-            <select
-              className="mt-1 w-full rounded-md border border-[#e6e8ee] bg-white px-2 py-1.5 text-[13px] text-[#1c2230] outline-none focus:border-[#c9c3f7]"
-              defaultValue=""
-              disabled={busy}
-              aria-label="Assign owner team"
-              onChange={(event) => {
-                const id = event.target.value;
-                event.target.value = "";
-                if (id) void onPickTeam(id);
-              }}
-            >
-              <option value="">Assign a team…</option>
-              {(teamsQuery.data?.items ?? []).map((team) => (
-                <option key={team.id} value={team.id}>
-                  {team.name}
-                </option>
-              ))}
-            </select>
-          </label>
           {error ? <p className="mt-2 text-[12px] text-red-600">{error}</p> : null}
         </div>
       ) : null}

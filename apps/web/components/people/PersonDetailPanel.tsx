@@ -11,6 +11,7 @@ import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { BulkAssignDialog, useOwnershipData, useOwnershipWrite } from "@/components/mvp/OwnersPage";
 import { InlineText } from "@/components/people/InlineText";
 import { LeavingDialog } from "@/components/people/LeavingDialog";
+import { OwnerPicker } from "@/components/people/OwnerPicker";
 import { useRefreshPeople } from "@/components/people/usePeople";
 import { ROLE_CHIP, groupByType, roleLabel } from "@/lib/ownership";
 import { personOwns, teamsLedBy, teamsOf, type PersonOwnedRow } from "@/lib/people";
@@ -63,7 +64,6 @@ export function PersonDetailPanel({ contactId, onClose }: { contactId: string; o
   const [assigning, setAssigning] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [addingTeam, setAddingTeam] = useState(false);
-  const [newTeam, setNewTeam] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const { data: person, isLoading } = useQuery({
@@ -85,7 +85,6 @@ export function PersonDetailPanel({ contactId, onClose }: { contactId: string; o
   const teams = person ? teamsOf(person) : [];
   const led = teamsLedBy(data.teams, contactId);
   const first = person?.name.split(" ")[0] ?? "";
-  const joinable = data.teams.filter((t) => !teams.some((m) => m.id === t.id));
 
   return (
     <>
@@ -131,46 +130,20 @@ export function PersonDetailPanel({ contactId, onClose }: { contactId: string; o
                 ))}
                 {addingTeam ? (
                   <span className="inline-flex items-center gap-1.5">
-                    <select
-                      aria-label="Add to team"
+                    <OwnerPicker
+                      mode="team"
+                      label="Add to team"
+                      placeholder="Type to find or add a team…"
                       autoFocus
-                      defaultValue=""
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        const teamId = e.target.value;
-                        call.mutate((tok) => peopleApi.addTeamMember(orgSlug, workspaceSlug, teamId, { contact_id: contactId }, tok));
+                      defaultOpen
+                      excludeIds={teams.map((t) => t.id)}
+                      className="w-[240px]"
+                      onPick={(pick) => {
+                        if (!pick) return;
+                        call.mutate((tok) => peopleApi.addTeamMember(orgSlug, workspaceSlug, pick.id, { contact_id: contactId }, tok));
                         setAddingTeam(false);
                       }}
-                      className="rounded-md border border-[#e6e8ee] px-2 py-1 text-[13px]"
-                    >
-                      <option value="">Pick a team…</option>
-                      {joinable.map((t) => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
-                      ))}
-                    </select>
-                    <input
-                      aria-label="New team"
-                      value={newTeam}
-                      onChange={(e) => setNewTeam(e.target.value)}
-                      placeholder="or new team…"
-                      className="w-[140px] rounded-md border border-[#e6e8ee] px-2 py-1 text-[13px]"
                     />
-                    <button
-                      type="button"
-                      disabled={!newTeam.trim()}
-                      onClick={() => {
-                        const name = newTeam.trim();
-                        call.mutate(async (tok) => {
-                          const team = await peopleApi.createTeam(orgSlug, workspaceSlug, { name }, tok);
-                          return peopleApi.addTeamMember(orgSlug, workspaceSlug, team.id, { contact_id: contactId }, tok);
-                        });
-                        setNewTeam("");
-                        setAddingTeam(false);
-                      }}
-                      className="rounded-md bg-[#5b4ce6] px-2.5 py-1 text-white disabled:opacity-40"
-                    >
-                      Add
-                    </button>
                     <button type="button" onClick={() => setAddingTeam(false)} className="text-[#8b90a0]">Cancel</button>
                   </span>
                 ) : (

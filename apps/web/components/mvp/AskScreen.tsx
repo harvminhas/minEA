@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Fragment, useEffect, useMemo, useState, useRef, type ReactNode } from "react";
+import { OwnerPicker, type OwnerPick } from "@/components/people/OwnerPicker";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -969,16 +970,20 @@ function FixActions({
 }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState<string | null>(null);
-  const [otherOwner, setOtherOwner] = useState("");
   const [saving, setSaving] = useState(false);
 
-  async function write(action: AskFixAction, value: string) {
+  async function write(action: AskFixAction, value: string, team?: OwnerPick) {
     if (!orgSlug || !workspaceSlug || saving) return;
     setSaving(true);
     try {
       const token = await getToken();
       if (!token) return;
-      const body = action.field === "criticality" ? { properties: { criticality: value } } : { owner: value };
+      const body =
+        action.field === "criticality"
+          ? { properties: { criticality: value } }
+          : team
+            ? { owner_team_id: team.id, owner_team_name: team.name }
+            : { owner: value };
       const saved = await objectsApi.update(orgSlug, workspaceSlug, action.recordId, body, token);
       applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: saved });
       onSaved(action.field === "criticality" ? `Criticality set to ${labelFor(value)}` : `Owner set to ${value}`);
@@ -1014,18 +1019,17 @@ function FixActions({
               </button>
             ))}
             {open === key && action.field === "owner" && (
-              <form
-                className="flex items-center gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (otherOwner.trim()) write(action, otherOwner.trim());
+              <OwnerPicker
+                mode="team"
+                label="Owner"
+                placeholder="Type to find or add a team…"
+                autoFocus
+                disabled={saving}
+                className="w-[260px]"
+                onPick={(pick) => {
+                  if (pick) void write(action, pick.name, pick);
                 }}
-              >
-                <input value={otherOwner} onChange={(event) => setOtherOwner(event.target.value)} placeholder="Owner" className="rounded-lg border border-[#e6e8ee] px-2 py-1 text-[13px]" />
-                <button type="submit" disabled={saving || !otherOwner.trim()} className="rounded-lg border border-[#e6e8ee] px-3 py-1.5 text-[13px]">
-                  Save
-                </button>
-              </form>
+              />
             )}
           </div>
         );

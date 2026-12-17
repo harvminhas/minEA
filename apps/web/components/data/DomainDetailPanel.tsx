@@ -31,6 +31,7 @@ import {
   countUnassignedStores,
 } from "@/lib/data-domain-assignment";
 import type { MinEAObject } from "@minea/types";
+import { OwnerPicker, usePeopleTeams, type OwnerPick } from "@/components/people/OwnerPicker";
 
 interface Props {
   domainId: string;
@@ -71,9 +72,15 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   const enabled = useAuthQueryEnabled(domainId);
 
   const [activeTab, setActiveTab] = useState<ObjectDrawerTabId>("details");
-  const [owningTeam, setOwningTeam] = useState("");
-  const [stewardName, setStewardName] = useState("");
+  // Owning team and steward are picked from People & teams (by id); older text shows until replaced.
+  const [owningTeam, setOwningTeam] = useState<OwnerPick | null>(null);
+  const [legacyTeam, setLegacyTeam] = useState("");
+  const [teamTouched, setTeamTouched] = useState(false);
+  const [steward, setSteward] = useState<OwnerPick | null>(null);
+  const [legacySteward, setLegacySteward] = useState("");
   const [stewardEmail, setStewardEmail] = useState("");
+  const [stewardTouched, setStewardTouched] = useState(false);
+  const peopleTeams = usePeopleTeams();
   const [classification, setClassification] = useState("");
   const [description, setDescription] = useState("");
   const [showRelForm, setShowRelForm] = useState(false);
@@ -158,12 +165,23 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
 
   useEffect(() => {
     if (!domain) return;
-    setOwningTeam(domain.owning_team ?? "");
-    setStewardName(domain.steward_name ?? "");
+    const teamId = centerObject?.owner_team_id ?? null;
+    const teamName = domain.owning_team ?? centerObject?.owner_team_name ?? "";
+    setOwningTeam(teamId ? { kind: "team", id: teamId, name: teamName } : null);
+    setLegacyTeam(teamId ? "" : teamName);
+    setTeamTouched(false);
+    const stewardId = (centerObject?.properties as Record<string, unknown> | undefined)?.steward_contact_id;
+    setSteward(typeof stewardId === "string" && stewardId ? { kind: "person", id: stewardId, name: domain.steward_name ?? "" } : null);
+    setLegacySteward(typeof stewardId === "string" && stewardId ? "" : domain.steward_name ?? "");
     setStewardEmail(domain.steward_email ?? "");
+    setStewardTouched(false);
     setClassification(domain.classification ?? "");
     setDescription(domain.description ?? "");
-  }, [domain]);
+  }, [domain, centerObject]);
+
+  const owningTeamLabel = owningTeam
+    ? peopleTeams.teams.find((t) => t.id === owningTeam.id)?.name ?? owningTeam.name
+    : legacyTeam;
 
   const refreshDomain = () => {
     queryClient.invalidateQueries({ queryKey: ["data-domain", orgSlug, workspaceSlug, domainId] });
@@ -175,13 +193,23 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   const saveMutation = useMutation({
     mutationFn: async () => {
       const token = await getToken();
-      return dataApi.updateDomain(orgSlug, workspaceSlug, domainId, {
-        owning_team: owningTeam || null,
-        steward_name: stewardName || null,
-        steward_email: stewardEmail || null,
+      const person = steward ? peopleTeams.people.find((c) => c.id === steward.id) : undefined;
+      const saved = await dataApi.updateDomain(orgSlug, workspaceSlug, domainId, {
+        // "" clears (null means "leave as is" on this endpoint).
+        owning_team: owningTeam ? owningTeamLabel : teamTouched ? "" : legacyTeam || null,
+        steward_name: steward ? person?.name ?? steward.name : stewardTouched ? "" : legacySteward || null,
+        steward_email: stewardTouched ? person?.email ?? "" : stewardEmail || null,
         classification: classification || null,
         description: description || null,
       }, token!);
+      // Link the picks by id: the team owns the domain in People & teams; the steward is kept as a contact id.
+      if (teamTouched || stewardTouched) {
+        await objectsApi.update(orgSlug, workspaceSlug, domainId, {
+          ...(teamTouched ? { owner_team_id: owningTeam?.id ?? null, owner_team_name: owningTeam?.name ?? null } : {}),
+          ...(stewardTouched ? { properties: { steward_contact_id: steward?.id ?? null } } : {}),
+        }, token!);
+      }
+      return saved;
     },
     onSuccess: () => {
       refreshDomain();
@@ -266,7 +294,7 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
                 <div className="min-w-0">
                   <h2 className="font-semibold text-gray-900 truncate">{domain.name}</h2>
                   <p className="text-sm text-gray-400 truncate">
-                    Data domain · Owner: {owningTeam || "Unassigned"}
+                    Data domain · Owner: {owningTeamLabel || "Unassigned"}
                   </p>
                 </div>
               </div>
@@ -308,32 +336,33 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
             />
 
             <DetailSection title="Owning team">
-              <input
-                value={owningTeam}
-                onChange={(e) => setOwningTeam(e.target.value)}
-                placeholder="Finance team"
+              <OwnerPicker
+                mode="team"
+                label="Owning team"
+                noneLabel="No team"
                 disabled={!canEdit}
-                className="w-full rounded-md border border-gray-200 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-300 disabled:bg-gray-50"
+                value={owningTeam}
+                legacyName={owningTeam ? null : legacyTeam}
+                onPick={(pick) => {
+                  setOwningTeam(pick);
+                  setTeamTouched(true);
+                }}
               />
             </DetailSection>
 
             <DetailSection title="Data steward">
-              <div className="rounded-md border border-gray-200 overflow-hidden">
-                <input
-                  value={stewardName}
-                  onChange={(e) => setStewardName(e.target.value)}
-                  placeholder="Name"
-                  disabled={!canEdit}
-                  className="w-full px-3 py-2.5 text-sm border-b border-gray-100 focus:outline-none focus:bg-gray-50 disabled:bg-gray-50"
-                />
-                <input
-                  value={stewardEmail}
-                  onChange={(e) => setStewardEmail(e.target.value)}
-                  placeholder="Email"
-                  disabled={!canEdit}
-                  className="w-full px-3 py-2.5 text-sm text-gray-500 focus:outline-none focus:bg-gray-50 disabled:bg-gray-50"
-                />
-              </div>
+              <OwnerPicker
+                mode="person"
+                label="Data steward"
+                noneLabel="No steward"
+                disabled={!canEdit}
+                value={steward}
+                legacyName={steward ? null : legacySteward}
+                onPick={(pick) => {
+                  setSteward(pick);
+                  setStewardTouched(true);
+                }}
+              />
             </DetailSection>
 
             <DetailSection title="Classification">
