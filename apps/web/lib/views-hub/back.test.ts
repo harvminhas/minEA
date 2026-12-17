@@ -11,7 +11,8 @@ test("hub report links carry from=views; the flag is read back", () => {
   assert.equal(cameFromViews(new URLSearchParams("from=views")), true);
   assert.equal(cameFromViews(new URLSearchParams("")), false);
   assert.equal(cameFromViews(null), false);
-  assert.match(src("components/views/ViewsHub.tsx"), /withFromViews\(reportPath\(basePath, open\.reportId\)\)/);
+  assert.match(src("lib/views-hub/routes.ts"), /fromViews \? withFromViews\(reportPath\(basePath, open\.reportId\)\)/);
+  assert.match(src("components/views/ViewsHub.tsx"), /hubCardHref\(basePath, card\.open\)/);
 });
 
 test("/views/impact: Back to Views always, and no Estate map link to the old view", () => {

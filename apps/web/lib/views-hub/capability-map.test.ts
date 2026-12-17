@@ -79,8 +79,9 @@ test("Views hub has a Capability map card that opens the executive map", () => {
   assert.equal(empty.tone, "empty");
   assert.deepEqual(empty.open, { kind: "model", section: "capabilities", label: "Build the map" });
 
-  const hub = src("components/views/ViewsHub.tsx");
-  assert.match(hub, /if \(open\.kind === "capmap"\) return executiveMapPath\(basePath\);/);
+  const routes = src("lib/views-hub/routes.ts");
+  assert.match(routes, /if \(open\.kind === "capmap"\) return executiveMapPath\(basePath\);/);
+  assert.match(src("components/views/ViewsHub.tsx"), /hubCardHref\(basePath, card\.open\)/);
 });
 
 test("Model › Capabilities: no Executive/Architect toggle, Map/List follows the URL, Executive view link", () => {

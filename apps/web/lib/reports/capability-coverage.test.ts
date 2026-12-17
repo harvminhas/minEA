@@ -86,14 +86,12 @@ test("the report is registered under Risk & resilience and aging stays in the ca
   assert.equal(aging?.category, "risk");
 });
 
-test("Ask home popular reports swap Aging for Capability coverage, without a one-off outline", () => {
-  const ask = readFileSync(new URL("../../components/mvp/AskScreen.tsx", import.meta.url), "utf8");
-  assert.match(ask, /title="Capability coverage"/);
-  assert.match(ask, /capability-coverage/);
-  assert.doesNotMatch(
-    ask,
-    /title="Aging infrastructure"/,
-  );
+test("Ask home Favorites show capability coverage (Capability map by default), without a one-off outline", () => {
+  const data = readFileSync(new URL("../home-favorites-data.ts", import.meta.url), "utf8");
+  assert.match(data, /key === "view:capmap" \|\| key === "report:capability-coverage"/);
+  assert.match(data, /capabilityCoverage\(objects, relationships, rows\)/);
+  const favorites = readFileSync(new URL("../home-favorites.ts", import.meta.url), "utf8");
+  assert.match(favorites, /\{ kind: "view", id: "capmap" \}/);
   const report = readFileSync(
     new URL("../../components/mvp/CapabilityCoverageReport.tsx", import.meta.url),
     "utf8",

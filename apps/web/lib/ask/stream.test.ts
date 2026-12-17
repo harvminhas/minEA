@@ -100,7 +100,9 @@ test("vendors: one definition (vendor field + cost lines, no hosting words), ser
 
 test("Ask header never shows zero counts while the catalogue loads; setup refetches on finish", () => {
   const ask = readFileSync(new URL("../../components/mvp/AskScreen.tsx", import.meta.url), "utf8");
-  assert.match(ask, /!catalog\.data \? <span data-testid="ask-header-loading">/);
+  assert.match(ask, /loaded=\{!estateLoading\}/);
+  const home = readFileSync(new URL("../../components/home/AskHome.tsx", import.meta.url), "utf8");
+  assert.match(home, /\{!loaded \? \(\s*<span data-testid="ask-header-loading">/);
   const setup = readFileSync(new URL("../../components/mvp/setup-flow.tsx", import.meta.url), "utf8");
   const open = setup.slice(setup.indexOf("const openReadyMap"), setup.indexOf("router.push", setup.indexOf("const openReadyMap")));
   assert.match(open, /invalidateQueries\(\{ queryKey: catalogQueryKey/);

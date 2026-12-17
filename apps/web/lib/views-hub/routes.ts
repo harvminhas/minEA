@@ -1,3 +1,7 @@
+import type { HubCard } from "@/lib/views-hub/hub";
+import { modelPath, reportPath, viewsImpactPath, type ModelSection } from "@/lib/mvp-paths";
+import { executiveMapPath } from "@/lib/capability-detail";
+
 /** Query params the impact view reads; /views with any of them is an old impact link. */
 export const IMPACT_PARAMS = ["tab", "sel", "ready", "demo"] as const;
 
@@ -45,4 +49,12 @@ export function activeViewsPill(pathname: string): ViewsPillId | null {
   if (report) return report[1] as ViewsPillId;
   if (/\/views\/?$/.test(pathname)) return "all";
   return null;
+}
+
+/** Where a Views hub card opens. From the hub, reports carry ?from=views; from home they open normally. */
+export function hubCardHref(basePath: string, open: HubCard["open"], fromViews = true): string {
+  if (open.kind === "report") return fromViews ? withFromViews(reportPath(basePath, open.reportId)) : reportPath(basePath, open.reportId);
+  if (open.kind === "model") return modelPath(basePath, open.section as ModelSection);
+  if (open.kind === "capmap") return executiveMapPath(basePath);
+  return viewsImpactPath(basePath, open.sel);
 }

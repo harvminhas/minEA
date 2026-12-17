@@ -59,6 +59,14 @@ test("home: the working state shows the moment Ask is pressed; report cards show
   assert.match(src, /mode === "home" && pendingQuestion/);
   assert.match(src, /router\.prefetch\(askPath\(basePath/);
   assert.match(src, /const estateLoading = !catalog\.data;/);
-  assert.equal((src.match(/estateLoading \? "…" : (?:cards|coverageCard)\./g) ?? []).length, 4);
-  assert.match(src, /Model health: loading…/);
+  // The home page gets loaded=false until the catalogue arrives: pulse values read "…", Favorites show skeletons.
+  assert.match(src, /loaded=\{!estateLoading\}/);
+  const home = readFileSync(new URL("../../components/home/AskHome.tsx", import.meta.url), "utf8");
+  assert.match(home, /loaded \? homePulse\(rows\) : null/);
+  assert.match(home, /loaded \? homeFavoritesContext\(/);
+  const pulse = readFileSync(new URL("../../components/home/HomePulseBar.tsx", import.meta.url), "utf8");
+  assert.match(pulse, /pulse \? value : "…"/);
+  const favorites = readFileSync(new URL("../../components/home/HomeFavorites.tsx", import.meta.url), "utf8");
+  assert.match(favorites, /const loading = !context \|\| !favorites\.ready;/);
+  assert.match(favorites, /<FavoriteCardSkeleton/);
 });

@@ -4,11 +4,11 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, CalendarClock, LayoutGrid, Cloud, Copy, KeyRound, HelpCircle, Monitor, Server, Sparkles, UserX, Waypoints } from "lucide-react";
 import { useTenancy } from "@/lib/tenancy";
-import { modelPath, reportPath, viewsImpactPath, type ModelSection } from "@/lib/mvp-paths";
 import { useModelCatalog } from "@/lib/use-model-catalog";
 import { useImpactGraph } from "@/lib/impact/use-impact-graph";
-import { withFromViews } from "@/lib/views-hub/routes";
-import { executiveMapPath } from "@/lib/capability-detail";
+import { hubCardHref } from "@/lib/views-hub/routes";
+import { useHomeFavorites } from "@/lib/use-home-favorites";
+import { FavoriteHint, FavoriteStar } from "@/components/home/FavoriteStar";
 import { attentionCount, viewsHub, type HubCard, type HubTone } from "@/lib/views-hub/hub";
 
 const ACCENT: Record<HubTone, string> = {
@@ -51,13 +51,8 @@ export function ViewsHub() {
   const servers = (rows ?? []).filter((row) => row.kind === "runtime").length;
   const agents = (objects ?? []).filter((item) => item.type === "agent").length;
 
-  const hrefOf = (card: HubCard) => {
-    const open = card.open;
-    if (open.kind === "report") return withFromViews(reportPath(basePath, open.reportId));
-    if (open.kind === "model") return modelPath(basePath, open.section as ModelSection);
-    if (open.kind === "capmap") return executiveMapPath(basePath);
-    return viewsImpactPath(basePath, open.sel);
-  };
+  const hrefOf = (card: HubCard) => hubCardHref(basePath, card.open);
+  const favorites = useHomeFavorites();
 
   return (
     <div className="mx-auto max-w-[1180px] px-8 py-7" data-testid="views-hub">
@@ -71,11 +66,14 @@ export function ViewsHub() {
               : `${apps} app${apps === 1 ? "" : "s"} · ${servers} server${servers === 1 ? "" : "s"} · ${agents} AI agent${agents === 1 ? "" : "s"}. Live from your map; open any card for the full view.`}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+        <FavoriteHint text="Star a view to pin it to home" />
         {attention > 0 && (
           <span className="flex items-center gap-1.5 rounded-full bg-[#fff7ed] px-3 py-1 text-[12px] font-medium text-[#b45309]">
             <AlertTriangle size={13} /> {attention} need{attention === 1 ? "s" : ""} attention
           </span>
         )}
+        </div>
       </div>
       <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {cards.map((card) => (
@@ -90,6 +88,12 @@ export function ViewsHub() {
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#f4f3ff] text-[#5b4ce6]">{ICON[card.id]}</span>
               <h2 className="text-[14px] font-semibold text-[#1c2230]">{card.title}</h2>
               <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold ${PILL[card.tone]}`}>{card.pill}</span>
+              <FavoriteStar
+                pinned={favorites.has({ kind: "view", id: card.id })}
+                disabled={favorites.full && !favorites.has({ kind: "view", id: card.id })}
+                onToggle={() => favorites.toggle({ kind: "view", id: card.id })}
+                className="-mr-1"
+              />
             </div>
             <div className="mt-4 flex items-baseline gap-2">
               <span data-big className={`${card.big.length > 8 ? "text-[22px]" : "text-[34px]"} font-semibold leading-none tracking-tight text-[#1c2230]`}>{card.big}</span>

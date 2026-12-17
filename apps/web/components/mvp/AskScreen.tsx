@@ -9,12 +9,12 @@ import { ChevronRight, Sparkles, X } from "lucide-react";
 import { addApi, aiApi, billingApi, objectsApi, peopleDirectoryApi } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
-import { askPath, modelItemPath, modelPath, reportPath } from "@/lib/mvp-paths";
+import { askPath, modelItemPath, modelPath } from "@/lib/mvp-paths";
 import { recordOpenPath } from "@/lib/record-href";
 import { ASK_BAR_ID } from "@/components/nav/ask-shortcut";
-import { catalogStats, moneyLabel, type CatalogRow } from "@/lib/model-catalog";
-import { askChips, popularCards, supportCounts } from "@/lib/reports/home";
-import { coverageCardCopy } from "@/lib/reports/capability-coverage";
+import { moneyLabel, type CatalogRow } from "@/lib/model-catalog";
+import { askChips } from "@/lib/reports/home";
+import { AskHome } from "@/components/home/AskHome";
 import { useAppStore } from "@/lib/store";
 import { applyCatalogWrite, useModelCatalog } from "@/lib/use-model-catalog";
 import { answerFromModel, nameMatchAnswer, recordsAnswer, type AskAnswer, type AskCitation, type AskFixAction } from "@/lib/ask/deterministic";
@@ -41,10 +41,7 @@ import { addListText, classifyAddIntent, prefixAdd } from "@/lib/setup/add-inten
 import { undoneSentence, readAddReceipt, writeAddReceipt, type AddReceipt } from "@/lib/setup/add-cards";
 import { normalizeTerm, TOOL_CATALOG } from "@/lib/setup/match-tools";
 import { Pill } from "@/components/mvp/pills";
-import { countLabel } from "@/lib/labels";
 import { useWorkspaceSetup } from "@/lib/setup/use-setup";
-import { aiLandscape } from "@/lib/ai/landscape";
-import { aiHomeCard, type AiHomeCard } from "@/lib/ai/home-card";
 import { relationshipWords } from "@/lib/relationship-display";
 import type { ImpactEdge, ImpactNode } from "@/lib/impact/relationship-impact";
 
@@ -62,7 +59,6 @@ export function AskScreen({ mode }: { mode: "home" | "answer" }) {
   const catalog = useModelCatalog();
   const rows = catalog.data?.rows ?? [];
   const objects = catalog.data?.objects ?? [];
-  const stats = catalogStats(rows);
   // The question on screen is owned here, not read live from the URL. A new question sets it at once
   // and the URL follows (history.pushState, no server round trip). A URL that still reports the
   // previous q while that navigation settles is ignored, so it can never flip the page back to the
@@ -283,22 +279,10 @@ export function AskScreen({ mode }: { mode: "home" | "answer" }) {
     if (showSetup) setSetupLatched(true);
     else if (setup.dismissed && !setupOpen) setSetupLatched(false);
   }, [showSetup, setup.dismissed, setupOpen]);
-  const keepSetup = showSetup || setupLatched;
   const emptyPreview = process.env.NODE_ENV !== "production" && params.get("demo") === "empty";
   // Until the catalogue arrives, the report cards would read as false empty states ("No costs tracked").
   const estateLoading = !catalog.data;
   const chips = askChips(rows, impact.edges, new Date(), catalog.data?.objects ?? []);
-  const cards = popularCards(rows, impact.edges, new Date(), emptyPreview);
-  const coverageCard = emptyPreview
-    ? { value: "No capability map yet", detail: "Add", alert: false }
-    : coverageCardCopy(catalog.data?.objects ?? [], catalog.data?.relationships ?? [], rows);
-  const support = supportCounts(rows);
-  const platformCount = rows.filter((row) => row.kind === "platform").length;
-  const serverCount = rows.filter((row) => row.kind === "runtime").length;
-  const aiCard = useMemo(
-    () => (mode === "home" && catalog.data ? aiHomeCard(aiLandscape({ objects: catalog.data.objects, relationships: catalog.data.relationships })) : null),
-    [mode, catalog.data]
-  );
 
   // Home → answer is a route change (in dev it can compile for seconds). Show the working state the
   // moment Ask is pressed instead of leaving the home page up with no feedback.
@@ -368,96 +352,37 @@ export function AskScreen({ mode }: { mode: "home" | "answer" }) {
   }
 
   if (mode === "home") {
+    // ?demo=empty (dev only) previews the empty states without touching data.
+    const homeRows = emptyPreview ? [] : rows;
     return (
-      <div className="mx-auto flex max-w-3xl flex-col items-center px-6 pb-16 pt-16">
-        <p className="rounded-full bg-[#f4f3ff] px-3 py-1 text-[12px] text-[#5b4ce6]">Answers come from your own records, with sources</p>
-        <h1 className="mt-6 text-center text-[36px] font-semibold tracking-tight text-[#1c2230]">What do you want to know?</h1>
-        {!keepSetup && (
-          <p className="mt-2 max-w-full text-center text-[14px] text-[#6b7289]">
-            {/* Never show zero counts for an estate that just hasn't loaded yet. */}
-            {!catalog.data ? <span data-testid="ask-header-loading">{orgName} · Loading your estate…</span> : <>
-            {orgName} · {countLabel(stats.systems, "application", "applications")} · {countLabel(platformCount, "platform", "platforms")} · {countLabel(serverCount, "server or device", "servers & devices")} · {countLabel(stats.vendorCount, "vendor", "vendors")} · {moneyLabel(stats.spend || 0)} a year in tracked spend
-            {support.out > 0 && (
-              <>
-                {" "}
-                <Link href={`${modelPath(basePath, "servers")}?status=out_of_support_or_os`} className="whitespace-nowrap font-medium text-[#c2410c]">
-                  · {support.out} out of support
-                </Link>
-              </>
-            )}
-            </>}
-          </p>
-        )}
-        <form
-          className="mt-6 flex w-full items-center gap-2 rounded-2xl border border-[#e6e8ee] bg-white px-3 py-2 shadow-sm"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit(draft);
-          }}
-        >
-          <Sparkles size={16} className="ml-1 text-[#5b4ce6]" />
-          <input
-            id={ASK_BAR_ID}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="Ask anything about your systems, vendors, costs, or risks"
-            className="h-11 flex-1 bg-transparent text-[15px] outline-none"
-          />
-          {anywhere && (
-            <button type="button" className="rounded-lg px-2 py-1 text-[13px] font-semibold text-[#5b4ce6]" onClick={beginAdd}>
-              + Add
-            </button>
-          )}
-          <button type="submit" className="rounded-xl bg-[#5b4ce6] px-4 py-2 text-[14px] font-semibold text-white">
-            Ask →
-          </button>
-        </form>
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
-          {chips.map((chip, index) => (
-            <button
-              key={`${index}-${chip}`}
-              type="button"
-              onClick={() => submit(chip)}
-              className="rounded-full border border-[#e6e8ee] bg-white px-3 py-1.5 text-[13px] text-[#3c4254] hover:border-[#c9c6f5]"
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-        {keepSetup && <FirstRunAsk />}
+      <AskHome
+        basePath={basePath}
+        orgName={orgName}
+        loaded={!estateLoading}
+        rows={homeRows}
+        objects={emptyPreview ? [] : objects}
+        effective={emptyPreview ? [] : catalog.data?.effective}
+        relationships={emptyPreview ? [] : catalog.data?.relationships ?? []}
+        edges={emptyPreview ? [] : impact.edges}
+        prompts={chips}
+        draft={draft}
+        onDraft={setDraft}
+        onSubmit={(value) => submit(value)}
+        onAdd={anywhere ? beginAdd : undefined}
+      >
         {setup.enabled && setup.ready && !setup.state.met && setup.dismissed && !setupOpen && (
-          <SetupCard onOpen={() => { setSetupOpen(true); void setup.save({ clearDismissed: true }); }} />
+          <div className="mt-8 w-full max-w-[720px]">
+            <SetupCard onOpen={() => { setSetupOpen(true); void setup.save({ clearDismissed: true }); }} />
+          </div>
         )}
-        {!keepSetup && <div className="mt-12 w-full">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-[14px] font-semibold text-[#1c2230]">Popular reports</h2>
-            <Link href={`${basePath}/reports`} className="text-[13px] text-[#5b4ce6]">All reports →</Link>
+        {params.get("dev") === "1" && (
+          <div className="mt-6 flex items-center justify-center gap-2 text-[12px] text-[#8b90a0]">
+            <span>Prototype preview</span>
+            <Link href={askPath(basePath)} className={`rounded-full px-2 py-0.5 ${emptyPreview ? "" : "bg-[#ece9ff] text-[#3f35b5]"}`}>Your data</Link>
+            <Link href={`${askPath(basePath)}?demo=empty`} className={`rounded-full px-2 py-0.5 ${emptyPreview ? "bg-[#ece9ff] text-[#3f35b5]" : ""}`}>Empty states</Link>
           </div>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <ReportTile href={cards.renewals.detail === "Add" ? modelPath(basePath, "applications") : reportPath(basePath, "renewals")} title="Renewals next 90 days" value={estateLoading ? "…" : cards.renewals.value} detail={estateLoading ? "Loading…" : cards.renewals.detail} />
-            <ReportTile href={cards.spend.detail === "Add" ? modelPath(basePath, "applications") : reportPath(basePath, "spend")} title="Spend by vendor & category" value={estateLoading ? "…" : cards.spend.value} detail={estateLoading ? "Loading…" : cards.spend.detail} />
-            <ReportTile href={reportPath(basePath, "ownership-gaps")} title="Ownership gaps" value={estateLoading ? "…" : cards.ownership.value} detail={estateLoading ? "Loading…" : cards.ownership.detail} />
-            <ReportTile href={reportPath(basePath, "capability-coverage")} title="Capability coverage" value={estateLoading ? "…" : coverageCard.value} detail={estateLoading ? "Loading…" : coverageCard.detail} />
-          </div>
-          {aiCard && <AiCard card={aiCard} href={reportPath(basePath, "ai-landscape")} />}
-          <div className="mt-4 flex items-center justify-between rounded-2xl border border-[#e6e8ee] bg-[#fafafb] px-4 py-3">
-            <div>
-              <div className="text-[14px] font-medium text-[#1c2230]">{estateLoading ? "Model health: loading…" : `Model health: ${stats.completeness}% complete, ${stats.missing} fields missing`}</div>
-              <p className="text-[12px] text-[#6b7289]">Answers get better as you fill gaps.</p>
-            </div>
-            <Link href={modelPath(basePath, "applications")} className="rounded-lg bg-[#fff4d6] px-3 py-1.5 text-[13px] font-medium text-[#92400e]">
-              Fill missing →
-            </Link>
-          </div>
-          {params.get("dev") === "1" && (
-            <div className="mt-4 flex items-center justify-center gap-2 text-[12px] text-[#8b90a0]">
-              <span>Prototype preview</span>
-              <Link href={askPath(basePath)} className={`rounded-full px-2 py-0.5 ${emptyPreview ? "" : "bg-[#ece9ff] text-[#3f35b5]"}`}>Your data</Link>
-              <Link href={`${askPath(basePath)}?demo=empty`} className={`rounded-full px-2 py-0.5 ${emptyPreview ? "bg-[#ece9ff] text-[#3f35b5]" : ""}`}>Empty states</Link>
-            </div>
-          )}
-        </div>}
-      </div>
+        )}
+      </AskHome>
     );
   }
 
@@ -926,32 +851,6 @@ function RecordPreview({
         )}
       </div>
     </div>
-  );
-}
-
-function ReportTile({ href, title, value, detail, alert }: { href: string; title: string; value: string; detail: string; alert?: boolean }) {
-  return (
-    <Link href={href} className="rounded-xl border border-[#e6e8ee] p-3 hover:border-[#c9c6f5]">
-      <div className="text-[12px] text-[#6b7289]">{title}</div>
-      <div className={`mt-2 text-[20px] font-semibold ${alert ? "text-[#b42318]" : "text-[#1c2230]"}`}>{value}</div>
-      <div className="text-[12px] text-[#8b90a0]">{detail}</div>
-    </Link>
-  );
-}
-
-function AiCard({ card, href }: { card: AiHomeCard; href: string }) {
-  return (
-    <Link href={href} className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-[#e6e8ee] bg-[#fafafb] px-4 py-3 hover:border-[#c9c6f5]">
-      <div className="flex flex-wrap items-center gap-2">
-        <Sparkles size={14} className="text-[#5b4ce6]" />
-        <span className="text-[14px] font-medium text-[#1c2230]">
-          {card.text}
-          {card.action && <span className="text-[#5b4ce6]"> · {card.action}</span>}
-        </span>
-        {card.flag && <span className="rounded-full bg-[#fef2f2] px-2 py-0.5 text-[11px] font-semibold text-[#b42318]">{card.flag}</span>}
-      </div>
-      <ChevronRight size={16} className="shrink-0 text-[#94a3b8]" />
-    </Link>
   );
 }
 
