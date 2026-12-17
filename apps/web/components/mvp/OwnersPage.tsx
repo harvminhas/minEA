@@ -17,6 +17,13 @@ import { toast } from "@/hooks/use-toast";
 import { DetailPanelCloseButton } from "@/components/ui/DetailPanel";
 import { PeopleTeamsHub } from "@/components/people/PeopleTeamsHub";
 import {
+  applyBulkToOwnership,
+  cachedNames,
+  markCatalogStale,
+  restoreOwnershipCache,
+  updateOwnershipCache,
+} from "@/lib/people-cache";
+import {
   OWNERSHIP_ROLES,
   categoriesIn,
   filterPicker,
@@ -71,16 +78,23 @@ export function useOwnershipWrite() {
         body,
         (await getToken())!,
       ),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["ownership"] });
-      qc.invalidateQueries({ queryKey: ["model-catalog"] });
+    // Show the change straight away; the lists catch up in the background.
+    onMutate: async (body: OwnershipBulkRequest) => {
+      await qc.cancelQueries({ queryKey: ["ownership"] });
+      return { before: updateOwnershipCache(qc, (data) => applyBulkToOwnership(data, body, cachedNames(qc))) };
     },
-    onError: (e: Error) =>
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ownership"] });
+      markCatalogStale(qc);
+    },
+    onError: (e: Error, _body, context) => {
+      if (context?.before) restoreOwnershipCache(qc, context.before);
       toast({
         title: "Could not save owners",
         description: e.message,
         variant: "destructive",
-      }),
+      });
+    },
   });
 }
 

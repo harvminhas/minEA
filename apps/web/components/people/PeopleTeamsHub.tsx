@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { Plus, Search } from "lucide-react";
 import { peopleApi } from "@/lib/api-client";
@@ -12,6 +13,7 @@ import { OwnershipRolesView } from "@/components/people/OwnershipRolesView";
 import { PersonDetailPanel } from "@/components/people/PersonDetailPanel";
 import { TeamDetailPanel } from "@/components/people/TeamDetailPanel";
 import { useRefreshPeople } from "@/components/people/usePeople";
+import { seedCreatedContact } from "@/lib/people-cache";
 import { ownedBy } from "@/lib/ownership";
 import { matchPeople, memberCount, personOwns, teamsOf } from "@/lib/people";
 import { toast } from "@/hooks/use-toast";
@@ -63,6 +65,7 @@ function PeopleList({ data }: { data: Data }) {
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug } = useTenancy();
   const refresh = useRefreshPeople();
+  const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -77,6 +80,8 @@ function PeopleList({ data }: { data: Data }) {
         { name: draft.name.trim(), email: draft.email.trim() || null, title: draft.title.trim() || null },
         (await getToken())!,
       );
+      // Show the new person in the list and open their panel straight away, without a "Loading…" fetch.
+      seedCreatedContact(qc, orgSlug!, workspaceSlug!, made);
       refresh();
       setDraft({ name: "", email: "", title: "" });
       setAdding(false);

@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { EntityAccountability, MinEAObject } from "@minea/types";
+import type { EntityAccountability, MinEAObject, PeopleContact, Team } from "@minea/types";
 import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
 import { peopleApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { accountabilityEntityKindOf } from "@/lib/people-utils";
-import { ownerLineLabel, resolveEntityOwners, type EntityOwnerRef } from "@/lib/entity-owner";
+import { isOwnerAccountability, ownerLineLabel, resolveEntityOwners, type EntityOwnerRef } from "@/lib/entity-owner";
 import { PersonPicker, type PersonChoice } from "@/components/people/PersonPicker";
 import { useResolvePerson } from "@/components/people/usePeople";
 import { cn } from "@/lib/utils";
@@ -110,37 +110,82 @@ export function EntityOwnerLine({
     void queryClient.invalidateQueries({ queryKey: ["capability-mapping-lists"] });
   };
 
-  const run = async (work: (token: string) => Promise<void>) => {
+  type AccList = { items: EntityAccountability[] };
+  const accKeys = [
+    ["entity-accountabilities", orgSlug, workspaceSlug, entityKind, objectId],
+    ["entity-accountabilities", orgSlug, workspaceSlug, "object", objectId],
+  ];
+
+  const run = async (work: (token: string) => Promise<void>, optimistic?: (items: EntityAccountability[]) => EntityAccountability[]) => {
     if (!orgSlug || !workspaceSlug) return;
     setError("");
     setBusy(true);
+    // Show the new owner straight away; put the old one back if the save fails.
+    const before = accKeys.map((key) => [key, queryClient.getQueryData<AccList>(key)] as const);
+    if (optimistic) {
+      await queryClient.cancelQueries({ queryKey: ["entity-accountabilities"] });
+      for (const [key, data] of before) {
+        if (data?.items) queryClient.setQueryData<AccList>(key, { ...data, items: optimistic(data.items) });
+      }
+      // With no owner rows yet the line falls back to the record's owner fields; show the pick there too.
+      if (!before[0][1]?.items?.some((item) => isOwnerAccountability(item))) {
+        queryClient.setQueryData<AccList>(accKeys[0], { items: optimistic(before[0][1]?.items ?? []) });
+      }
+    }
     try {
       const token = await getToken();
       if (!token) throw new Error("Sign in to make changes.");
       await work(token);
       refresh();
     } catch (caught) {
+      if (optimistic) for (const [key, data] of before) queryClient.setQueryData(key, data);
       setError(caught instanceof Error ? caught.message : "Could not update the owner.");
     } finally {
       setBusy(false);
     }
   };
 
+  const subjectName = (subject: { type: "contact" | "team"; id: string }) => {
+    if (subject.type === "contact") {
+      for (const [, data] of queryClient.getQueriesData<{ items: PeopleContact[] } | undefined>({ queryKey: ["people-contacts"] })) {
+        const hit = data?.items?.find((c) => c.id === subject.id);
+        if (hit) return hit.name;
+      }
+      return peopleQuery.data?.items.find((c) => c.id === subject.id)?.name ?? "Owner";
+    }
+    for (const prefix of ["people-teams", "teams"]) {
+      for (const [, data] of queryClient.getQueriesData<{ items: Team[] } | undefined>({ queryKey: [prefix] })) {
+        const hit = data?.items?.find((t) => t.id === subject.id);
+        if (hit) return hit.name;
+      }
+    }
+    return "Owner team";
+  };
+
   const replaceWith = async (subject: { type: "contact" | "team"; id: string }) => {
+    const isSubject = (item: EntityAccountability) => item.subject_id === subject.id && item.subject_type === subject.type;
+    const optimistic = (items: EntityAccountability[]) => {
+      const kept = items.filter((item) => !isOwnerAccountability(item) || isSubject(item));
+      if (kept.some((item) => isOwnerAccountability(item) && isSubject(item))) return kept;
+      return [
+        ...kept,
+        { id: `pending-${subject.type}-${subject.id}`, subject_type: subject.type, subject_id: subject.id, subject_name: subjectName(subject), link_kind: "owns" },
+      ];
+    };
     await run(async (token) => {
       const existing = (accQuery.data?.items ?? []).filter(
         (item) => item.link_kind === "owns" || item.link_kind === "manages" || item.link_kind === "stewards"
       );
-      const already = existing.find((item) => item.subject_id === subject.id && item.subject_type === subject.type);
+      const already = existing.find(isSubject);
       if (!already) {
         await addOwnerAccountability(orgSlug!, workspaceSlug!, token, entityKind, objectId, subject);
       }
-      for (const item of existing) {
-        if (already && item.id === already.id) continue;
-        if (item.subject_id === subject.id && item.subject_type === subject.type) continue;
-        await peopleApi.deleteAccountability(orgSlug!, workspaceSlug!, item.id, token);
-      }
-    });
+      await Promise.all(
+        existing
+          .filter((item) => !(already && item.id === already.id) && !isSubject(item))
+          .map((item) => peopleApi.deleteAccountability(orgSlug!, workspaceSlug!, item.id, token)),
+      );
+    }, optimistic);
     setOpen(false);
   };
 

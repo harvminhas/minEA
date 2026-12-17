@@ -9,8 +9,27 @@ import { useTenancy } from "@/lib/tenancy";
 import { toast } from "@/hooks/use-toast";
 import { OWNERSHIP_ROLES, holderLabel } from "@/lib/ownership";
 import { useOwnershipData } from "@/components/mvp/OwnersPage";
+import {
+  applySetRolesToOwnership,
+  cachedNames,
+  markCatalogStale,
+  restoreOwnershipCache,
+  updateOwnershipCache,
+} from "@/lib/people-cache";
 import { PersonPicker } from "@/components/people/PersonPicker";
 import { useResolvePerson } from "@/components/people/usePeople";
+
+function rolesFromDraft(d: Draft): ObjectOwnershipWrite["roles"] {
+  const roles: ObjectOwnershipWrite["roles"] = {};
+  for (const r of OWNERSHIP_ROLES) {
+    const v = d[r.key];
+    roles[r.key] =
+      v.team_id || v.contact_id
+        ? { team_id: v.team_id || null, contact_id: v.contact_id || null }
+        : null;
+  }
+  return roles;
+}
 
 const selectClass =
   "min-w-0 flex-1 rounded-md border border-[#e6e8ee] bg-white px-2 py-1 text-[12px] text-[#1c2230]";
@@ -69,14 +88,7 @@ export function OwnershipCard({
 
   const save = useMutation({
     mutationFn: async (d: Draft) => {
-      const roles: ObjectOwnershipWrite["roles"] = {};
-      for (const r of OWNERSHIP_ROLES) {
-        const v = d[r.key];
-        roles[r.key] =
-          v.team_id || v.contact_id
-            ? { team_id: v.team_id || null, contact_id: v.contact_id || null }
-            : null;
-      }
+      const roles = rolesFromDraft(d);
       return peopleApi.setObjectOwnership(
         orgSlug!,
         workspaceSlug!,
@@ -85,17 +97,30 @@ export function OwnershipCard({
         (await getToken())!,
       );
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["ownership"] });
-      qc.invalidateQueries({ queryKey: ["model-catalog"] });
+    // Show the new owners straight away and close the editor; the lists catch up in the background.
+    onMutate: async (d: Draft) => {
+      await qc.cancelQueries({ queryKey: ["ownership"] });
+      const before = updateOwnershipCache(qc, (data) => applySetRolesToOwnership(data, objectId, rolesFromDraft(d), cachedNames(qc)));
       close();
+      return { before, draft: d };
     },
-    onError: (e: Error) =>
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["ownership"] });
+      markCatalogStale(qc);
+    },
+    onError: (e: Error, _d, context) => {
+      if (context?.before) restoreOwnershipCache(qc, context.before);
+      // Reopen the editor with what was entered so nothing is lost.
+      if (context?.draft) {
+        setDraft(context.draft);
+        setEditing(true);
+      }
       toast({
         title: "Could not save owners",
         description: e.message,
         variant: "destructive",
-      }),
+      });
+    },
   });
 
   return (

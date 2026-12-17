@@ -403,17 +403,18 @@ export function TeamDetailPanel({ teamId, onClose, onUpdate }: Props) {
           items={data.items}
           onClose={() => setAssigning(false)}
           pending={write.isPending}
-          onSave={(ids, role) =>
+          onSave={(ids, role) => {
+            // Close straight away: the assignment is already shown from the cached ownership list.
+            setAssigning(false);
             write.mutate(
               { action: "assign", object_ids: ids, role, owner },
               {
                 onSuccess: () => {
                   toast({ title: `Assigned ${ids.length} as ${roleLabel(role)}` });
-                  setAssigning(false);
                 },
               },
-            )
-          }
+            );
+          }}
         />
       )}
 
