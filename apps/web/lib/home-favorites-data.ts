@@ -9,6 +9,7 @@ import { supportCounts, type HomeEdge } from "@/lib/reports/home";
 import { reportHref, reportStat, reportStatsContext, type ReportStatsContext } from "@/lib/reports/report-stats";
 import { capabilityCoverage } from "@/lib/reports/capability-coverage";
 import { viewsHub, type HubCard } from "@/lib/views-hub/hub";
+import { HOSTING_BUCKETS } from "@/lib/views-hub/hosting-split";
 import { hubCardHref } from "@/lib/views-hub/routes";
 import { aiLandscape } from "@/lib/ai/landscape";
 import { countLabel } from "@/lib/labels";
@@ -191,12 +192,11 @@ function hubGeneric(card: HubCard): { metric: string; unit?: string; detail?: st
   switch (card.id) {
     case "hosting": {
       const p = card.preview;
-      const parts = [
-        { label: "Cloud", n: p.cloud, color: "#5b4ce6" },
-        { label: "Our servers", n: p.servers, color: "#0ea5e9" },
-        { label: "Computers", n: p.desktop, color: "#14b8a6" },
-        { label: "Don't know", n: p.unknown, color: "#f59e0b" },
-      ];
+      const parts = HOSTING_BUCKETS.filter((bucket) => bucket.id !== "ownCloud" || p.ownCloud > 0).map((bucket) => ({
+        label: bucket.id === "cloud" ? "Cloud" : bucket.id === "desktop" ? "Computers" : bucket.short,
+        n: p[bucket.id],
+        color: bucket.color,
+      }));
       return parts.some((part) => part.n > 0) ? { ...base, detail: undefined, visual: { type: "split", parts } } : base;
     }
     case "impact":
@@ -250,10 +250,11 @@ export function homeFavoriteCard(basePath: string, ref: HomeFavoriteRef, ctx: Ho
       : { ...head, metric: "0", unit: "items retiring", detail: "Nothing is being phased out." };
   }
   if (key === "report:hosting") {
+    // Same split as the Views "Where things run" card and the /reports/hosting page.
     const hub = ctx.hub.find((item) => item.id === "hosting");
+    if (hub) return { ...head, ...hubGeneric(hub) };
     const stat = reportStat("hosting", ctx.reports);
-    const visual = hub ? hubGeneric(hub).visual : undefined;
-    return { ...head, metric: stat.value, unit: visual ? stat.detail : undefined, detail: visual ? undefined : stat.detail, visual };
+    return { ...head, metric: stat.value, detail: stat.detail };
   }
   const stat = reportStat(ref.id, ctx.reports);
   return { ...head, metric: stat.value, detail: stat.detail || entry.body, alert: stat.alert };

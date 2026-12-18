@@ -10,7 +10,7 @@ import { useTenancy } from "@/lib/tenancy";
 import { askPath, modelItemPath, reportsPath, sectionForKind } from "@/lib/mvp-paths";
 import { readRuntimeInfra } from "@/lib/infra/read";
 import { agingSummary } from "@/lib/infra/status";
-import { hostingMap, infraCost, singlePoints, withArticle } from "@/lib/reports/home";
+import { infraCost, singlePoints, withArticle } from "@/lib/reports/home";
 import { countLabel } from "@/lib/labels";
 import { criticalityClass } from "@/components/mvp/pills";
 import { describeTypes } from "@/lib/ask/deterministic";
@@ -22,6 +22,7 @@ import { useImpactGraph } from "@/lib/impact/use-impact-graph";
 import { AiLandscapeReport } from "@/components/mvp/AiLandscapeReport";
 import { CapabilityCoverageReport } from "@/components/mvp/CapabilityCoverageReport";
 import { IdleLicencesReport, OverlapsReport } from "@/components/views/CioViews";
+import { HostingReport } from "@/components/views/HostingReport";
 
 export function ReportDetailScreen({ reportId }: { reportId: string }) {
   const { basePath } = useTenancy();
@@ -130,17 +131,6 @@ function SpofReport({ rows }: { rows: CatalogRow[] }) {
         ))}
       </div>
       <p className="mt-4 text-[12px] text-[#8b90a0]">Counted from runs-on and built-on links only (hosting labels aren't used).</p>
-    </Shell>
-  );
-}
-
-function HostingReport({ rows }: { rows: CatalogRow[] }) {
-  const { basePath } = useTenancy();
-  const impact = useImpactGraph();
-  const map = hostingMap(rows, impact.edges);
-  return (
-    <Shell title="Hosting map" basePath={basePath}>
-      <p className="text-[14px] text-[#6b7289]">{countLabel(map.hosts, "host", "hosts")} · {map.unlinked} app{map.unlinked === 1 ? "" : "s"} with no host linked. Hosts come from runs-on and built-on links.</p>
     </Shell>
   );
 }

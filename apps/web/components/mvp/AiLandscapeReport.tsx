@@ -56,7 +56,8 @@ export function AiLandscapeReport() {
   const { basePath } = useTenancy();
   const fromViews = cameFromViews(useSearchParams());
   const catalog = useModelCatalog();
-  const objects = catalog.data?.objects;
+  // Same objects as the Views hub card: vendor contracts applied (lib/use-model-catalog `effective`).
+  const objects = catalog.data?.effective ?? catalog.data?.objects;
   const relationships = catalog.data?.relationships;
   const result = useMemo(() => aiLandscape({ objects: objects ?? [], relationships: relationships ?? [] }), [objects, relationships]);
   const [chainId, setChainId] = useState<string | null>(null);

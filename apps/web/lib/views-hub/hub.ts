@@ -1,6 +1,7 @@
 import { aiLandscape, FLAG_LABELS, type FlagId, type LandscapeEdge, type LandscapeObject } from "@/lib/ai/landscape";
 import { catalogStats, moneyLabel, type CatalogRow } from "@/lib/model-catalog";
-import { hostingMap, singlePoints, type HomeEdge } from "@/lib/reports/home";
+import { singlePoints, type HomeEdge } from "@/lib/reports/home";
+import { hostingSplit, type HostingBucket } from "@/lib/views-hub/hosting-split";
 import { centsLabel, idleLicences, overlaps } from "@/lib/reports/cio-views";
 import { capabilityCoverage } from "@/lib/reports/capability-coverage";
 import type { MinEAObject, Relationship } from "@minea/types";
@@ -30,7 +31,7 @@ export type HubCard =
   | (Base & { id: "ai"; preview: { flags: { id: FlagId; title: string; count: number; high: number }[]; agents: number; models: number; features: number } })
   | (Base & { id: "spof"; preview: { name: string; count: number }[] })
   | (Base & { id: "owners"; preview: { name: string; type: string }[]; more: number })
-  | (Base & { id: "hosting"; preview: { cloud: number; servers: number; desktop: number; unknown: number } })
+  | (Base & { id: "hosting"; preview: Record<HostingBucket, number> })
   | (Base & { id: "impact"; preview: { source: string; dependents: string[] } | null })
   | (Base & { id: "renewals"; preview: { name: string; date: string; cost: string }[] })
   | (Base & { id: "licences"; preview: { name: string; idle: number; wasted: string }[]; counted: number; licensed: number })
@@ -40,7 +41,7 @@ const TONE_RANK: Record<HubTone, number> = { red: 0, amber: 1, ok: 2, empty: 3 }
 
 /**
  * The Views hub cards from live workspace data. Every count uses the same function as its report
- * (aiLandscape, singlePoints, catalogStats.noOwner, hostingMap, renewalSoon rows) so they always agree.
+ * (aiLandscape, singlePoints, catalogStats.noOwner, hostingSplit, renewalSoon rows) so they always agree.
  */
 export function viewsHub(input: {
   rows: CatalogRow[];
@@ -133,28 +134,20 @@ export function viewsHub(input: {
     more: Math.max(0, stats.noOwner.length - 3),
   });
 
-  // Where things run (report "hosting": hostingMap().unlinked is the "no host linked" count).
-  const apps = rows.filter((row) => row.kind === "application");
-  const map = hostingMap(rows, edges);
-  const split = { cloud: 0, servers: 0, desktop: 0, unknown: 0 };
-  for (const app of apps) {
-    const hosting = String((app.object.properties as Record<string, unknown> | undefined)?.hosting_model ?? "").toLowerCase();
-    const linked = edges.some((edge) => edge.fromId === app.id && (edge.type === "runs_on" || edge.type === "built_on"));
-    if (hosting === "saas" || hosting === "cloud") split.cloud += 1;
-    else if (hosting === "desktop") split.desktop += 1;
-    else if (linked || hosting === "on_premise") split.servers += 1;
-    else split.unknown += 1;
-  }
+  // Where things run (report "hosting"): the shared split in lib/views-hub/hosting-split, which the
+  // /reports/hosting detail page and the Home Favorites read too.
+  const split = hostingSplit(rows, edges);
+  const apps = split.apps;
   cards.push({
     id: "hosting",
     title: "Where things run",
-    tone: apps.length === 0 ? "empty" : map.unlinked ? "amber" : "ok",
-    big: apps.length ? String(apps.length - map.unlinked) : "—",
-    unit: apps.length ? `of ${apps.length} known` : undefined,
-    pill: apps.length === 0 ? "Nothing yet" : map.unlinked ? `${map.unlinked} unknown` : "All known",
+    tone: apps.length === 0 ? "empty" : split.unknown ? "amber" : "ok",
+    big: apps.length ? String(split.known) : "—",
+    unit: apps.length ? `of ${split.total} known` : undefined,
+    pill: apps.length === 0 ? "Nothing yet" : split.unknown ? `${split.unknown} unknown` : "All known",
     line: apps.length ? "Cloud, your own servers, or installed on people's computers." : "Add apps and say where each one runs.",
     open: { kind: "report", reportId: "hosting", label: "Open" },
-    preview: split,
+    preview: split.counts,
   });
 
   // Impact analysis (the /views/impact screen): seeded with the busiest host.

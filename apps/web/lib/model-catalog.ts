@@ -209,7 +209,9 @@ export function rowFromObject(object: MinEAObject): CatalogRow | null {
   const renewalNote = renewalRaw.toLowerCase();
   const renewalKnown = Boolean(renewalDate) || renewalNote === "monthly" || renewalNote === "no contract" || renewalNote === "none";
   const renewalLabel = renewalDate ? formatDate(renewalDate) : renewalRaw;
-  const soon = renewalDate != null && daysUntil(renewalDate) <= 90;
+  // "Next 90 days": today through 90 days ahead. A renewal date that has already passed is not "coming up".
+  const daysToRenewal = renewalDate != null ? daysUntil(renewalDate) : null;
+  const soon = daysToRenewal != null && daysToRenewal >= 0 && daysToRenewal <= 90;
 
   const lifecycle =
     kind === "application" ? object.status || str(props, "lifecycle") : str(props, "lifecycle") || object.status || "";

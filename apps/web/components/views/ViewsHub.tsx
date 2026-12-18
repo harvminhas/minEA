@@ -10,6 +10,7 @@ import { hubCardHref } from "@/lib/views-hub/routes";
 import { useHomeFavorites } from "@/lib/use-home-favorites";
 import { FavoriteHint, FavoriteStar } from "@/components/home/FavoriteStar";
 import { attentionCount, viewsHub, type HubCard, type HubTone } from "@/lib/views-hub/hub";
+import { HOSTING_BUCKETS, type HostingBucket } from "@/lib/views-hub/hosting-split";
 
 const ACCENT: Record<HubTone, string> = {
   red: "border-[#fecaca] before:bg-[#ef4444]",
@@ -23,6 +24,14 @@ const PILL: Record<HubTone, string> = {
   ok: "bg-[#ecfdf3] text-[#047857]",
   empty: "bg-[#f3f4f8] text-[#6b7289]",
 };
+const HOSTING_ICON: Record<HostingBucket, React.ReactNode> = {
+  cloud: <Cloud size={12} />,
+  ownCloud: <Cloud size={12} />,
+  servers: <Server size={12} />,
+  desktop: <Monitor size={12} />,
+  unknown: <HelpCircle size={12} />,
+};
+
 const ICON: Record<HubCard["id"], React.ReactNode> = {
   capmap: <LayoutGrid size={16} />,
   ai: <Sparkles size={16} />,
@@ -175,24 +184,19 @@ function Preview({ card }: { card: HubCard }) {
       ) : null;
     case "hosting": {
       const p = card.preview;
-      const parts = [
-        { label: "Cloud (SaaS)", n: p.cloud, color: "#5b4ce6", icon: <Cloud size={12} /> },
-        { label: "Our servers", n: p.servers, color: "#0ea5e9", icon: <Server size={12} /> },
-        { label: "On people's computers", n: p.desktop, color: "#14b8a6", icon: <Monitor size={12} /> },
-        { label: "Don't know", n: p.unknown, color: "#f59e0b", icon: <HelpCircle size={12} /> },
-      ];
+      const parts = HOSTING_BUCKETS.filter((bucket) => bucket.id !== "ownCloud" || p.ownCloud > 0).map((bucket) => ({ ...bucket, n: p[bucket.id] }));
       const total = parts.reduce((sum, part) => sum + part.n, 0);
       if (!total) return null;
       return (
         <div>
           <div className="flex h-3 overflow-hidden rounded-full bg-[#f3f4f8]">
-            {parts.map((part) => <span key={part.label} style={{ width: `${(part.n / total) * 100}%`, background: part.color }} />)}
+            {parts.map((part) => <span key={part.id} style={{ width: `${(part.n / total) * 100}%`, background: part.color }} />)}
           </div>
           <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px] text-[#4b5163]">
             {parts.map((part) => (
-              <li key={part.label} className="flex items-center gap-1.5">
-                <span style={{ color: part.color }}>{part.icon}</span>
-                <span className="truncate">{part.label}</span>
+              <li key={part.id} className="flex items-center gap-1.5">
+                <span className="shrink-0" style={{ color: part.color }}>{HOSTING_ICON[part.id]}</span>
+                <span className="whitespace-nowrap" title={part.label}>{part.short}</span>
                 <span className="ml-auto font-semibold text-[#1c2230]">{part.n}</span>
               </li>
             ))}
