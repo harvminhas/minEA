@@ -8,8 +8,9 @@ import type { HomeEdge } from "@/lib/reports/home";
  *
  * The app's own "Where does it run?" choice (hosting_model, see lib/setup/hosting-choice) decides:
  *   saas / cloud → Cloud (SaaS) · own_cloud → Our cloud · desktop → People's computers
- *   on_premise   → Our servers, but only once a server is linked (setup rule, lib/setup/setupMin:
- *                  "on_premise" alone doesn't count as a known location)
+ *   on_premise   → Our servers, linked or not (an unlinked one sits in the "Unassigned server"
+ *                  card on the landscape; the first-run setup minimum in lib/setup/setupMin still
+ *                  asks for a server before it counts there)
  *   no choice    → Our servers when it runs on / is built on something, else Don't know
  * An unlinked own_cloud app is still "Our cloud": the choice itself says where it runs.
  */
@@ -71,7 +72,7 @@ export function hostingSplit(rows: readonly CatalogRow[], edges: readonly HomeEd
     if (choice === "saas") bucket = "cloud";
     else if (choice === "own_cloud") bucket = "ownCloud";
     else if (choice === "desktop") bucket = "desktop";
-    else if (choice === "own") bucket = linked ? "servers" : "unknown";
+    else if (choice === "own") bucket = "servers";
     else bucket = linked ? "servers" : "unknown";
     const app: HostingSplitApp = {
       id: row.id,

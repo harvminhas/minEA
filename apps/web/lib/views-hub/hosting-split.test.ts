@@ -28,10 +28,11 @@ const edges = [
   edge("linked-mystery", "sql01", "built_on"),
 ];
 
-test("on_premise with no server linked is Don't know, not Our servers (setup rule)", () => {
+test("on_premise is Our servers, linked or not; no choice and no link is Don't know", () => {
   const split = hostingSplit(rowsOf(objects), edges);
   const bucket = (id: string) => split.apps.find((a) => a.id === id)!.bucket;
-  assert.equal(bucket("labels"), "unknown");
+  assert.equal(bucket("labels"), "servers");
+  assert.deepEqual(split.groups.servers.find((a) => a.id === "labels")!.hosts, []);
   assert.equal(bucket("orders"), "servers");
   assert.equal(bucket("mystery"), "unknown");
   assert.equal(bucket("linked-mystery"), "servers");
@@ -46,7 +47,7 @@ test("own_cloud is Our cloud, linked or not, never Our servers or Don't know", (
   assert.equal(bucket("salesforce"), "cloud");
   assert.equal(bucket("legacy-cloud"), "cloud");
   assert.equal(bucket("autocad"), "desktop");
-  assert.deepEqual(split.counts, { cloud: 2, ownCloud: 2, servers: 2, desktop: 1, unknown: 2 });
+  assert.deepEqual(split.counts, { cloud: 2, ownCloud: 2, servers: 3, desktop: 1, unknown: 1 });
 });
 
 test("buckets add up to the total and known + unknown = total", () => {
@@ -55,8 +56,8 @@ test("buckets add up to the total and known + unknown = total", () => {
   assert.equal(sum, split.total);
   assert.equal(split.total, 9);
   assert.equal(split.known + split.unknown, split.total);
-  assert.equal(split.unknown, 2);
-  assert.equal(split.known, 7);
+  assert.equal(split.unknown, 1);
+  assert.equal(split.known, 8);
   assert.equal(split.hosts, 2);
 });
 
@@ -64,11 +65,11 @@ test("the Where things run card headline, badge and breakdown come from the same
   const rows = rowsOf(objects);
   const cards = viewsHub({ rows, edges, objects: objects as never, relationships: [] });
   const card = cards.find((c) => c.id === "hosting")!;
-  assert.equal(card.big, "7");
+  assert.equal(card.big, "8");
   assert.equal(card.unit, "of 9 known");
-  assert.equal(card.pill, "2 unknown");
-  assert.equal(card.id === "hosting" && card.preview.unknown, 2);
-  assert.equal(card.id === "hosting" && card.preview.servers, 2);
+  assert.equal(card.pill, "1 unknown");
+  assert.equal(card.id === "hosting" && card.preview.unknown, 1);
+  assert.equal(card.id === "hosting" && card.preview.servers, 3);
   const p = card.id === "hosting" ? card.preview : null;
   assert.ok(p);
   assert.equal(p!.cloud + p!.ownCloud + p!.servers + p!.desktop, Number(card.big));
