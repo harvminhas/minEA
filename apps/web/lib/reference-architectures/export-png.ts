@@ -4,6 +4,24 @@ import { computePatternStats, type ReferenceArchitectureSpec } from "./types";
 /** Horizontal gap between role cards in a layer (see colGap). */
 const ROLE_COL_GAP = 72;
 
+/**
+ * Estimated rendered width of a layer heading (10.5px, weight 600), used to keep
+ * vertical flow segments out of the heading. Slightly generous.
+ */
+function estimateHeadingWidth(text: string): number {
+  let w = 0;
+  for (const ch of text) {
+    if (ch === " ") w += 3.2;
+    else if (ch === "·") w += 4.5;
+    else if (/[0-9]/.test(ch)) w += 6.3;
+    else if (/[A-Z]/.test(ch)) w += 7.8;
+    else if (/[ijltfrI.,'’]/.test(ch)) w += 3.8;
+    else if (/[mwMW]/.test(ch)) w += 9.2;
+    else w += 6.4;
+  }
+  return w + 6;
+}
+
 function esc(text: string): string {
   return text
     .replaceAll("&", "&amp;")
@@ -192,6 +210,44 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
     }
   }
 
+  // Right-aligned layer headings: vertical flow segments must not run through them.
+  const headingZones = layerBoxes.map((lb) => {
+    const labelText = trunc(
+      `LAYER ${lb.idx + 1} · ${lb.layer.name} · ${lb.filledCount} of ${lb.layer.roles.length} filled`,
+      70
+    );
+    const right = lb.x + lb.w - 14;
+    return {
+      left: right - estimateHeadingWidth(labelText),
+      right,
+      top: lb.y,
+      bottom: lb.y + layerHeaderH,
+    };
+  });
+  const hitsHeading = (x: number, yA: number, yB: number) =>
+    headingZones.some(
+      (z) =>
+        x >= z.left - 4 &&
+        x <= z.right + 4 &&
+        Math.max(yA, yB) >= z.top &&
+        Math.min(yA, yB) <= z.bottom
+    );
+  /**
+   * Pick an x on the top edge of a role card where a vertical segment can enter or
+   * leave without crossing the layer heading. Prefers the card centre.
+   */
+  const clearTopX = (card: { x: number; y: number; w: number }, preferred: number, yA: number, yB: number) => {
+    if (!hitsHeading(preferred, yA, yB)) return preferred;
+    const minX = card.x + 18;
+    const maxX = card.x + card.w - 18;
+    let best: number | null = null;
+    for (let x = minX; x <= maxX; x += 2) {
+      if (hitsHeading(x, yA, yB)) continue;
+      if (best === null || Math.abs(x - preferred) < Math.abs(best - preferred)) best = x;
+    }
+    return best ?? preferred;
+  };
+
   // Flows
   if (showFlows && spec.flows.length > 0) {
     for (const flow of spec.flows) {
@@ -237,6 +293,12 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
         y1 = goingDown ? a.y + a.h : a.y;
         y2 = goingDown ? b.y : b.y + b.h;
         const midY = (y1 + y2) / 2;
+        // Segments attached to the top edge of a card pass through that layer's heading band.
+        if (goingDown) {
+          x2 = clearTopX(b, x2, midY, y2);
+        } else {
+          x1 = clearTopX(a, x1, y1, midY);
+        }
         d = `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
         lx = (x1 + x2) / 2;
         ly = midY;
