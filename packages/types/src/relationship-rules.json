@@ -1088,5 +1088,10 @@
     "writes",
     "technical_capability",
     "data_store"
+  ],
+  [
+    "aligns_to",
+    "roadmap_item",
+    "reference_architecture"
   ]
 ]

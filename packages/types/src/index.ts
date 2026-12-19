@@ -11,6 +11,7 @@ export type ObjectType =
   | "value_stream"
   // Strategy Layer
   | "roadmap_item"
+  | "reference_architecture"
   // Application Layer
   | "application"
   | "solution"
@@ -66,7 +67,7 @@ export const LAYER_CONFIG: Record<Layer, {
   strategy: {
     label: "Strategy",
     color: "violet",
-    types: ["business_domain", "capability", "value_stream", "roadmap_item"],
+    types: ["business_domain", "capability", "value_stream", "roadmap_item", "reference_architecture"],
   },
   business: {
     label: "Business",
@@ -100,6 +101,7 @@ export const OBJECT_TYPE_LABELS: Record<ObjectType, string> = {
   capability: "Capability",
   value_stream: "Value Stream",
   roadmap_item: "Roadmap Item",
+  reference_architecture: "Reference Architecture",
   application: "Application",
   solution: "Solution",
   technical_capability: "Technical Capability",
@@ -888,6 +890,7 @@ export type RelationshipType =
   | "runs_on"
   | "built_on"
   | "affects"
+  | "aligns_to"
   | "resolves"
   | "replaces"
   | "uses_model"

@@ -928,6 +928,61 @@ export const journeysApi = {
   },
 };
 
+
+// ─── Reference Architectures ──────────────────────────────────────────────────
+
+export const referenceArchitecturesApi = {
+  suggest: (
+    orgSlug: string,
+    workspaceSlug: string,
+    body: {
+      prompt: string;
+      current?: {
+        name?: string;
+        summary?: string;
+        layers?: Array<{
+          id: string;
+          name: string;
+          kind: "layer" | "pillar";
+          roles: Array<{ id: string; name: string; description?: string; object_ids: string[] }>;
+        }>;
+        flows?: Array<{
+          id: string;
+          from_role_id: string;
+          to_role_id: string;
+          label?: string;
+          dashed?: boolean;
+        }>;
+      };
+    },
+    token: string
+  ) =>
+    apiFetch<{
+      pattern: {
+        name: string;
+        summary?: string | null;
+        layers: Array<{
+          id: string;
+          name: string;
+          kind: "layer" | "pillar";
+          roles: Array<{ id: string; name: string; description?: string; object_ids: string[] }>;
+        }>;
+        flows: Array<{
+          id: string;
+          from_role_id: string;
+          to_role_id: string;
+          label?: string;
+          dashed?: boolean;
+        }>;
+      } | null;
+      warning?: string | null;
+    }>(`${wsBase(orgSlug, workspaceSlug)}/reference-architectures/suggest`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      token,
+    }),
+};
+
 // ─── Capability Map ────────────────────────────────────────────────────────────
 
 export const capabilityMapApi = {

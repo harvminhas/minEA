@@ -19,6 +19,7 @@ import {
   type RoadmapAffectsRef,
 } from "@/lib/roadmap-affects";
 import { catalogQueryKey } from "@/lib/use-model-catalog";
+import { syncRoadmapAlignsToRelationships } from "@/lib/reference-architectures/aligns-to";
 import {
   buildRoadmapProperties,
   isoToMonthInput,
@@ -42,6 +43,8 @@ import { cn } from "@/lib/utils";
 
 interface Props {
   initialValues?: MinEAObject;
+  initialTitle?: string;
+  initialAlignsTo?: string[];
   defaultOwner?: string;
   debtCandidates?: RoadmapDebtRef[];
   onClose: () => void;
@@ -178,6 +181,8 @@ async function syncRoadmapRelationships(
 
 export function CreateRoadmapPanel({
   initialValues,
+  initialTitle,
+  initialAlignsTo,
   defaultOwner,
   debtCandidates,
   onClose,
@@ -191,13 +196,15 @@ export function CreateRoadmapPanel({
   const queryClient = useQueryClient();
   const [mounted, setMounted] = useState(false);
 
-  const [title, setTitle] = useState(init.title);
+  const [title, setTitle] = useState(init.title || initialTitle || "");
   const [description, setDescription] = useState(init.description);
   const [outcome, setOutcome] = useState(init.outcome);
   const [tags, setTags] = useState(init.tags);
   const [kind, setKind] = useState<string>(init.kind);
   const [affects, setAffects] = useState<RoadmapAffectsRef[]>([]);
   const [affectsHydrated, setAffectsHydrated] = useState(!isEdit);
+  const [alignsToIds, setAlignsToIds] = useState<string[]>(() => (isEdit ? [] : (initialAlignsTo ?? [])));
+  const [alignsToHydrated, setAlignsToHydrated] = useState(!isEdit);
   const [resolvesDebt, setResolvesDebt] = useState<RoadmapDebtRef[]>(init.resolvesDebt);
   const ownership = useOwnershipForm({ ...init, owner: init.owner || defaultOwner || "" });
   const [risk, setRisk] = useState<string>(init.risk);
@@ -246,6 +253,40 @@ export function CreateRoadmapPanel({
       setAffectsHydrated(true);
     }
   }, [isEdit, existingAffects, affectsHydrated]);
+
+  const { data: refArchListData } = useQuery({
+    queryKey: ["objects", orgSlug, workspaceSlug, "reference_architecture"],
+    queryFn: async () => {
+      const token = await getToken();
+      if (!token) return { items: [] as MinEAObject[], total: 0 };
+      return objectsApi.list(orgSlug, workspaceSlug, { type: "reference_architecture", page_size: 200 }, token);
+    },
+    enabled: Boolean(orgSlug && workspaceSlug),
+  });
+  const refArchOptions = refArchListData?.items ?? [];
+
+  const { data: existingAlignsTo } = useQuery({
+    queryKey: ["roadmap-aligns-to", orgSlug, workspaceSlug, initialValues?.id],
+    enabled: isEdit && Boolean(initialValues?.id),
+    queryFn: async () => {
+      const token = await getToken();
+      if (!token || !initialValues?.id) return [] as string[];
+      const rels = await relationshipsApi.list(
+        orgSlug,
+        workspaceSlug,
+        { from_object_id: initialValues.id, type: "aligns_to" },
+        token
+      );
+      return rels.filter((r) => r.type === "aligns_to").map((r) => r.to_object_id);
+    },
+  });
+
+  useEffect(() => {
+    if (isEdit && existingAlignsTo && !alignsToHydrated) {
+      setAlignsToIds(existingAlignsTo);
+      setAlignsToHydrated(true);
+    }
+  }, [isEdit, existingAlignsTo, alignsToHydrated]);
 
   const durationOptions = useMemo(
     () => RELATIVE_DURATION_OPTIONS[timelineUnit].map((n) => ({ value: String(n), label: String(n) })),
@@ -317,6 +358,11 @@ export function CreateRoadmapPanel({
         if (affectsHydrated) {
           await syncRoadmapAffectsRelationships(orgSlug, workspaceSlug, initialValues.id, affects, token);
         }
+        if (alignsToHydrated) {
+          await syncRoadmapAlignsToRelationships(orgSlug, workspaceSlug, initialValues.id, alignsToIds, token);
+        }
+        queryClient.invalidateQueries({ queryKey: ["roadmap-aligns-to", orgSlug, workspaceSlug, initialValues.id] });
+        queryClient.invalidateQueries({ queryKey: ["relationships", orgSlug, workspaceSlug, "aligns_to"] });
         queryClient.invalidateQueries({ queryKey: ["roadmap-affects", orgSlug, workspaceSlug, initialValues.id] });
         queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
         return item;
@@ -332,6 +378,11 @@ export function CreateRoadmapPanel({
       if (affects.length > 0) {
         await syncRoadmapAffectsRelationships(orgSlug, workspaceSlug, item.id, affects, token);
       }
+      if (alignsToIds.length > 0) {
+        await syncRoadmapAlignsToRelationships(orgSlug, workspaceSlug, item.id, alignsToIds, token);
+      }
+      queryClient.invalidateQueries({ queryKey: ["roadmap-aligns-to", orgSlug, workspaceSlug, item.id] });
+      queryClient.invalidateQueries({ queryKey: ["relationships", orgSlug, workspaceSlug, "aligns_to"] });
       queryClient.invalidateQueries({ queryKey: ["roadmap-affects", orgSlug, workspaceSlug, item.id] });
       queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
       return item;
@@ -461,6 +512,55 @@ export function CreateRoadmapPanel({
                   </div>
                   <p className="text-[11px] text-gray-400 mt-1.5">
                     Optional — connect to the applications, platforms, servers, or capabilities this affects
+                  </p>
+                </div>
+
+                <div>
+                  <FieldLabel>Aligns to (reference architectures)</FieldLabel>
+                  <div className="rounded-lg border border-gray-200 min-h-[44px] p-2.5 flex flex-wrap gap-1.5 items-center">
+                    {alignsToIds.map((pid) => {
+                      const pat = refArchOptions.find((o) => o.id === pid);
+                      return (
+                        <span
+                          key={pid}
+                          className="inline-flex items-center gap-1.5 text-xs bg-indigo-50 text-indigo-900 border border-indigo-200 px-2 py-0.5 rounded-full max-w-full"
+                        >
+                          <span className="truncate">{pat?.name ?? "Reference architecture"}</span>
+                          <button
+                            type="button"
+                            onClick={() => setAlignsToIds((list) => list.filter((id) => id !== pid))}
+                            className="opacity-60 hover:opacity-100 flex-shrink-0"
+                            aria-label={"Remove " + (pat?.name ?? "pattern")}
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      );
+                    })}
+                    {refArchOptions.filter((o) => !alignsToIds.includes(o.id)).length > 0 && (
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val && !alignsToIds.includes(val)) {
+                            setAlignsToIds((list) => [...list, val]);
+                          }
+                        }}
+                        className="text-xs text-indigo-600 border border-dashed border-indigo-300 px-2 py-0.5 rounded-full bg-white hover:bg-indigo-50 cursor-pointer focus:outline-none"
+                      >
+                        <option value="">+ Align to pattern…</option>
+                        {refArchOptions
+                          .filter((o) => !alignsToIds.includes(o.id))
+                          .map((pat) => (
+                            <option key={pat.id} value={pat.id}>
+                              {pat.name}
+                            </option>
+                          ))}
+                      </select>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-gray-400 mt-1.5">
+                    Optional — link to target reference architectures this initiative moves toward
                   </p>
                 </div>
 

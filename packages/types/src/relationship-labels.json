@@ -246,6 +246,12 @@
       "reverse": "Sign-in for",
       "sentence": "{from} signs in with {to}",
       "reverse_sentence": "{to} is the sign-in for {from}"
+    },
+    "aligns_to": {
+      "forward": "Aligns to",
+      "reverse": "Aligned roadmap items",
+      "sentence": "{from} aligns to {to}",
+      "reverse_sentence": "{to} guides {from}"
     }
   },
   "accountability": {

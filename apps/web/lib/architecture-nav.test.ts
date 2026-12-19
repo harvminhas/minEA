@@ -23,7 +23,7 @@ test("Overview sits alone, then Business, Technology, Organisation, Plan", () =>
     "Applications", "Platforms & cloud", "Servers & devices", "Data stores", "Connections",
   ]);
   assert.deepEqual(groups[3]!.items.map((item) => item.label), ["Vendors & contracts", "People & teams"]);
-  assert.deepEqual(groups[4]!.items.map((item) => item.label), ["Roadmap & renewals", "Investments"]);
+  assert.deepEqual(groups[4]!.items.map((item) => item.label), ["Reference architectures", "Roadmap & renewals", "Investments"]);
 });
 
 test("Advanced reveals only Processes, at the end of Business", () => {

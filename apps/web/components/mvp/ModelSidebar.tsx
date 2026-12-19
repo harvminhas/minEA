@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
+  Blocks,
   Boxes,
   Cable,
   Calendar,
@@ -48,6 +49,7 @@ const ICONS: Record<string, SidebarIcon> = {
   connections: Cable,
   vendors: Shield,
   people: Users,
+  "reference-architectures": Blocks,
   roadmap: Calendar,
   investments: Landmark,
 };
@@ -138,6 +140,7 @@ export function ModelSidebar({
     "data-stores": countTypes(["data_store"]),
     "data-domains": countTypes(["data_domain"]),
     processes: hidden.processes,
+    "reference-architectures": countTypes(["reference_architecture"]),
     roadmap: countTypes(["roadmap_item"]),
   };
 

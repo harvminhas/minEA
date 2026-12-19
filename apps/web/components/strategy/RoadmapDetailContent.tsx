@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Edit2, ExternalLink, MoreHorizontal, Plus, Trash2, X } from "lucide-react";
 import type { RoadmapItemProperties, RoadmapSegment, RoadmapTimelineView, RoadmapTrack } from "@minea/types";
+import type { MinEAObject } from "@minea/types";
 import { objectsApi, relationshipsApi } from "@/lib/api-client";
 import { LinkAffectsDialog } from "@/components/strategy/LinkAffectsDialog";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@/lib/roadmap-affects";
 import { recordOpenPath } from "@/lib/record-href";
 import { catalogQueryKey } from "@/lib/use-model-catalog";
+import { syncRoadmapAlignsToRelationships } from "@/lib/reference-architectures/aligns-to";
 import { useTenancy } from "@/lib/tenancy";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import {
@@ -128,6 +130,38 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
 
   const affectsItems = affectsData?.items ?? [];
   const affectsCatalogObjects = affectsData?.catalogObjects ?? [];
+
+  const alignsToQueryKey = ["roadmap-aligns-to", orgSlug, workspaceSlug, roadmapId] as const;
+  const { data: alignsToData } = useQuery({
+    queryKey: alignsToQueryKey,
+    enabled,
+    queryFn: async () => {
+      const token = await getToken();
+      if (!token) return { alignedIds: [] as string[], patterns: [] as MinEAObject[] };
+      const [rels, patternsRes] = await Promise.all([
+        relationshipsApi.list(orgSlug, workspaceSlug, { from_object_id: roadmapId, type: "aligns_to" }, token),
+        objectsApi.list(orgSlug, workspaceSlug, { type: "reference_architecture", page_size: 200 }, token),
+      ]);
+      return {
+        alignedIds: rels.filter((r) => r.type === "aligns_to").map((r) => r.to_object_id),
+        patterns: patternsRes.items,
+      };
+    },
+  });
+  const alignedPatternIds = alignsToData?.alignedIds ?? [];
+  const refArchPatterns = alignsToData?.patterns ?? [];
+
+  const saveAlignsTo = useMutation({
+    mutationFn: async (nextIds: string[]) => {
+      const token = await getToken();
+      if (!token) throw new Error("Not signed in");
+      await syncRoadmapAlignsToRelationships(orgSlug, workspaceSlug, roadmapId, nextIds, token);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: alignsToQueryKey });
+      queryClient.invalidateQueries({ queryKey: ["relationships", orgSlug, workspaceSlug, "aligns_to"] });
+    },
+  });
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey });
@@ -507,6 +541,71 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
                       disabled={saveAffects.isPending}
                       aria-label={"Remove " + item.object_name}
                       className="text-violet-400 hover:text-violet-700 disabled:opacity-50"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Aligns to (reference architectures) */}
+      <div className="bg-white rounded-xl border border-gray-200 p-4">
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+            Aligns to (reference architectures)
+          </h3>
+          {canEdit && refArchPatterns.filter((p) => !alignedPatternIds.includes(p.id)).length > 0 && (
+            <select
+              value=""
+              disabled={saveAlignsTo.isPending}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val && !alignedPatternIds.includes(val)) {
+                  saveAlignsTo.mutate([...alignedPatternIds, val]);
+                }
+              }}
+              className="text-xs text-indigo-600 border border-dashed border-indigo-300 px-2.5 py-1 rounded-full bg-white hover:bg-indigo-50 cursor-pointer focus:outline-none"
+            >
+              <option value="">+ Align to pattern…</option>
+              {refArchPatterns
+                .filter((p) => !alignedPatternIds.includes(p.id))
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          )}
+        </div>
+        {alignedPatternIds.length === 0 ? (
+          <p className="text-xs text-gray-400">
+            Not aligned to a reference architecture yet (optional — routine upgrades and renewals can stay unaligned).
+          </p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {alignedPatternIds.map((pid) => {
+              const pat = refArchPatterns.find((p) => p.id === pid);
+              return (
+                <span
+                  key={pid}
+                  className="inline-flex items-center gap-1.5 text-xs bg-indigo-50 text-indigo-900 border border-indigo-200 px-2.5 py-1 rounded-full"
+                >
+                  <Link
+                    href={`${basePath}/strategy/reference-architectures/${pid}`}
+                    className="font-medium hover:underline"
+                  >
+                    {pat?.name ?? "Reference architecture"}
+                  </Link>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => saveAlignsTo.mutate(alignedPatternIds.filter((id) => id !== pid))}
+                      className="text-indigo-400 hover:text-indigo-800"
+                      aria-label={"Unlink " + (pat?.name ?? "pattern")}
                     >
                       <X size={12} />
                     </button>

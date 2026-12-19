@@ -78,6 +78,7 @@ ALLOWED_TRIPLES: set[tuple[str, str, str]] = {
     ("affects", "roadmap_item", "application"),
     ("affects", "roadmap_item", "cloud_service"),
     ("affects", "roadmap_item", "model"),
+    ("aligns_to", "roadmap_item", "reference_architecture"),
     ("affects", "tech_debt", "application"),
     ("affects", "tech_debt", "solution"),
     ("affects", "tech_debt", "technical_capability"),

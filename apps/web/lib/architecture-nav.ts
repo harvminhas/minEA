@@ -85,6 +85,7 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
       id: "plan",
       label: "Plan",
       items: [
+        { key: "reference-architectures", label: "Reference architectures", href: `${basePath}/strategy/reference-architectures`, match: ["/strategy/reference-architectures"] },
         { key: "roadmap", label: "Roadmap & renewals", href: `${basePath}/strategy/roadmaps`, match: ["/strategy/roadmaps"] },
         { key: "investments", label: "Investments", href: `${basePath}/views/investments`, match: ["/views/investments"] },
       ],

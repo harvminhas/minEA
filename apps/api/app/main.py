@@ -29,6 +29,7 @@ from app.routers import (
     contact,
     support,
     capability_map,
+    reference_architectures,
     data_layer,
     invitations,
     invites,
@@ -119,6 +120,7 @@ app.include_router(ownership_roles.router, prefix="/api/v1")
 app.include_router(contracts.router, prefix="/api/v1")
 app.include_router(data_layer.router, prefix="/api/v1")
 app.include_router(capability_map.router, prefix="/api/v1")
+app.include_router(reference_architectures.router, prefix="/api/v1")
 app.include_router(journeys.router, prefix="/api/v1")
 app.include_router(relationships.router, prefix="/api/v1")
 app.include_router(catalog.router, prefix="/api/v1")
