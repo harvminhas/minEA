@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   FUNCTIONAL_DIMENSIONS,
   REGIONAL_SCOPES,
@@ -21,6 +21,8 @@ import type { AppLink } from "@/lib/capability-detail";
 import { ConfidenceMark, ScorePips } from "@/components/assessment/ScorePips";
 import { ScoreEditorPanel, type ScoreEditorTarget } from "@/components/assessment/ScoreEditorPanel";
 import { cn } from "@/lib/utils";
+import { useOptimisticSaves } from "@/lib/use-optimistic-saves";
+import { AssessmentSaveStatus } from "@/components/assessment/AssessmentSaveStatus";
 
 export type ProcessLike = { stages?: { capability_ids?: string[] }[] };
 export type EdgeLike = { type?: string; from_object_id?: string; to_object_id?: string };
@@ -48,15 +50,28 @@ export function ActivityAssessmentTab({
   processes: ProcessLike[];
   edges: readonly EdgeLike[];
   canEdit: boolean;
-  onChange: (link: AppLink, next: FunctionalAssessment) => void | Promise<void>;
+  /** Saves the scorecard; reject (throw) so the card can roll back and show the error. */
+  onChange: (link: AppLink, next: FunctionalAssessment) => void | Promise<unknown>;
   pending?: boolean;
   error?: string | null;
 }) {
   const [editor, setEditor] = useState<{ link: AppLink; dimension: FunctionalDimension } | null>(null);
+  // Per-card (by link.relId) optimistic value + saving state, so saving one app only marks that card.
+  const saves = useOptimisticSaves<FunctionalAssessment>(sameFunctionalAssessment);
+  const { reconcile } = saves;
+  useEffect(() => {
+    const server: Record<string, FunctionalAssessment> = {};
+    for (const link of links) server[link.relId] = serverAssessment(link);
+    reconcile(server);
+  }, [links, reconcile]);
+
+  const commit = (link: AppLink, next: FunctionalAssessment) => {
+    void saves.save(link.relId, next, (value) => onChange(link, value));
+  };
 
   const target: ScoreEditorTarget | null = useMemo(() => {
     if (!editor) return null;
-    const assessment = parseFunctionalAssessment(editor.link.attributes?.functional_assessment) ?? { scores: {}, gaps: [], regional_scope: null };
+    const assessment = saves.current(editor.link.relId, serverAssessment(editor.link));
     return {
       title: functionalDescriptor(editor.dimension).label,
       subtitle: `${editor.link.appName} on ${activityName}`,
@@ -78,13 +93,17 @@ export function ActivityAssessmentTab({
             <AppScorecard
               key={link.relId}
               link={link}
+              assessment={saves.value(link.relId, serverAssessment(link))}
+              saving={saves.saving(link.relId)}
+              saved={saves.saved(link.relId)}
+              saveError={saves.error(link.relId)}
               activityId={activityId}
               processes={processes}
               edges={edges}
               canEdit={canEdit}
               activeDimension={editor?.link.relId === link.relId ? editor.dimension : null}
               onEdit={(dimension) => setEditor({ link, dimension })}
-              onAssessment={(next) => void onChange(link, next)}
+              onAssessment={(next) => commit(link, next)}
             />
           ))}
         </div>
@@ -98,9 +117,9 @@ export function ActivityAssessmentTab({
           error={error}
           onClose={() => setEditor(null)}
           onSave={(value) => {
-            const current = parseFunctionalAssessment(editor.link.attributes?.functional_assessment) ?? { scores: {}, gaps: [], regional_scope: null };
+            const current = saves.current(editor.link.relId, serverAssessment(editor.link));
             const next: FunctionalAssessment = { ...current, scores: { ...current.scores, [editor.dimension]: value } };
-            void onChange(editor.link, next);
+            commit(editor.link, next);
             setEditor(null);
           }}
         />
@@ -109,8 +128,20 @@ export function ActivityAssessmentTab({
   );
 }
 
+export function serverAssessment(link: AppLink): FunctionalAssessment {
+  return parseFunctionalAssessment(link.attributes?.functional_assessment) ?? { scores: {}, gaps: [], regional_scope: null };
+}
+
+export function sameFunctionalAssessment(a: FunctionalAssessment, b: FunctionalAssessment): boolean {
+  return JSON.stringify(serializeFunctionalAssessment(a)) === JSON.stringify(serializeFunctionalAssessment(b));
+}
+
 function AppScorecard({
   link,
+  assessment,
+  saving,
+  saved,
+  saveError,
   activityId,
   processes,
   edges,
@@ -120,6 +151,10 @@ function AppScorecard({
   onAssessment,
 }: {
   link: AppLink;
+  assessment: FunctionalAssessment;
+  saving: boolean;
+  saved: boolean;
+  saveError: string | null;
   activityId: string;
   processes: ProcessLike[];
   edges: readonly EdgeLike[];
@@ -128,14 +163,14 @@ function AppScorecard({
   onEdit: (dimension: FunctionalDimension) => void;
   onAssessment: (next: FunctionalAssessment) => void;
 }) {
-  const assessment = parseFunctionalAssessment(link.attributes?.functional_assessment) ?? { scores: {}, gaps: [], regional_scope: null };
   const computed = computeAppProcessCoverage(link.appId, activityId, processes, edges);
   const coverage = coverageFor(assessment, computed);
-  const fitness = displayFitness(link.attributes, computed ? [computed.score] : []);
-  const derived = Boolean(parseFunctionalAssessment(link.attributes?.functional_assessment));
+  const attributes = { ...link.attributes, functional_assessment: serializeFunctionalAssessment(assessment) };
+  const fitness = displayFitness(attributes, computed ? [computed.score] : []);
+  const derived = Boolean(parseFunctionalAssessment(link.attributes?.functional_assessment)) || Object.keys(assessment.scores).length > 0;
 
   return (
-    <section className="rounded-xl border border-[#eef0f4] px-4 py-3.5" data-testid={`functional-scorecard-${link.appId}`}>
+    <section className="rounded-xl border border-[#eef0f4] px-4 py-3.5" data-testid={`functional-scorecard-${link.appId}`} aria-busy={saving || undefined}>
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
           <div className="text-[15px] font-semibold tracking-tight text-[#1c2230]">{link.appName}</div>
@@ -153,6 +188,7 @@ function AppScorecard({
             <span className="text-[12px] text-[#8b90a0]">Fitness not scored</span>
           )}
           {derived ? <span className="text-[11.5px] font-medium text-[#6b7289]">updated from scores</span> : null}
+          <AssessmentSaveStatus saving={saving} saved={saved} testId={`assessment-save-status-${link.appId}`} />
         </div>
       </div>
 
@@ -233,6 +269,11 @@ function AppScorecard({
         )}
         {canEdit ? <GapAdder onAdd={(text) => onAssessment({ ...assessment, gaps: [...assessment.gaps, text] })} /> : null}
       </div>
+      {saveError ? (
+        <p className="mt-2 text-[12.5px] text-red-600" role="alert" data-testid={`assessment-save-error-${link.appId}`}>
+          Could not save: {saveError}
+        </p>
+      ) : null}
     </section>
   );
 }

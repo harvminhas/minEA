@@ -461,7 +461,7 @@ export function SystemObjectDetail({ objectId, accentColor, onClose, onUpdate }:
             canEdit={canEdit}
             pending={assessmentMutation.isPending}
             error={assessmentMutation.error ? (assessmentMutation.error instanceof Error ? assessmentMutation.error.message : "Could not save assessment") : null}
-            onChange={(next) => assessmentMutation.mutate(next)}
+            onChange={(next) => assessmentMutation.mutateAsync(next)}
           />
         )}
 

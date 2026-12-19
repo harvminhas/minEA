@@ -100,7 +100,7 @@ export type CapabilityDetailViewProps = {
   catalogObjects?: readonly CapObj[];
   catalogEdges?: readonly CapEdge[];
   processes?: ProcessLike[];
-  onSetFunctionalAssessment?: (link: AppLink, next: FunctionalAssessment) => void;
+  onSetFunctionalAssessment?: (link: AppLink, next: FunctionalAssessment) => void | Promise<unknown>;
   assessmentError?: string | null;
   assessmentPending?: boolean;
   addDialog?: ReactNode;

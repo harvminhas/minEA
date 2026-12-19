@@ -152,7 +152,7 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
     void queryClient.invalidateQueries({ queryKey: ["relationships"] });
   };
 
-  const run = async (work: (token: string) => Promise<void>) => {
+  const run = async (work: (token: string) => Promise<void>, opts?: { rethrow?: boolean }) => {
     setError("");
     setBusy(true);
     try {
@@ -161,6 +161,8 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
       await work(token);
       refresh();
     } catch (caught) {
+      // Assessment saves show their own error under the scorecard (after rolling back).
+      if (opts?.rethrow) throw caught;
       setError(caught instanceof Error ? caught.message : "Something went wrong.");
     } finally {
       setBusy(false);
@@ -253,8 +255,10 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
       applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: updated });
     });
 
+  // Returns the promise and rethrows on failure so the scorecard can roll back its optimistic value.
   const onSetFunctionalAssessment = (link: AppLink, next: FunctionalAssessment) =>
-    run(async (token) => {
+    run(
+      async (token) => {
       const fitness = displayFitness({ ...link.attributes, functional_assessment: serializeFunctionalAssessment(next) });
       const updated = await relationshipsApi.updateAttributes(
         orgSlug,
@@ -268,7 +272,9 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
         token
       );
       applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { relationship: updated });
-    });
+      },
+      { rethrow: true },
+    );
 
   const onAddActivity = (name: string) =>
     run(async (token) => {
@@ -403,8 +409,9 @@ export function CapabilityDetailPage({ capabilityId }: { capabilityId: string })
       catalogObjects={objects as CapabilityRecord[]}
       catalogEdges={edges}
       processes={mapped.processes}
-      onSetFunctionalAssessment={(link, next) => void onSetFunctionalAssessment(link, next)}
+      onSetFunctionalAssessment={onSetFunctionalAssessment}
       assessmentError={error}
+      assessmentPending={busy}
       onAddActivity={(name) => onAddActivity(name)}
       structure={structure}
       relationshipGroups={mapped.groups}

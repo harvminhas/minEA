@@ -9,8 +9,10 @@
  * "Sign in" become one "Open BuboMap" button to /home, the same place sign-in lands people:
  * it opens the last org/workspace Ask page, or the create-org flow when there is no org yet.
  */
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useOptionalAuth } from "@/lib/auth-context";
+import { GO_TO_ORG_LABEL, loadOrgName, orgButtonLabel } from "@/lib/marketing-org-label";
 
 export type Visitor = "unknown" | "signed_out" | "signed_in";
 
@@ -52,14 +54,47 @@ export function HeroCtas() {
   );
 }
 
-/** Header right side: Sign in + Get started free, or Open BuboMap. */
+export { GO_TO_ORG_LABEL };
+
+/**
+ * Signed-in top-right button label: the org /home opens (org name), or "Go to your org" while the
+ * org list loads or when there is no org. Reads /orgs once, only when signed in.
+ */
+export function useSignedInOrgName(signedIn: boolean): string | null {
+  const auth = useOptionalAuth();
+  const [name, setName] = useState<string | null>(null);
+  const getToken = auth?.getToken;
+  useEffect(() => {
+    if (!signedIn || !getToken) {
+      setName(null);
+      return;
+    }
+    let cancelled = false;
+    loadOrgName(getToken)
+      .then((value) => {
+        if (!cancelled) setName(value);
+      })
+      .catch(() => {
+        if (!cancelled) setName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn, getToken]);
+  return name;
+}
+
+/** Header right side: Sign in + Get started free, or the org name ("Go to your org" fallback) linking to /home. */
 export function NavCtas() {
   const visitor = useVisitor();
-  if (visitor === "signed_in") {
+  const signedIn = visitor === "signed_in";
+  const orgName = useSignedInOrgName(signedIn);
+  if (signedIn) {
+    const label = orgButtonLabel(orgName);
     return (
       <div className="navright" data-visitor="signed_in">
-        <Link className="btn btn-primary btn-sm" href={APP_HREF}>
-          {OPEN_APP_LABEL}
+        <Link className="btn btn-primary btn-sm max-w-[220px]" href={APP_HREF} title={label} data-testid="nav-org-button">
+          <span className="inline-block max-w-[180px] truncate align-bottom">{label}</span>
         </Link>
       </div>
     );

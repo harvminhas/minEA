@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   NONFUNCTIONAL_DIMENSIONS,
   emptyNonfunctionalAssessment,
@@ -14,6 +14,8 @@ import {
 import { ConfidenceMark, ScorePips } from "@/components/assessment/ScorePips";
 import { ScoreEditorPanel, type ScoreEditorTarget } from "@/components/assessment/ScoreEditorPanel";
 import { cn } from "@/lib/utils";
+import { useOptimisticSaves } from "@/lib/use-optimistic-saves";
+import { AssessmentSaveStatus } from "@/components/assessment/AssessmentSaveStatus";
 
 export function ApplicationAssessmentTab({
   appName,
@@ -27,12 +29,24 @@ export function ApplicationAssessmentTab({
   appName: string;
   properties: Record<string, unknown> | null | undefined;
   canEdit: boolean;
-  onChange: (next: NonfunctionalAssessment) => void | Promise<void>;
+  /** Saves the assessment; reject (throw) so the tab can roll back and show the error. */
+  onChange: (next: NonfunctionalAssessment) => void | Promise<unknown>;
   pending?: boolean;
   error?: string | null;
   className?: string;
 }) {
-  const assessment = parseNonfunctionalAssessment(properties?.nonfunctional_assessment) ?? emptyNonfunctionalAssessment();
+  const serverAssessment = parseNonfunctionalAssessment(properties?.nonfunctional_assessment) ?? emptyNonfunctionalAssessment();
+  // Optimistic value + saving state while the save is in flight; rolls back to server props on failure.
+  const saves = useOptimisticSaves<NonfunctionalAssessment>(sameNonfunctionalAssessment);
+  const assessment = saves.value(APP_KEY, serverAssessment);
+  const { reconcile } = saves;
+  const serverJson = JSON.stringify(serializeNonfunctionalAssessment(serverAssessment));
+  useEffect(() => {
+    reconcile({ [APP_KEY]: parseNonfunctionalAssessment(properties?.nonfunctional_assessment) ?? emptyNonfunctionalAssessment() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverJson, reconcile]);
+  const saving = saves.saving(APP_KEY);
+  const saveError = saves.error(APP_KEY);
   const [dimension, setDimension] = useState<NonfunctionalDimension | null>(null);
   const target: ScoreEditorTarget | null = useMemo(() => {
     if (!dimension) return null;
@@ -46,9 +60,12 @@ export function ApplicationAssessmentTab({
 
   return (
     <div className={cn("px-6 py-4", className)} data-testid="application-assessment">
-      <p className="mb-3 max-w-[520px] text-[13px] text-[#5b6170]">
-        Rate this application once. A summary appears on every capability that uses it. Vendor, cost, lifecycle, SLA, and criticality stay on the Details tab.
-      </p>
+      <div className="mb-3 flex items-start gap-3" aria-busy={saving || undefined}>
+        <p className="max-w-[520px] text-[13px] text-[#5b6170]">
+          Rate this application once. A summary appears on every capability that uses it. Vendor, cost, lifecycle, SLA, and criticality stay on the Details tab.
+        </p>
+        <AssessmentSaveStatus saving={saving} saved={saves.saved(APP_KEY)} testId="application-assessment-save-status" className="mt-0.5 shrink-0" />
+      </div>
       <div className="divide-y divide-[#f3f4f8]">
         {NONFUNCTIONAL_DIMENSIONS.map((key) => {
           const item = assessment.scores[key];
@@ -75,7 +92,13 @@ export function ApplicationAssessmentTab({
           );
         })}
       </div>
-      {error ? <p className="mt-3 text-[12.5px] text-red-600">{error}</p> : null}
+      {saveError ? (
+        <p className="mt-3 text-[12.5px] text-red-600" role="alert" data-testid="application-assessment-save-error">
+          Could not save: {saveError}
+        </p>
+      ) : error ? (
+        <p className="mt-3 text-[12.5px] text-red-600">{error}</p>
+      ) : null}
       {dimension && target ? (
         <ScoreEditorPanel
           target={target}
@@ -84,14 +107,21 @@ export function ApplicationAssessmentTab({
           error={error}
           onClose={() => setDimension(null)}
           onSave={(value) => {
-            const next: NonfunctionalAssessment = { scores: { ...assessment.scores, [dimension]: value } };
-            void onChange(next);
+            const base = saves.current(APP_KEY, serverAssessment);
+            const next: NonfunctionalAssessment = { scores: { ...base.scores, [dimension]: value } };
+            void saves.save(APP_KEY, next, (v) => onChange(v));
             setDimension(null);
           }}
         />
       ) : null}
     </div>
   );
+}
+
+const APP_KEY = "application";
+
+export function sameNonfunctionalAssessment(a: NonfunctionalAssessment, b: NonfunctionalAssessment): boolean {
+  return JSON.stringify(serializeNonfunctionalAssessment(a)) === JSON.stringify(serializeNonfunctionalAssessment(b));
 }
 
 function evidenceLabel(item: DimensionScore | null | undefined): string | undefined {
