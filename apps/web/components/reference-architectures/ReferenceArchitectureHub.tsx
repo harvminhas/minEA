@@ -29,10 +29,8 @@ import { usePermissions } from "@/lib/use-permissions";
 import { objectsApi, referenceArchitecturesApi, relationshipsApi } from "@/lib/api-client";
 import {
   alignedRoadmapIdsForPattern,
-  computePatternSpend,
   computePatternStats,
   computeUnalignedRoadmapItems,
-  formatCompactSpend,
   parseRefArchSpec,
   type ReferenceArchitectureSpec,
   type SuggestedRefArchPattern,
@@ -211,19 +209,9 @@ export function ReferenceArchitectureHub() {
       const alignedRoadmaps = alignedIds
         .map((id) => roadmapById.get(id))
         .filter((r): r is MinEAObject => Boolean(r));
-      const spend = computePatternSpend(alignedRoadmaps);
-      return { obj, spec, stats, alignedRoadmaps, spend };
+      return { obj, spec, stats, alignedRoadmaps };
     });
   }, [patterns, validObjectIds, alignsToRels, roadmapById]);
-
-  const totalOpenGaps = patternCards.reduce((sum, c) => sum + c.stats.gapRoles, 0);
-  const totalFunded = useMemo(() => {
-    const alignedUniqueIds = new Set(alignsToRels.map((r) => r.from_object_id));
-    const alignedUniqueRoadmaps = Array.from(alignedUniqueIds)
-      .map((id) => roadmapById.get(id))
-      .filter((r): r is MinEAObject => Boolean(r));
-    return computePatternSpend(alignedUniqueRoadmaps).total;
-  }, [alignsToRels, roadmapById]);
 
   const unalignedRoadmaps = useMemo(
     () => computeUnalignedRoadmapItems(roadmaps, alignsToRels),
@@ -240,7 +228,7 @@ export function ReferenceArchitectureHub() {
               Reference architectures
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Define what good looks like, spot gaps in your current stack, and track spend moving toward each target.
+              Define what good looks like for each part of your architecture.
             </p>
           </div>
           {canCreate && (
@@ -430,11 +418,7 @@ export function ReferenceArchitectureHub() {
             </h2>
             {patterns.length > 0 && (
               <div className="text-xs text-slate-500">
-                {patterns.length} {patterns.length === 1 ? "pattern" : "patterns"} ·{" "}
-                {totalOpenGaps} open {totalOpenGaps === 1 ? "gap" : "gaps"}
-                {totalFunded > 0 && (
-                  <> · {formatCompactSpend(totalFunded)} funded across aligned roadmap items</>
-                )}
+                {patterns.length} {patterns.length === 1 ? "pattern" : "patterns"}
               </div>
             )}
           </div>
@@ -450,7 +434,7 @@ export function ReferenceArchitectureHub() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {patternCards.map(({ obj, spec, stats, alignedRoadmaps, spend }) => {
+              {patternCards.map(({ obj, spec, stats, alignedRoadmaps }) => {
                 const isComplete = stats.totalRoles > 0 && stats.gapRoles === 0;
                 return (
                   <Link
@@ -480,11 +464,7 @@ export function ReferenceArchitectureHub() {
                           <span className="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             Complete
                           </span>
-                        ) : (
-                          <span className="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                            {stats.gapRoles} {stats.gapRoles === 1 ? "gap" : "gaps"}
-                          </span>
-                        )}
+                        ) : null}
                       </div>
 
                       {/* Mini horizontal layer-strip preview */}
@@ -503,14 +483,14 @@ export function ReferenceArchitectureHub() {
                                 return (
                                   <div
                                     key={role.id}
-                                    title={`${role.name} (${filled ? "Slotted" : "Gap"})`}
+                                    title={`${role.name} (${filled ? "Slotted" : "No system slotted"})`}
                                     className={cn(
                                       "h-2.5 flex-1 rounded-sm",
                                       filled
                                         ? isComplete
                                           ? "bg-emerald-300"
                                           : "bg-indigo-300/90"
-                                        : "bg-amber-100 border border-dashed border-amber-400"
+                                        : "bg-white border border-dashed border-slate-300"
                                     )}
                                   />
                                 );
@@ -527,19 +507,10 @@ export function ReferenceArchitectureHub() {
                         <span className="font-semibold text-slate-800">
                           {stats.filledRoles} of {stats.totalRoles} roles filled
                         </span>
-                        <span className={isComplete ? "text-emerald-600 font-medium" : "text-amber-600 font-medium"}>
-                          · {isComplete ? "0 gaps · Complete" : `${stats.gapRoles} ${stats.gapRoles === 1 ? "gap" : "gaps"}`}
-                        </span>
                         <span className="inline-flex items-center gap-1 text-slate-500">
                           <Calendar className="w-3.5 h-3.5 text-slate-400" />
                           {alignedRoadmaps.length} roadmap {alignedRoadmaps.length === 1 ? "item" : "items"}
                         </span>
-                        {spend.total > 0 && (
-                          <span className="font-semibold text-slate-900">
-                            {formatCompactSpend(spend.total)}{" "}
-                            <span className="font-normal text-slate-500">funded</span>
-                          </span>
-                        )}
                       </div>
                       <span className="inline-flex items-center gap-1 font-semibold text-indigo-600 group-hover:translate-x-0.5 transition-transform">
                         Open <ArrowRight className="w-3.5 h-3.5" />

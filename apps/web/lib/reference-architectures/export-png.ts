@@ -1,5 +1,8 @@
 import type { MinEAObject } from "@minea/types";
-import { computePatternStats, formatCompactSpend, type ReferenceArchitectureSpec } from "./types";
+import { computePatternStats, type ReferenceArchitectureSpec } from "./types";
+
+/** Horizontal gap between role cards in a layer (see colGap). */
+const ROLE_COL_GAP = 72;
 
 function esc(text: string): string {
   return text
@@ -21,12 +24,11 @@ export interface ExportPatternPngOptions {
   objectById: ReadonlyMap<string, MinEAObject>;
   showFlows: boolean;
   alignedCount: number;
-  fundedSpend: number;
 }
 
 /**
  * Renders a crisp, publication-grade SVG of the Reference Architecture diagram
- * (including cross-cutting pillar, horizontal layers, slotted systems, gap slots,
+ * (including cross-cutting pillar, horizontal layers, slotted systems, unfilled roles,
  * routed flows, and subtle BuboMap branding footer) and downloads it as a 2x PNG.
  */
 export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
@@ -34,7 +36,7 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   width: number;
   height: number;
 } {
-  const { name, orgName, spec, objectById, showFlows, alignedCount, fundedSpend } = opts;
+  const { name, orgName, spec, objectById, showFlows, alignedCount } = opts;
   const pillars = spec.layers.filter((l) => l.kind === "pillar");
   const hLayers = spec.layers.filter((l) => l.kind !== "pillar");
   const stats = computePatternStats(spec, new Set(objectById.keys()));
@@ -77,7 +79,9 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
     layerBoxes.push({ layer, idx, x: mainX, y: curY, w: mainW, h, filledCount });
 
     const innerW = mainW - layerPadX * 2;
-    const colGap = 12;
+      // Wide enough that a horizontal flow label (e.g. "Events") sits on the arrow in
+    // the gap between two role cards instead of overlapping either card.
+  const colGap = ROLE_COL_GAP;
     const cardW = (innerW - colGap * (cols - 1)) / cols;
     roles.forEach((role, rIdx) => {
       const col = rIdx % cols;
@@ -128,9 +132,6 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
     <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
     </marker>
-    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
-    </marker>
     <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1"/>
     </marker>
@@ -145,9 +146,7 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   parts.push(`<text x="${pad}" y="${pad + 22}" font-family="${font}" font-size="20" font-weight="700" fill="#0f172a">${esc(trunc(name, 64))}</text>`);
   const subtitle = [
     `${stats.filledRoles} of ${stats.totalRoles} roles filled`,
-    stats.gapRoles > 0 ? `${stats.gapRoles} ${stats.gapRoles === 1 ? "gap" : "gaps"}` : "Complete",
     alignedCount > 0 ? `${alignedCount} aligned roadmap ${alignedCount === 1 ? "item" : "items"}` : null,
-    fundedSpend > 0 ? `${formatCompactSpend(fundedSpend)} funded` : null,
   ].filter(Boolean).join(" · ");
   parts.push(`<text x="${pad}" y="${pad + 44}" font-family="${font}" font-size="12.5" font-weight="500" fill="#475569">${esc(subtitle)}</text>`);
 
@@ -173,11 +172,9 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
       if (!rect) continue;
       const slotted = role.object_ids.map((id) => objectById.get(id)).filter((o): o is MinEAObject => Boolean(o));
       if (rect.isGap) {
-        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 3"/>`);
+        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" fill-opacity="0.6" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, 24))}</text>`);
-        parts.push(`<rect x="${rect.x + rect.w - 42}" y="${rect.y + 10}" width="32" height="16" rx="4" fill="#fef3c7"/>`);
-        parts.push(`<text x="${rect.x + rect.w - 26}" y="${rect.y + 21}" text-anchor="middle" font-family="${font}" font-size="9" font-weight="700" fill="#b45309">GAP</text>`);
-        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 44}" font-family="${font}" font-size="11" fill="#b45309">No system slotted</text>`);
+        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 44}" font-family="${font}" font-size="11" fill="#94a3b8">No system slotted</text>`);
       } else {
         parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, 26))}</text>`);
@@ -201,11 +198,10 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
       const a = roleRects.get(flow.from_role_id);
       const b = roleRects.get(flow.to_role_id);
       if (!a || !b) continue;
-      const isGapFlow = a.isGap || b.isGap;
       const isPillarFlow = a.isPillar || b.isPillar;
-      const stroke = isGapFlow ? "#d97706" : isPillarFlow ? "#6366f1" : "#64748b";
-      const dash = isGapFlow || isPillarFlow || flow.dashed ? 'stroke-dasharray="5 3"' : "";
-      const marker = isGapFlow ? "url(#arr-amber)" : isPillarFlow ? "url(#arr-indigo)" : "url(#arr-slate)";
+      const stroke = isPillarFlow ? "#6366f1" : "#64748b";
+      const dash = isPillarFlow || flow.dashed ? 'stroke-dasharray="5 3"' : "";
+      const marker = isPillarFlow ? "url(#arr-indigo)" : "url(#arr-slate)";
 
       let x1 = a.x + a.w / 2;
       let y1 = a.y + a.h;
@@ -224,7 +220,8 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
         y2 = b.y + b.h / 2;
         d = `M ${x1} ${y1} L ${x2} ${y2}`;
         lx = (x1 + x2) / 2;
-        ly = (y1 + y2) / 2 - 8;
+        // Label sits on the arrow itself, centred in the gap between the cards.
+        ly = (y1 + y2) / 2;
       } else if (a.isPillar && !b.isPillar) {
         x1 = a.x + a.w;
         y1 = a.y + a.h / 2;

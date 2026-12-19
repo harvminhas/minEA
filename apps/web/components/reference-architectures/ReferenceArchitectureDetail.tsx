@@ -28,15 +28,11 @@ import { useAppStore } from "@/lib/store";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { objectsApi, referenceArchitecturesApi, relationshipsApi } from "@/lib/api-client";
-import { CreateRoadmapPanel } from "@/components/strategy/CreateRoadmapPanel";
-import { INVESTMENT_CATEGORIES, resolveRoadmapSpend } from "@/lib/investment-pipeline";
 import { formatRoadmapTimelineLabel, roadmapDetailPath } from "@/lib/roadmap-utils";
 import { modelPath } from "@/lib/mvp-paths";
 import {
   alignedRoadmapIdsForPattern,
-  computePatternSpend,
   computePatternStats,
-  formatCompactSpend,
   makeId,
   parseRefArchSpec,
   pruneInvalidFlows,
@@ -61,7 +57,6 @@ interface MeasuredFlow {
   d: string;
   labelX: number;
   labelY: number;
-  isGap: boolean;
   isPillar: boolean;
 }
 
@@ -90,7 +85,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug, basePath } = useTenancy();
   const activeOrg = useAppStore((s) => s.activeOrg);
-  const { canEdit, canCreate, canDelete } = usePermissions();
+  const { canEdit, canDelete } = usePermissions();
   const queryClient = useQueryClient();
   const enabled = useAuthQueryEnabled();
 
@@ -115,7 +110,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   const [flowTo, setFlowTo] = useState("");
   const [flowLabel, setFlowLabel] = useState("");
   const [showLinkRoadmap, setShowLinkRoadmap] = useState(false);
-  const [createRoadmapForRole, setCreateRoadmapForRole] = useState<RefArchRole | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // SVG flow measurement refs
@@ -207,7 +201,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     () => roadmaps.filter((r) => !alignedRoadmapIdSet.has(r.id)),
     [roadmaps, alignedRoadmapIdSet]
   );
-  const spend = useMemo(() => computePatternSpend(alignedRoadmaps), [alignedRoadmaps]);
 
   // Persist spec updates
   const updatePatternMutation = useMutation({
@@ -356,10 +349,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         r.id,
         {
           isPillar: r.isPillar,
-          isGap:
-            validObjectIds.size > 0
-              ? !r.object_ids.some((id) => validObjectIds.has(id))
-              : r.object_ids.length === 0,
         },
       ])
     );
@@ -387,7 +376,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
       const aMeta = roleMeta.get(flow.from_role_id);
       const bMeta = roleMeta.get(flow.to_role_id);
-      const isGap = Boolean(aMeta?.isGap || bMeta?.isGap);
       const isPillar = Boolean(aMeta?.isPillar || bMeta?.isPillar);
 
       let d = "";
@@ -403,7 +391,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         const y2 = b.y + b.h / 2;
         d = `M ${x1} ${y1} L ${x2} ${y2}`;
         labelX = (x1 + x2) / 2;
-        labelY = (y1 + y2) / 2 - 11;
+        labelY = (y1 + y2) / 2;
       } else if (aMeta?.isPillar && !bMeta?.isPillar) {
         const x1 = a.x + a.w;
         const y1 = a.y + a.h / 2;
@@ -425,7 +413,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         labelY = midY;
       }
 
-      out.push({ flow, d, labelX, labelY, isGap, isPillar });
+      out.push({ flow, d, labelX, labelY, isPillar });
     }
     setMeasuredFlows((prev) => {
       if (
@@ -434,7 +422,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           (p, i) =>
             p.flow.id === out[i]!.flow.id &&
             p.d === out[i]!.d &&
-            p.isGap === out[i]!.isGap &&
             p.isPillar === out[i]!.isPillar
         )
       ) {
@@ -575,7 +562,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         objectById,
         showFlows,
         alignedCount: alignedRoadmaps.length,
-        fundedSpend: spend.total,
       });
     } finally {
       setExporting(false);
@@ -586,7 +572,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     const slotted = role.object_ids
       .map((id) => objectById.get(id))
       .filter((o): o is MinEAObject => Boolean(o));
-    const isGap = slotted.length === 0;
+    const isEmpty = slotted.length === 0;
     const isPicking =
       slottingRoleKey?.layerId === layer.id && slottingRoleKey?.roleId === role.id;
     const filteredCandidates = slotSearch.trim()
@@ -606,9 +592,9 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         onMouseEnter={() => setHoveredRoleId(role.id)}
         onMouseLeave={() => setHoveredRoleId((cur) => (cur === role.id ? null : cur))}
         className={cn(
-          "relative z-10 rounded-xl p-3 transition-all",
-          isGap
-            ? "border border-dashed border-amber-300 bg-amber-50/50 hover:border-amber-400"
+          "relative z-10 rounded-xl px-3 py-2.5 transition-all",
+          isEmpty
+            ? "border border-dashed border-slate-300 bg-white/60 hover:border-indigo-300"
             : "border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-indigo-300",
           hoveredRoleId === role.id && "ring-2 ring-indigo-200/80"
         )}
@@ -620,13 +606,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {isGap ? (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide bg-amber-100 text-amber-800">
-                GAP
-              </span>
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-            )}
+            {!isEmpty && <CheckCircle2 className="w-4 h-4 text-emerald-500" />}
             {canEdit && (
               <button
                 type="button"
@@ -640,9 +620,9 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           </div>
         </div>
 
-        {isGap ? (
+        {isEmpty ? (
           <div className="mt-2 space-y-2">
-            <div className="text-[11px] text-amber-800/90">No system slotted</div>
+            <div className="text-[11px] text-slate-400">No system slotted</div>
             <div className="flex flex-wrap items-center gap-1.5">
               {canEdit && (
                 <button
@@ -656,17 +636,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 >
                   <Plus className="w-3 h-3" />
                   Slot system
-                </button>
-              )}
-              {canCreate && (
-                <button
-                  type="button"
-                  data-testid={`gap-roadmap-btn-${role.id}`}
-                  onClick={() => setCreateRoadmapForRole(role)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300 bg-white text-[11px] font-semibold text-amber-800 hover:bg-amber-50"
-                >
-                  <Plus className="w-3 h-3" />
-                  Add to roadmap
                 </button>
               )}
             </div>
@@ -806,7 +775,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-[#f8f9fb]">
-      <div className="max-w-[1380px] w-full mx-auto px-4 sm:px-8 py-5 space-y-5">
+      <div className="max-w-[1380px] w-full mx-auto px-4 sm:px-8 py-3 space-y-3">
         {/* Breadcrumb */}
         <nav className="flex items-center gap-1.5 text-xs text-slate-500">
           <span>Plan</span>
@@ -886,29 +855,10 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 {stats.filledRoles} of {stats.totalRoles} roles filled
               </span>
               <span>·</span>
-              <span
-                className={cn(
-                  "font-semibold",
-                  stats.gapRoles > 0 ? "text-amber-600" : "text-emerald-600"
-                )}
-              >
-                {stats.gapRoles > 0
-                  ? `${stats.gapRoles} ${stats.gapRoles === 1 ? "gap" : "gaps"}`
-                  : "0 gaps"}
-              </span>
-              <span>·</span>
               <span>
                 {alignedRoadmaps.length} aligned roadmap{" "}
                 {alignedRoadmaps.length === 1 ? "item" : "items"}
               </span>
-              {spend.total > 0 && (
-                <>
-                  <span>·</span>
-                  <span className="font-semibold text-slate-900">
-                    {formatCompactSpend(spend.total)} funded
-                  </span>
-                </>
-              )}
             </div>
           </div>
 
@@ -971,12 +921,12 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           </div>
         </div>
 
-        {/* Main 2-column grid */}
-        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start pb-8">
+        {/* Diagram (full content width) with aligned roadmap items below */}
+        <div className="space-y-5 pb-8">
           {/* Left: Layered Visual Canvas */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
             {/* Canvas header bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 border-b border-slate-100">
               <div className="text-xs font-semibold text-slate-700">
                 Target pattern · {stats.layerCount} {stats.layerCount === 1 ? "layer" : "layers"}
                 {stats.pillarCount > 0 &&
@@ -1028,10 +978,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                   <span className="inline-flex items-center gap-1">
                     <span className="w-2.5 h-2.5 rounded-xs border border-indigo-300 bg-indigo-50" />
                     Slotted system
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs border border-dashed border-amber-400 bg-amber-50" />
-                    Gap
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="w-3.5 h-0.5 bg-slate-400" />
@@ -1134,7 +1080,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             )}
 
             {/* Diagram body */}
-            <div ref={canvasRef} className="relative p-5">
+            <div ref={canvasRef} className="relative px-5 py-3">
               {/* Auto-routed SVG flows overlay */}
               {showFlows && measuredFlows.length > 0 && canvasSize.w > 0 && (
                 <svg
@@ -1156,17 +1102,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
                     </marker>
                     <marker
-                      id="ra-arrow-amber"
-                      viewBox="0 0 10 10"
-                      refX="8"
-                      refY="5"
-                      markerWidth="6"
-                      markerHeight="6"
-                      orient="auto-start-reverse"
-                    >
-                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
-                    </marker>
-                    <marker
                       id="ra-arrow-indigo"
                       viewBox="0 0 10 10"
                       refX="8"
@@ -1178,18 +1113,14 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" />
                     </marker>
                   </defs>
-                  {measuredFlows.map(({ flow, d, labelX, labelY, isGap, isPillar }) => {
+                  {measuredFlows.map(({ flow, d, labelX, labelY, isPillar }) => {
                     const isHighlighted =
                       hoveredRoleId !== null &&
                       (flow.from_role_id === hoveredRoleId || flow.to_role_id === hoveredRoleId);
                     const isDimmed = hoveredRoleId !== null && !isHighlighted;
-                    const stroke = isGap ? "#d97706" : isPillar ? "#6366f1" : "#64748b";
-                    const markerEnd = isGap
-                      ? "url(#ra-arrow-amber)"
-                      : isPillar
-                        ? "url(#ra-arrow-indigo)"
-                        : "url(#ra-arrow-slate)";
-                    const dashed = isGap || isPillar || flow.dashed;
+                    const stroke = isPillar ? "#6366f1" : "#64748b";
+                    const markerEnd = isPillar ? "url(#ra-arrow-indigo)" : "url(#ra-arrow-slate)";
+                    const dashed = isPillar || flow.dashed;
                     return (
                       <g
                         key={flow.id}
@@ -1323,7 +1254,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 )}
 
                 {/* Right horizontal layers stack */}
-                <div className="flex-1 min-w-0 space-y-9">
+                <div className="flex-1 min-w-0 space-y-7">
                   {hLayers.map((layer, idx) => {
                     const filledCount = layer.roles.filter((r) =>
                       r.object_ids.some((id) => objectById.has(id))
@@ -1332,7 +1263,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       <div
                         key={layer.id}
                         data-testid={`layer-${layer.id}`}
-                        className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3.5 space-y-3"
+                        className="rounded-2xl border border-slate-200/90 bg-slate-50/70 px-3.5 py-2.5 space-y-2.5"
                       >
                         {/* Right-aligned layer header so vertical arrows never cross titles */}
                         <div className="flex items-center justify-end gap-2 text-xs">
@@ -1371,7 +1302,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
                         <div
                           className={cn(
-                            "grid gap-3",
+                            "grid gap-y-3 gap-x-[72px]",
                             layer.roles.length >= 3
                               ? "grid-cols-1 md:grid-cols-3"
                               : "grid-cols-1 md:grid-cols-2"
@@ -1418,7 +1349,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
             {/* Bottom AI edit bar */}
             {canEdit && (
-              <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/40 space-y-2">
+              <div className="px-5 py-2.5 border-t border-slate-100 bg-slate-50/40 space-y-2">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1481,98 +1412,37 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             )}
 
             {/* Branded footer */}
-            <div className="flex items-center justify-between px-5 py-2.5 border-t border-slate-100 text-[11px] text-slate-400">
+            <div className="flex items-center justify-between px-5 py-2 border-t border-slate-100 text-[11px] text-slate-400">
               <span>{activeOrg?.name ? `${activeOrg.name} · Target state` : "Target state"}</span>
               <span className="font-semibold text-slate-500">BuboMap · Reference Architecture</span>
             </div>
           </div>
 
-          {/* Right Rail */}
-          <aside className="space-y-4">
-            {/* Funded spend card */}
-            <div
-              data-testid="funded-spend-card"
-              className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3"
-            >
-              <div className="text-xs font-semibold text-slate-600">Funded spend</div>
-              <div>
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-3xl font-bold tracking-tight text-slate-900">
-                    {formatCompactSpend(spend.total)}
-                  </span>
-                  {spend.total > 0 && (
-                    <span className="text-xs text-slate-400">
-                      {spend.estimated ? "est." : "this year"}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Rolled up from aligned roadmap items
-                </p>
-              </div>
-
-              {spend.total > 0 && (
-                <>
-                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden flex">
-                    {INVESTMENT_CATEGORIES.map((cat) => {
-                      const val = spend.byCategory[cat.value] ?? 0;
-                      if (val <= 0) return null;
-                      const pct = (val / spend.total) * 100;
-                      return (
-                        <div
-                          key={cat.value}
-                          style={{ width: `${pct}%`, backgroundColor: cat.color }}
-                          title={`${cat.label}: ${formatCompactSpend(val)}`}
-                        />
-                      );
-                    })}
-                  </div>
-                  <div className="space-y-1.5 pt-1">
-                    {INVESTMENT_CATEGORIES.map((cat) => {
-                      const val = spend.byCategory[cat.value] ?? 0;
-                      if (val <= 0) return null;
-                      return (
-                        <div key={cat.value} className="flex items-center justify-between text-xs">
-                          <span className="inline-flex items-center gap-1.5 text-slate-600">
-                            <span
-                              className="w-2 h-2 rounded-xs"
-                              style={{ backgroundColor: cat.color }}
-                            />
-                            {cat.label}
-                          </span>
-                          <span className="font-semibold text-slate-800">
-                            {formatCompactSpend(val)}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
+          {/* Aligned roadmap items: horizontal strip below the diagram */}
+          <div
+            data-testid="aligned-roadmaps-card"
+            className="bg-white rounded-2xl border border-slate-200/90 shadow-xs px-5 py-3.5 flex flex-col md:flex-row md:items-center gap-3 md:gap-5"
+          >
+            <div className="shrink-0 flex md:flex-col md:items-start items-baseline gap-1.5 md:gap-0">
+              <div className="text-xs font-semibold text-slate-900">Aligned roadmap items</div>
+              <span className="text-xs text-slate-400">{alignedRoadmaps.length}</span>
             </div>
 
-            {/* Aligned roadmap items card */}
-            <div
-              data-testid="aligned-roadmaps-card"
-              className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold text-slate-900">Aligned roadmap items</div>
-                <span className="text-xs text-slate-400">{alignedRoadmaps.length}</span>
-              </div>
-
               {alignedRoadmaps.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  No roadmap items aligned yet. Link existing initiatives or create one from a gap.
+                <p className="flex-1 text-xs text-slate-500">
+                  No roadmap items aligned yet. Link an existing roadmap item to this architecture.
                 </p>
               ) : (
-                <div className="divide-y divide-slate-100">
+                <div className="flex-1 flex flex-col sm:flex-row sm:flex-wrap gap-3">
                   {alignedRoadmaps.map((item) => {
                     const props = (item.properties ?? {}) as RoadmapItemProperties;
-                    const itemSpend = resolveRoadmapSpend(props);
-                    const timeline = formatRoadmapTimelineLabel(props);
+                    const timelineLabel = formatRoadmapTimelineLabel(props);
+                    const timeline = timelineLabel === "—" ? "" : timelineLabel;
                     return (
-                      <div key={item.id} className="py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-2">
+                      <div
+                        key={item.id}
+                        className="flex-1 min-w-[200px] flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5"
+                      >
                         <div className="min-w-0">
                           <Link
                             href={roadmapDetailPath(orgSlug, workspaceSlug, item.id)}
@@ -1580,14 +1450,9 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           >
                             {item.name}
                           </Link>
-                          <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
-                            {timeline && <span>{timeline}</span>}
-                            {itemSpend.amount > 0 && (
-                              <span className="font-semibold text-slate-700">
-                                · {formatCompactSpend(itemSpend.amount)}
-                              </span>
-                            )}
-                          </div>
+                          {timeline && (
+                            <div className="text-[11px] text-slate-500 mt-0.5">{timeline}</div>
+                          )}
                         </div>
                         {canEdit && (
                           <button
@@ -1606,7 +1471,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
               )}
 
               {canEdit && (
-                <div className="pt-1">
+                <div className={cn("shrink-0", showLinkRoadmap && "w-full md:w-72")}>
                   {showLinkRoadmap ? (
                     <div className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-2.5 space-y-2">
                       <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-800">
@@ -1621,26 +1486,18 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                         </div>
                       ) : (
                         <div className="max-h-40 overflow-y-auto space-y-1">
-                          {unlinkedRoadmaps.map((rm) => {
-                            const rmSpend = resolveRoadmapSpend((rm.properties ?? {}) as RoadmapItemProperties);
-                            return (
-                              <button
-                                key={rm.id}
-                                type="button"
-                                data-testid={`link-roadmap-option-${rm.id}`}
-                                disabled={linkRoadmapMutation.isPending}
-                                onClick={() => linkRoadmapMutation.mutate(rm.id)}
-                                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-left text-xs"
-                              >
-                                <span className="truncate font-medium text-slate-800">{rm.name}</span>
-                                {rmSpend.amount > 0 && (
-                                  <span className="text-[11px] font-semibold text-indigo-700 shrink-0">
-                                    {formatCompactSpend(rmSpend.amount)}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
+                          {unlinkedRoadmaps.map((rm) => (
+                            <button
+                              key={rm.id}
+                              type="button"
+                              data-testid={`link-roadmap-option-${rm.id}`}
+                              disabled={linkRoadmapMutation.isPending}
+                              onClick={() => linkRoadmapMutation.mutate(rm.id)}
+                              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-left text-xs"
+                            >
+                              <span className="truncate font-medium text-slate-800">{rm.name}</span>
+                            </button>
+                          ))}
                         </div>
                       )}
                     </div>
@@ -1658,82 +1515,8 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 </div>
               )}
             </div>
-
-            {/* Open gaps card */}
-            <div
-              data-testid="open-gaps-card"
-              className="rounded-2xl border border-amber-200/90 bg-amber-50/40 p-5 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold text-slate-900">Open gaps</div>
-                <span className="text-xs font-semibold text-amber-700">{stats.gapRoles}</span>
-              </div>
-
-              {stats.gaps.length === 0 ? (
-                <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Every role in this pattern has a slotted system.
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {stats.gaps.map(({ layerName, role }) => {
-                    const addressing = alignedRoadmaps.find((rm) =>
-                      rm.name.toLowerCase().includes(role.name.toLowerCase().split(" ")[0] ?? "")
-                    );
-                    return (
-                      <div
-                        key={role.id}
-                        className="rounded-xl bg-white border border-amber-200/80 p-3 space-y-2"
-                      >
-                        <div>
-                          <div className="text-xs font-semibold text-slate-900">{role.name}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {layerName} · Still empty
-                          </div>
-                        </div>
-                        {addressing ? (
-                          <Link
-                            href={roadmapDetailPath(orgSlug, workspaceSlug, addressing.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50/50 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
-                          >
-                            View roadmap item
-                            <ArrowRight className="w-3 h-3" />
-                          </Link>
-                        ) : (
-                          canCreate && (
-                            <button
-                              type="button"
-                              onClick={() => setCreateRoadmapForRole(role)}
-                              className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold hover:bg-indigo-700 transition-colors"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              Create roadmap item
-                            </button>
-                          )
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </aside>
         </div>
       </div>
-
-      {/* Create Roadmap Item modal pre-linked to this pattern */}
-      {createRoadmapForRole && (
-        <CreateRoadmapPanel
-          initialTitle={`Close gap: ${createRoadmapForRole.name}`}
-          initialAlignsTo={[patternId]}
-          onClose={() => setCreateRoadmapForRole(null)}
-          onSuccess={() => {
-            setCreateRoadmapForRole(null);
-            queryClient.invalidateQueries({ queryKey: roadmapsQueryKey });
-            queryClient.invalidateQueries({ queryKey: alignsToQueryKey });
-          }}
-        />
-      )}
     </div>
   );
 }
