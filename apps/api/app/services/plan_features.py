@@ -52,6 +52,9 @@ PLAN_MAX_OWN_WORKSPACES: dict[str, int | None] = _per_plan(1, None)
 
 PLAN_MAX_ACTIVE_SHARE_LINKS: dict[str, int | None] = _per_plan(1, 50)
 
+# Reference architectures an org may keep. Free includes one; paid packs are unlimited.
+PLAN_MAX_REFERENCE_ARCHITECTURES: dict[str, int | None] = _per_plan(1, None)
+
 # Free: owner only. max_editor_seats = 1 matters after a paid org cancels (existing editors keep
 # access; nobody new can be added).
 _FREE_LIMITS: dict[str, int | None] = {
@@ -222,3 +225,58 @@ def assert_plan_allows_invites(plan: str) -> None:
                 "plan": normalize_plan(plan),
             },
         )
+
+
+def plan_max_reference_architectures(plan: str) -> int | None:
+    return PLAN_MAX_REFERENCE_ARCHITECTURES.get(normalize_plan(plan))
+
+
+def reference_architecture_limit_message(plan: str) -> str:
+    normalized = normalize_plan(plan)
+    if normalized == "free":
+        return (
+            "Your Free plan includes 1 reference architecture. "
+            "Upgrade in Plan & billing to create more, or delete your existing one."
+        )
+    cap = plan_max_reference_architectures(normalized)
+    return f"Your {normalized} plan allows up to {cap} reference architectures."
+
+
+async def count_reference_architectures(db, org_id) -> int:
+    from sqlalchemy import func, select
+
+    from app.models.objects import MinEAObject
+
+    result = await db.execute(
+        select(func.count())
+        .select_from(MinEAObject)
+        .where(MinEAObject.org_id == org_id, MinEAObject.type == "reference_architecture")
+    )
+    return int(result.scalar_one())
+
+
+async def require_reference_architecture_room(
+    db, plan: str, org_id, *, adding: int = 1, drawing_new: bool = False
+) -> None:
+    """403 plan_feature_unavailable when creating reference architectures would pass the plan cap.
+    drawing_new: refuse when the org is already at the cap (existing >= cap), before any AI call."""
+    if adding <= 0 and not drawing_new:
+        return
+    cap = plan_max_reference_architectures(plan)
+    if cap is None:
+        return
+    existing = await count_reference_architectures(db, org_id)
+    over = existing >= cap if drawing_new else existing + adding > cap
+    if not over:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": "plan_feature_unavailable",
+            "message": reference_architecture_limit_message(plan),
+            "feature": "reference_architecture_create",
+            "plan": normalize_plan(plan),
+            "max": cap,
+            "current": existing,
+        },
+    )

@@ -12,6 +12,7 @@ import {
 import { REF_ARCH_TEMPLATES } from "./templates.ts";
 import { buildPatternExportSvg, PLANNED_CUE_TEXT } from "./export-png.ts";
 import { inferSlotCreateType, QUICK_CREATE_SLOT_TYPES } from "./slot-create.ts";
+import { FREE_MAX_REFERENCE_ARCHITECTURES, isFreeRefArchCapReached } from "./plan-cap.ts";
 
 function fakeRoadmap(id: string, name: string, cost?: number, category?: string): MinEAObject {
   return {
@@ -648,4 +649,19 @@ test("export PNG marks planned slotted systems with a dashed pill and a Planned 
   assert.ok(azureRect.includes('height="24"'), "rect before Azure text is the pill");
   assert.ok(!azureRect.includes("stroke-dasharray"), "active pill keeps a solid border");
   assert.ok(!out.svg.includes(">Azure<tspan"), "active pill has no Planned cue");
+});
+
+test("isFreeRefArchCapReached only blocks Free once 1 reference architecture exists", () => {
+  assert.equal(FREE_MAX_REFERENCE_ARCHITECTURES, 1);
+  assert.equal(isFreeRefArchCapReached("free", 0), false);
+  assert.equal(isFreeRefArchCapReached("free", 1), true);
+  assert.equal(isFreeRefArchCapReached("free", 2), true);
+  assert.equal(isFreeRefArchCapReached("Free", 1), true);
+  for (const plan of ["starter", "team", "business", "solo", "growth", "enterprise"]) {
+    for (const n of [0, 1, 5]) assert.equal(isFreeRefArchCapReached(plan, n), false, plan + " " + n);
+  }
+  assert.equal(isFreeRefArchCapReached(null, 0), false);
+  assert.equal(isFreeRefArchCapReached(null, 1), true);
+  assert.equal(isFreeRefArchCapReached(undefined, 0), false);
+  assert.equal(isFreeRefArchCapReached(undefined, 1), true);
 });

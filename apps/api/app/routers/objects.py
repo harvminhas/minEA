@@ -26,6 +26,7 @@ from app.schemas.objects import (
 )
 from app.services.ai_features import apply_ai_features
 from app.services.authorization import counted_types, object_room, require_object_room
+from app.services.plan_features import require_reference_architecture_room
 from app.services.capability_validation import validate_object_write
 from app.services.cost_lines import apply_cost_lines
 from app.services.infra_fields import validate_infra_patch
@@ -280,6 +281,9 @@ async def create_object(
             return await _to_read(db, existing)
     # Only apps and AI agents count towards the plan's limit; other types are unlimited.
     await require_object_room(db, ctx.org_id, ctx.workspace.id, adding=counted_types([body.type]))
+    if body.type == "reference_architecture":
+        # Free includes 1 reference architecture (paid packs unlimited).
+        await require_reference_architecture_room(db, ctx.org.plan, ctx.org_id, adding=1)
     assert ctx.workspace
 
     await validate_object_write(db, ctx.workspace.id, ctx.org_id, body, object_type=body.type)
@@ -370,6 +374,12 @@ async def add_batch(
     # Count only the apps/AI agents in the payload: a card that also creates a tenant, server or
     # location costs 1, and a list of servers costs nothing.
     await require_object_room(db, ctx.org_id, ctx.workspace.id, adding=counted_types(item.type for item in body.creates))
+    await require_reference_architecture_room(
+        db,
+        ctx.org.plan,
+        ctx.org_id,
+        adding=sum(1 for item in body.creates if item.type == "reference_architecture"),
+    )
     result = await apply_add_batch(
         db,
         workspace_id=ctx.workspace.id,

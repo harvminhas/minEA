@@ -26,7 +26,12 @@ import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
-import { objectsApi, referenceArchitecturesApi, relationshipsApi } from "@/lib/api-client";
+import { objectsApi, orgsApi, referenceArchitecturesApi, relationshipsApi } from "@/lib/api-client";
+import {
+  FREE_REF_ARCH_CAP_NOTICE,
+  FREE_REF_ARCH_CAP_TOOLTIP,
+  isFreeRefArchCapReached,
+} from "@/lib/reference-architectures/plan-cap";
 import {
   alignedRoadmapIdsForPattern,
   computePatternStats,
@@ -116,6 +121,21 @@ export function ReferenceArchitectureHub() {
   });
 
   const patterns = patternsData?.items ?? [];
+  const { data: org } = useQuery({
+    queryKey: ["org", orgSlug],
+    queryFn: async () => {
+      const token = await getToken();
+      return orgsApi.get(orgSlug, token!);
+    },
+    enabled: enabled && !!orgSlug,
+  });
+  // Free plan includes 1 reference architecture. Existing cards stay fully usable.
+  const freeCapReached =
+    org !== undefined &&
+    !patternsLoading &&
+    patternsData !== undefined &&
+    isFreeRefArchCapReached(org.plan, patterns.length);
+  const canCreateNew = canCreate && !freeCapReached;
   const roadmaps = roadmapsData?.items ?? [];
   const validObjectIds = useMemo(
     () => new Set((allObjectsData?.items ?? []).map((o) => o.id)),
@@ -173,14 +193,14 @@ export function ReferenceArchitectureHub() {
 
   const handleDrawSubmit = (text?: string) => {
     const q = (text ?? prompt).trim();
-    if (!q || aiDrawMutation.isPending) return;
+    if (!q || aiDrawMutation.isPending || freeCapReached) return;
     if (text) setPrompt(text);
     setAiWarning(null);
     aiDrawMutation.mutate(q);
   };
 
   const handleStartTemplate = (tpl: RefArchTemplate) => {
-    if (!canCreate || createPatternMutation.isPending) return;
+    if (!canCreateNew || createPatternMutation.isPending) return;
     createPatternMutation.mutate({
       name: tpl.name,
       spec: structuredClone(tpl.spec),
@@ -188,7 +208,7 @@ export function ReferenceArchitectureHub() {
   };
 
   const handleSaveAiPreview = () => {
-    if (!aiPreview || !canCreate || createPatternMutation.isPending) return;
+    if (!aiPreview || !canCreateNew || createPatternMutation.isPending) return;
     createPatternMutation.mutate({
       name: aiPreview.name,
       spec: {
@@ -235,7 +255,8 @@ export function ReferenceArchitectureHub() {
             <button
               type="button"
               data-testid="new-pattern-btn"
-              disabled={createPatternMutation.isPending}
+              disabled={createPatternMutation.isPending || freeCapReached}
+              title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
               onClick={() => handleStartTemplate(REF_ARCH_TEMPLATES[4]!)}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-60 transition-colors shadow-sm shrink-0"
             >
@@ -248,6 +269,25 @@ export function ReferenceArchitectureHub() {
             </button>
           )}
         </div>
+
+        {freeCapReached && (
+          <div
+            data-testid="free-ref-arch-cap-notice"
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>{FREE_REF_ARCH_CAP_NOTICE}</span>
+            </div>
+            <Link
+              href={`/orgs/${orgSlug}/settings?tab=billing`}
+              className="font-semibold text-indigo-700 hover:text-indigo-900 underline-offset-2 hover:underline shrink-0"
+            >
+              Plan &amp; billing
+            </Link>
+          </div>
+        )}
 
         {/* AI Draw Bar */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-5 space-y-3">
@@ -265,6 +305,7 @@ export function ReferenceArchitectureHub() {
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 data-testid="ai-draw-input"
+                disabled={freeCapReached}
                 placeholder="Describe the architecture you want to draw — e.g. 'Event-driven integration with API gateway, Kafka, and Snowflake'"
                 className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
               />
@@ -272,7 +313,8 @@ export function ReferenceArchitectureHub() {
             <button
               type="submit"
               data-testid="ai-draw-submit"
-              disabled={!prompt.trim() || aiDrawMutation.isPending}
+              disabled={!prompt.trim() || aiDrawMutation.isPending || freeCapReached}
+              title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50 transition-colors shrink-0"
             >
               {aiDrawMutation.isPending ? (
@@ -296,8 +338,8 @@ export function ReferenceArchitectureHub() {
                 key={chip}
                 type="button"
                 onClick={() => handleDrawSubmit(chip)}
-                disabled={aiDrawMutation.isPending}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50/40 transition-colors"
+                disabled={aiDrawMutation.isPending || freeCapReached}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-200 disabled:hover:text-slate-700 disabled:hover:bg-white border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50/40 transition-colors"
               >
                 <Sparkles className="w-3 h-3 text-indigo-400" />
                 {chip}
@@ -525,8 +567,9 @@ export function ReferenceArchitectureHub() {
                 <button
                   type="button"
                   onClick={() => handleStartTemplate(REF_ARCH_TEMPLATES[4]!)}
-                  disabled={createPatternMutation.isPending}
-                  className="flex items-center gap-4 rounded-2xl border-2 border-dashed border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/20 bg-white/60 p-6 text-left transition-all min-h-[140px]"
+                  disabled={createPatternMutation.isPending || freeCapReached}
+                  title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
+                  className="flex items-center gap-4 rounded-2xl border-2 border-dashed disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:border-slate-200 disabled:hover:bg-white/60 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/20 bg-white/60 p-6 text-left transition-all min-h-[140px]"
                 >
                   <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
                     <Plus className="w-5 h-5" />
@@ -628,9 +671,10 @@ export function ReferenceArchitectureHub() {
                 key={tpl.id}
                 type="button"
                 data-testid={`starter-template-${tpl.id}`}
-                disabled={!canCreate || createPatternMutation.isPending}
+                disabled={!canCreate || createPatternMutation.isPending || freeCapReached}
+                title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
                 onClick={() => handleStartTemplate(tpl)}
-                className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white hover:border-indigo-300 hover:shadow-xs p-3.5 text-left transition-all disabled:opacity-60"
+                className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white hover:border-indigo-300 hover:shadow-xs p-3.5 text-left transition-all disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:border-slate-200 disabled:hover:shadow-none"
               >
                 <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
                   <TemplateIcon icon={tpl.icon} className="w-4 h-4" />

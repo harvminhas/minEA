@@ -74,6 +74,12 @@ async def suggest_reference_architecture_endpoint(
 ) -> SuggestRefArchResponse:
     """Propose or edit a Reference Architecture pattern using AI. Does not save anything."""
     await ctx.require_permission(db, "object.create")
+    if body.current is None:
+        # Drawing a new pattern: a Free org already at its cap can't save a second one, so refuse
+        # before spending an AI call. Editing the existing pattern (current set) stays allowed.
+        from app.services.plan_features import require_reference_architecture_room
+
+        await require_reference_architecture_room(db, ctx.org.plan, ctx.org_id, drawing_new=True)
     from app.services.reference_architecture_suggest import suggest_reference_architecture
 
     result = await suggest_reference_architecture(
