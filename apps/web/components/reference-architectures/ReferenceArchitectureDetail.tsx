@@ -57,6 +57,15 @@ import {
 } from "@/lib/reference-architectures/types";
 import { downloadPatternPng } from "@/lib/reference-architectures/export-png";
 import {
+  LAYER_SURFACE,
+  PILLAR_ACCENT,
+  PILLAR_SURFACE,
+  FLOW_COLORS,
+  layerAccent,
+  roleAccent,
+} from "@/lib/reference-architectures/layer-palette";
+import { pillarGap, roleColumnGap, routeFlow } from "@/lib/reference-architectures/flow-routing";
+import {
   moveRoleInLayers,
   reorderHorizontalLayers,
   setFlowLabel as writeFlowLabel,
@@ -247,6 +256,20 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   specRef.current = spec;
 
   const pillars = useMemo(() => spec.layers.filter((l) => l.kind === "pillar"), [spec.layers]);
+  const pillarRoleIdSet = useMemo(
+    () => new Set(spec.layers.filter((l) => l.kind === "pillar").flatMap((l) => l.roles.map((r) => r.id))),
+    [spec.layers]
+  );
+  const layerOfRole = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const l of spec.layers) {
+      if (l.kind === "pillar") continue;
+      for (const r of l.roles) m.set(r.id, l.id);
+    }
+    return m;
+  }, [spec.layers]);
+  const livePillarGap = pillarGap(spec.flows, pillarRoleIdSet, showFlows);
+  const liveColGap = roleColumnGap(spec.flows, layerOfRole, showFlows);
   const hLayers = useMemo(() => spec.layers.filter((l) => l.kind !== "pillar"), [spec.layers]);
   const allRoles = useMemo(
     () => spec.layers.flatMap((l) => l.roles.map((r) => ({ ...r, layerName: l.name, isPillar: l.kind === "pillar" }))),
@@ -454,6 +477,58 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       ])
     );
 
+    // Right-aligned layer headings: vertical flow segments entering a card's top edge
+    // must not run through them (same rule as the PNG export).
+    const headingZones = [...container.querySelectorAll<HTMLElement>("[data-layer-heading]")].map(
+      (el) => {
+        const hr = el.getBoundingClientRect();
+        return {
+          left: hr.left - cRect.left,
+          right: hr.right - cRect.left,
+          top: hr.top - cRect.top - 6,
+          bottom: hr.bottom - cRect.top + 6,
+        };
+      }
+    );
+    const hitsHeading = (x: number, yA: number, yB: number) =>
+      headingZones.some(
+        (z) =>
+          x >= z.left - 4 &&
+          x <= z.right + 4 &&
+          Math.max(yA, yB) >= z.top &&
+          Math.min(yA, yB) <= z.bottom
+      );
+    const clearOfLayerHeading = (
+      card: { x: number; w: number },
+      preferred: number,
+      yA: number,
+      yB: number
+    ) => {
+      if (!hitsHeading(preferred, yA, yB)) return preferred;
+      const minX = card.x + 18;
+      const maxX = card.x + card.w - 18;
+      let best: number | null = null;
+      for (let x = minX; x <= maxX; x += 2) {
+        if (hitsHeading(x, yA, yB)) continue;
+        if (best === null || Math.abs(x - preferred) < Math.abs(best - preferred)) best = x;
+      }
+      return best ?? preferred;
+    };
+
+    const allRoleRects: { x: number; y: number; w: number; h: number; isPillar: boolean }[] = [];
+    for (const r of allRoles) {
+      const el = roleRefs.current.get(r.id);
+      if (!el) continue;
+      const rr = el.getBoundingClientRect();
+      allRoleRects.push({
+        x: rr.left - cRect.left,
+        y: rr.top - cRect.top,
+        w: rr.width,
+        h: rr.height,
+        isPillar: r.isPillar,
+      });
+    }
+
     const out: MeasuredFlow[] = [];
     for (const flow of spec.flows) {
       const fromEl = roleRefs.current.get(flow.from_role_id);
@@ -463,6 +538,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       const fr = fromEl.getBoundingClientRect();
       const tr = toEl.getBoundingClientRect();
       const a = {
+        isPillar: Boolean(roleMeta.get(flow.from_role_id)?.isPillar),
         x: fr.left - cRect.left,
         y: fr.top - cRect.top,
         w: fr.width,
@@ -479,42 +555,14 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       const bMeta = roleMeta.get(flow.to_role_id);
       const isPillar = Boolean(aMeta?.isPillar || bMeta?.isPillar);
 
-      let d = "";
-      let labelX = 0;
-      let labelY = 0;
-
-      const overlapTop = Math.max(a.y, b.y);
-      const overlapBottom = Math.min(a.y + a.h, b.y + b.h);
-      const sameRow =
-        overlapBottom - overlapTop > 16 && (a.x + a.w <= b.x + 4 || b.x + b.w <= a.x + 4);
-      if (sameRow && !(aMeta?.isPillar && !bMeta?.isPillar)) {
-        const leftToRight = a.x < b.x;
-        const x1 = leftToRight ? a.x + a.w : a.x;
-        const x2 = leftToRight ? b.x : b.x + b.w;
-        const sharedY = (overlapTop + overlapBottom) / 2;
-        d = `M ${x1} ${sharedY} L ${x2} ${sharedY}`;
-        labelX = (x1 + x2) / 2;
-        labelY = sharedY;
-      } else if (aMeta?.isPillar && !bMeta?.isPillar) {
-        const x1 = a.x + a.w;
-        const y1 = a.y + a.h / 2;
-        const x2 = b.x;
-        const y2 = b.y + b.h / 2;
-        const midX = x1 + (x2 - x1) * 0.5;
-        d = `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
-        labelX = midX;
-        labelY = (y1 + y2) / 2;
-      } else {
-        const goingDown = a.y < b.y;
-        const x1 = a.x + a.w / 2;
-        const y1 = goingDown ? a.y + a.h : a.y;
-        const x2 = b.x + b.w / 2;
-        const y2 = goingDown ? b.y : b.y + b.h;
-        const midY = (y1 + y2) / 2;
-        d = `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-        labelX = (x1 + x2) / 2;
-        labelY = midY;
-      }
+      const routed = routeFlow(a, { ...b, isPillar: Boolean(bMeta?.isPillar) }, {
+        clearTopX: clearOfLayerHeading,
+        obstacles: allRoleRects,
+        labelWidth: flow.label ? Math.max(44, flow.label.length * 6.6 + 16) : 12,
+      });
+      const d = routed.d;
+      const labelX = routed.labelX;
+      const labelY = routed.labelY;
 
       out.push({ flow, d, labelX, labelY, isPillar });
     }
@@ -1211,6 +1259,10 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   };
 
   const renderRoleCard = (layer: RefArchLayer, role: RefArchRole) => {
+    const accent = roleAccent(
+      hLayers.findIndex((l) => l.id === layer.id),
+      layer.kind === "pillar"
+    );
     const slotted = role.object_ids
       .map((id) => objectById.get(id))
       .filter((o): o is MinEAObject => Boolean(o));
@@ -1243,7 +1295,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         onMouseEnter={() => setHoveredRoleId(role.id)}
         onMouseLeave={() => setHoveredRoleId((cur) => (cur === role.id ? null : cur))}
         className={cn(
-          "relative z-10 rounded-xl px-3 py-2.5",
+          "relative z-10 rounded-xl px-3 py-2.5 overflow-visible",
           !resizePreview && "transition-all",
           isEmpty
             ? "border border-dashed border-slate-300 bg-white/60 hover:border-indigo-300"
@@ -1262,6 +1314,14 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           ...(effectiveMinH ? { minHeight: `${effectiveMinH}px` } : {}),
         }}
       >
+        {!isEmpty && (
+          <span
+            aria-hidden
+            data-testid={`role-accent-${role.id}`}
+            className="pointer-events-none absolute inset-x-0 top-0 h-[3.5px] rounded-t-xl"
+            style={{ backgroundColor: accent.accent }}
+          />
+        )}
         {canEdit && (
           <>
             {/* Right-edge width resize handle (horizontal layers only; clear of right-midpoint port and corner grip) */}
@@ -1484,9 +1544,17 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             {slotted.map((obj) => (
               <span
                 key={obj.id}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50/90 border border-indigo-200/80 text-xs font-medium text-indigo-900"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-medium"
+                style={{
+                  backgroundColor: accent.chipBg,
+                  borderColor: accent.chipBorder,
+                  color: accent.chipText,
+                }}
               >
-                <span className="w-4 h-4 rounded bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                <span
+                  className="w-4 h-4 rounded text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: accent.accent }}
+                >
                   {obj.name.charAt(0).toUpperCase()}
                 </span>
                 <Link
@@ -1500,7 +1568,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                     type="button"
                     aria-label={`Unslot ${obj.name}`}
                     onClick={() => toggleSlotObject(layer.id, role.id, obj.id)}
-                    className="text-indigo-400 hover:text-indigo-800 ml-0.5"
+                    className="opacity-60 hover:opacity-100 ml-0.5"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -1938,7 +2006,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       markerHeight="6"
                       orient="auto-start-reverse"
                     >
-                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill={FLOW_COLORS.normal} />
                     </marker>
                     <marker
                       id="ra-arrow-indigo"
@@ -1949,7 +2017,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       markerHeight="6"
                       orient="auto-start-reverse"
                     >
-                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" />
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill={FLOW_COLORS.pillar} />
                     </marker>
                     <marker
                       id="ra-arrow-preview"
@@ -1968,7 +2036,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       hoveredRoleId !== null &&
                       (flow.from_role_id === hoveredRoleId || flow.to_role_id === hoveredRoleId);
                     const isDimmed = hoveredRoleId !== null && !isHighlighted;
-                    const stroke = isPillar ? "#6366f1" : "#64748b";
+                    const stroke = isPillar ? FLOW_COLORS.pillar : FLOW_COLORS.normal;
                     const markerEnd = isPillar ? "url(#ra-arrow-indigo)" : "url(#ra-arrow-slate)";
                     const dashed = isPillar || flow.dashed;
                     return (
@@ -2141,7 +2209,10 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
               })()}
 
               {/* Pillar + Horizontal Layers stack */}
-              <div className="flex flex-col lg:flex-row gap-6 items-stretch">
+              <div
+                className="flex flex-col lg:flex-row gap-6 lg:gap-[var(--pillar-gap)] items-stretch"
+                style={{ "--pillar-gap": `${livePillarGap}px` } as React.CSSProperties}
+              >
                 {/* Left cross-cutting pillar(s) */}
                 {pillars.length > 0 && (() => {
                   const firstPillar = pillars[0]!;
@@ -2170,12 +2241,23 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           }}
                           data-testid={`pillar-${pillar.id}`}
                           data-layer-id={pillar.id}
+                          style={{ backgroundColor: PILLAR_SURFACE.fill, borderColor: PILLAR_SURFACE.border }}
                           className={cn(
-                            "group/pillar relative flex-1 flex flex-col justify-between rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 space-y-3 transition-colors",
-                            roleDrag?.layerId === pillar.id && "border-indigo-400 ring-2 ring-indigo-200 bg-indigo-50/80",
+                            "group/pillar relative flex-1 flex flex-col justify-between rounded-2xl border p-3.5 pt-4 space-y-3 transition-colors",
+                            roleDrag?.layerId === pillar.id && "ring-2 ring-violet-200",
+
                             isThisPillarResizing && "border-indigo-400 ring-2 ring-indigo-200/80"
                           )}
                         >
+                          <span
+                            aria-hidden
+                            className="pointer-events-none absolute inset-x-0 top-0"
+                            style={{
+                              height: PILLAR_SURFACE.topBar,
+                              backgroundColor: PILLAR_ACCENT.accent,
+                              borderRadius: "15px 15px 0 0",
+                            }}
+                          />
                           {canEdit && (
                             <span
                               data-resize-handle="pillar-width"
@@ -2206,10 +2288,13 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           <div className="space-y-3">
                             <div className="flex items-start justify-between gap-2">
                               <div>
-                                <div className="text-[10px] font-bold tracking-wider uppercase text-indigo-600">
+                                <div
+                                  className="text-[10px] font-bold tracking-wider uppercase"
+                                  style={{ color: PILLAR_SURFACE.eyebrow }}
+                                >
                                   Cross-cutting
                                 </div>
-                                <div className="text-sm font-bold text-slate-900 mt-0.5">
+                                <div className="text-sm font-bold mt-0.5" style={{ color: PILLAR_SURFACE.title }}>
                                   {pillar.name}
                                 </div>
                                 <div className="text-[11px] text-slate-500">
@@ -2313,9 +2398,13 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                         }}
                         data-testid={`layer-${layer.id}`}
                         data-layer-id={layer.id}
-                        style={effectiveLayerMinH ? { minHeight: `${effectiveLayerMinH}px` } : undefined}
+                        style={{
+                          ...(effectiveLayerMinH ? { minHeight: `${effectiveLayerMinH}px` } : {}),
+                          backgroundColor: LAYER_SURFACE.fill,
+                          borderColor: LAYER_SURFACE.border,
+                        }}
                         className={cn(
-                          "group/layer relative rounded-2xl border border-slate-200/90 bg-slate-50/70 px-3.5 py-2.5 space-y-2.5 transition-colors",
+                          "group/layer relative rounded-2xl border pl-4 pr-3.5 py-2.5 space-y-2.5 transition-colors",
                           roleDrag?.layerId === layer.id && "border-indigo-300 bg-indigo-50/40",
                           layerDrag?.layerId === layer.id && "opacity-50",
                           isThisLayerResizing && "border-indigo-300 ring-2 ring-indigo-200/70"
@@ -2336,8 +2425,16 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                               className="absolute left-2 right-2 -bottom-[16px] h-[3px] rounded-full bg-indigo-500 pointer-events-none z-30"
                             />
                           )}
-                        {/* Right-aligned layer header so vertical arrows never cross titles */}
-                        <div className="flex items-center justify-end gap-2 text-xs">
+                        <span
+                          aria-hidden
+                          data-testid={`layer-stripe-${layer.id}`}
+                          className="pointer-events-none absolute left-0 top-0 bottom-0 rounded-l-2xl"
+                          style={{ width: LAYER_SURFACE.stripe, backgroundColor: layerAccent(idx).accent }}
+                        />
+                        {/* Layer header: coloured LAYER N pill (+ drag grip) left, name & filled count right
+                            so vertical arrows never cross titles */}
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-1.5 shrink-0">
                           {canEdit && (
                             <span
                               data-testid={`layer-grip-${layer.id}`}
@@ -2346,17 +2443,26 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                               title="Drag to reorder layer"
                               onPointerDown={(e) => startLayerDrag(e, layer.id)}
                               style={{ touchAction: "none" }}
-                              className="-mr-1 p-0.5 rounded text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 cursor-grab active:cursor-grabbing"
+                              className="-ml-1 p-0.5 rounded text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 cursor-grab active:cursor-grabbing"
                             >
                               <GripVertical className="w-3.5 h-3.5" />
                             </span>
                           )}
-                          <span className="text-[10px] font-bold tracking-wider uppercase text-slate-400">
+                          <span
+                            data-testid={`layer-badge-${layer.id}`}
+                            className="inline-flex items-center h-[17px] px-2 rounded-full text-[9px] font-bold tracking-wider uppercase"
+                            style={{
+                              backgroundColor: layerAccent(idx).badgeBg,
+                              color: layerAccent(idx).badgeText,
+                            }}
+                          >
                             Layer {idx + 1}
                           </span>
-                          <span className="font-semibold text-slate-800">{layer.name}</span>
+                          </div>
+                          <div data-layer-heading="" className="flex items-center justify-end gap-2 min-w-0">
+                          <span className="font-semibold text-slate-700 truncate">{layer.name}</span>
                           <span className="text-slate-400">·</span>
-                          <span className="text-[11px] text-slate-500">
+                          <span className="text-[11px] text-slate-500 whitespace-nowrap">
                             {filledCount} of {layer.roles.length} filled
                           </span>
                           {canEdit && (
@@ -2382,6 +2488,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                               <X className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          </div>
                         </div>
 
                         <div
@@ -2389,9 +2496,14 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                             if (el) layerGridRefs.current.set(layer.id, el);
                             else layerGridRefs.current.delete(layer.id);
                           }}
-                          style={{ "--ref-layer-cols": colTrackList } as React.CSSProperties}
+                          style={
+                            {
+                              "--ref-layer-cols": colTrackList,
+                              "--ref-col-gap": `${liveColGap}px`,
+                            } as React.CSSProperties
+                          }
                           className={cn(
-                            "grid grid-cols-1 md:[grid-template-columns:var(--ref-layer-cols)] gap-y-3 gap-x-[72px]",
+                            "grid grid-cols-1 md:[grid-template-columns:var(--ref-layer-cols)] gap-y-3 gap-x-[var(--ref-col-gap)]",
                             hasCustomRoleHeight && "items-start"
                           )}
                         >

@@ -1,8 +1,14 @@
 import type { MinEAObject } from "@minea/types";
 import { computePatternStats, type ReferenceArchitectureSpec } from "./types";
-
-/** Horizontal gap between role cards in a layer (see colGap). */
-const ROLE_COL_GAP = 72;
+import {
+  FLOW_COLORS,
+  LAYER_SURFACE,
+  PILLAR_ACCENT,
+  PILLAR_SURFACE,
+  layerAccent,
+  type LayerAccent,
+} from "./layer-palette";
+import { pillarGap as computePillarGap, roleColumnGap, routeFlow } from "./flow-routing";
 
 /**
  * Estimated rendered width of a layer heading (10.5px, weight 600), used to keep
@@ -20,6 +26,36 @@ function estimateHeadingWidth(text: string): number {
     else w += 6.4;
   }
   return w + 6;
+}
+
+/** Right-aligned layer heading text (layer name · filled count). */
+export function layerHeadingText(name: string, filled: number, total: number): string {
+  return `${name}  ·  ${filled} of ${total} filled`;
+}
+
+/**
+ * Inline SVG of the official BuboMap mark (amber rounded square, eagle-owl face),
+ * identical geometry to `BuboMapMark` in components/brand/BuboMapLogo.tsx.
+ */
+export function buboMapLogoSvg(x: number, y: number, size: number): string {
+  return (
+    `<svg x="${r2(x)}" y="${r2(y)}" width="${size}" height="${size}" viewBox="0 0 28 28" fill="none" aria-label="BuboMap">` +
+    `<rect width="28" height="28" rx="6" fill="#b45309"/>` +
+    `<path d="M8 9L10.5 5L13 9Z" fill="#fbbf24"/>` +
+    `<path d="M15 9L17.5 5L20 9Z" fill="#fbbf24"/>` +
+    `<circle cx="10" cy="16" r="4.5" fill="white"/>` +
+    `<circle cx="18" cy="16" r="4.5" fill="white"/>` +
+    `<circle cx="10" cy="16" r="2.5" fill="#1c1917"/>` +
+    `<circle cx="18" cy="16" r="2.5" fill="#1c1917"/>` +
+    `<circle cx="11" cy="14.8" r="0.75" fill="white" opacity="0.7"/>` +
+    `<circle cx="19" cy="14.8" r="0.75" fill="white" opacity="0.7"/>` +
+    `<path d="M12.5 20L14 22.5L15.5 20Z" fill="#fbbf24"/>` +
+    `</svg>`
+  );
+}
+
+function r2(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 function esc(text: string): string {
@@ -63,7 +99,14 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   const headerH = 74;
   const footerH = 40;
   const pillarW = pillars.length > 0 ? Math.round(pillars[0]!.width_px ?? 228) : 0;
-  const pillarGap = pillars.length > 0 ? 24 : 0;
+  const pillarRoleIds = new Set(pillars.flatMap((l) => l.roles.map((r) => r.id)));
+  const layerOfRole = new Map<string, string>();
+  for (const l of hLayers) for (const r of l.roles) layerOfRole.set(r.id, l.id);
+  const pillarGap =
+    pillars.length > 0 ? computePillarGap(spec.flows, pillarRoleIds, showFlows) : 0;
+  // Wide enough that a horizontal flow label sits on the arrow in the gap between two
+  // role cards instead of overlapping either card (widens for longer labels).
+  const colGap = roleColumnGap(spec.flows, layerOfRole, showFlows);
   const mainW = 860;
   const width = pad * 2 + pillarW + pillarGap + mainW;
 
@@ -74,7 +117,10 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   const layerBottomPad = 14;
 
   // Layout horizontal layers
-  const roleRects = new Map<string, { x: number; y: number; w: number; h: number; isGap: boolean; isPillar: boolean }>();
+  const roleRects = new Map<
+    string,
+    { x: number; y: number; w: number; h: number; isGap: boolean; isPillar: boolean; accent: LayerAccent }
+  >();
   const layerBoxes: {
     layer: (typeof hLayers)[number];
     idx: number;
@@ -93,9 +139,6 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
     const cols = Math.max(1, Math.min(roles.length, 4));
     const rowCount = Math.max(1, Math.ceil(roles.length / cols));
     const innerW = mainW - layerPadX * 2;
-    // Wide enough that a horizontal flow label (e.g. "Events") sits on the arrow in
-    // the gap between two role cards instead of overlapping either card.
-    const colGap = ROLE_COL_GAP;
     const availW = innerW - colGap * (cols - 1);
 
     // Compute per-row heights and proportional widths using each role's optional width_weight & min_height.
@@ -129,7 +172,15 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
         const cardW = totalWeight > 0 ? (availW * weights[cIdx]!) / totalWeight : availW / cols;
         const cardH = role.min_height ? Math.max(roleCardH, Math.round(role.min_height)) : roleCardH;
         const isGap = !role.object_ids.some((id) => objectById.has(id));
-        roleRects.set(role.id, { x: rx, y: rowY, w: cardW, h: cardH, isGap, isPillar: false });
+        roleRects.set(role.id, {
+          x: rx,
+          y: rowY,
+          w: cardW,
+          h: cardH,
+          isGap,
+          isPillar: false,
+          accent: layerAccent(idx),
+        });
         rx += cardW + colGap;
       });
       rowY += rowHeights[row]! + 10;
@@ -167,7 +218,15 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
     for (const role of p.roles) {
       const isGap = !role.object_ids.some((id) => objectById.has(id));
       const cardH = role.min_height ? Math.max(roleCardH, Math.round(role.min_height)) : roleCardH;
-      roleRects.set(role.id, { x: pad + 14, y: ry, w: pillarW - 28, h: cardH, isGap, isPillar: true });
+      roleRects.set(role.id, {
+        x: pad + 14,
+        y: ry,
+        w: pillarW - 28,
+        h: cardH,
+        isGap,
+        isPillar: true,
+        accent: PILLAR_ACCENT,
+      });
       ry += cardH + 14;
     }
     pillarStackH = eachPillarH;
@@ -180,11 +239,17 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`);
   parts.push(`<defs>
     <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="${FLOW_COLORS.normal}"/>
     </marker>
     <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1"/>
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="${FLOW_COLORS.pillar}"/>
     </marker>
+    <filter id="ra-lbl-shadow" x="-20%" y="-40%" width="140%" height="200%">
+      <feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#0f172a" flood-opacity="0.14"/>
+    </filter>
+    <filter id="ra-card-shadow" x="-10%" y="-10%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="1" stdDeviation="1.5" flood-color="#0f172a" flood-opacity="0.07"/>
+    </filter>
   </defs>`);
 
   // Background
@@ -202,32 +267,46 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
 
   // Pillars
   for (const pb of pillarBoxes) {
-    parts.push(`<rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.2"/>`);
-    parts.push(`<text x="${pb.x + 14}" y="${pb.y + 20}" font-family="${font}" font-size="9.5" font-weight="700" letter-spacing="0.06em" fill="#6366f1">CROSS-CUTTING</text>`);
-    parts.push(`<text x="${pb.x + 14}" y="${pb.y + 36}" font-family="${font}" font-size="13" font-weight="700" fill="#1e1b4b">${esc(trunc(pb.layer.name, 24))}</text>`);
+    parts.push(`<rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12" fill="${PILLAR_SURFACE.fill}" stroke="${PILLAR_SURFACE.border}" stroke-width="1.2"/>`);
+    // Bold violet top accent bar, clipped to the rounded pillar corners.
+    parts.push(`<clipPath id="ra-clip-pillar"><rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12"/></clipPath>`);
+    parts.push(`<rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${PILLAR_SURFACE.topBar}" fill="${PILLAR_ACCENT.accent}" clip-path="url(#ra-clip-pillar)"/>`);
+    parts.push(`<text x="${pb.x + 14}" y="${pb.y + 20}" font-family="${font}" font-size="9.5" font-weight="700" letter-spacing="0.06em" fill="${PILLAR_SURFACE.eyebrow}">CROSS-CUTTING</text>`);
+    parts.push(`<text x="${pb.x + 14}" y="${pb.y + 36}" font-family="${font}" font-size="13" font-weight="700" fill="${PILLAR_SURFACE.title}">${esc(trunc(pb.layer.name, 24))}</text>`);
     parts.push(`<text x="${pb.x + 14}" y="${pb.y + 49}" font-family="${font}" font-size="10.5" fill="#64748b">${pb.filledCount} of ${pb.layer.roles.length} filled</text>`);
   }
 
   // Horizontal layers
   for (const lb of layerBoxes) {
-    parts.push(`<rect x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>`);
-    const labelText = `LAYER ${lb.idx + 1} · ${lb.layer.name} · ${lb.filledCount} of ${lb.layer.roles.length} filled`;
-    parts.push(`<text x="${lb.x + lb.w - 14}" y="${lb.y + 19}" text-anchor="end" font-family="${font}" font-size="10.5" font-weight="600" fill="#475569">${esc(trunc(labelText, 70))}</text>`);
+    const acc = layerAccent(lb.idx);
+    parts.push(`<rect x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12" fill="${LAYER_SURFACE.fill}" stroke="${LAYER_SURFACE.border}" stroke-width="1.2"/>`);
+    parts.push(`<clipPath id="ra-clip-layer-${lb.idx}"><rect x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12"/></clipPath>`);
+    parts.push(`<rect x="${lb.x}" y="${lb.y}" width="${LAYER_SURFACE.stripe}" height="${lb.h}" fill="${acc.accent}" clip-path="url(#ra-clip-layer-${lb.idx})"/>`);
+    const badge = `LAYER ${lb.idx + 1}`;
+    const badgeW = 44 + String(lb.idx + 1).length * 6;
+    parts.push(`<rect x="${lb.x + 16}" y="${lb.y + 7}" width="${badgeW}" height="17" rx="8.5" fill="${acc.badgeBg}"/>`);
+    parts.push(`<text x="${lb.x + 16 + badgeW / 2}" y="${lb.y + 19}" text-anchor="middle" font-family="${font}" font-size="9" font-weight="700" letter-spacing="0.06em" fill="${acc.badgeText}">${badge}</text>`);
+    parts.push(`<text x="${lb.x + lb.w - 14}" y="${lb.y + 19.5}" text-anchor="end" font-family="${font}" font-size="10.5" font-weight="600" fill="#334155">${esc(trunc(lb.layer.name, 56))}  ·  <tspan fill="#64748b">${lb.filledCount} of ${lb.layer.roles.length} filled</tspan></text>`);
   }
 
   // Role cards
+  let clipSeq = 0;
   for (const layer of spec.layers) {
     for (const role of layer.roles) {
       const rect = roleRects.get(role.id);
       if (!rect) continue;
       const slotted = role.object_ids.map((id) => objectById.get(id)).filter((o): o is MinEAObject => Boolean(o));
       const maxTitleChars = Math.max(12, Math.floor((rect.w - 20) / 7.2));
+      const acc = rect.accent;
       if (rect.isGap) {
-        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" fill-opacity="0.6" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>`);
+        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" fill-opacity="0.85" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 44}" font-family="${font}" font-size="11" fill="#94a3b8">No system slotted</text>`);
       } else {
-        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>`);
+        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" stroke="#d6dde7" stroke-width="1" filter="url(#ra-card-shadow)"/>`);
+        const clipId = `ra-clip-role-${clipSeq++}`;
+        parts.push(`<clipPath id="${clipId}"><rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9"/></clipPath>`);
+        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${LAYER_SURFACE.roleTopBar + 0.5}" fill="${acc.accent}" clip-path="url(#${clipId})"/>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
         const chipNames = slotted.slice(0, 2).map((o) => trunc(o.name, 18));
         if (slotted.length > 2) chipNames.push(`+${slotted.length - 2}`);
@@ -235,8 +314,8 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
         for (const cname of chipNames) {
           const cw = Math.min(rect.w - 20, Math.max(48, cname.length * 6.8 + 16));
           if (cx + cw > rect.x + rect.w - 8) break;
-          parts.push(`<rect x="${cx}" y="${rect.y + 36}" width="${cw}" height="24" rx="6" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1"/>`);
-          parts.push(`<text x="${cx + 8}" y="${rect.y + 52}" font-family="${font}" font-size="11" font-weight="600" fill="#3730a3">${esc(cname)}</text>`);
+          parts.push(`<rect x="${cx}" y="${rect.y + 36}" width="${cw}" height="24" rx="6" fill="${acc.chipBg}" stroke="${acc.chipBorder}" stroke-width="1"/>`);
+          parts.push(`<text x="${cx + 8}" y="${rect.y + 52}" font-family="${font}" font-size="11" font-weight="600" fill="${acc.chipText}">${esc(cname)}</text>`);
           cx += cw + 6;
         }
       }
@@ -245,10 +324,7 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
 
   // Right-aligned layer headings: vertical flow segments must not run through them.
   const headingZones = layerBoxes.map((lb) => {
-    const labelText = trunc(
-      `LAYER ${lb.idx + 1} · ${lb.layer.name} · ${lb.filledCount} of ${lb.layer.roles.length} filled`,
-      70
-    );
+    const labelText = trunc(layerHeadingText(lb.layer.name, lb.filledCount, lb.layer.roles.length), 70);
     const right = lb.x + lb.w - 14;
     return {
       left: right - estimateHeadingWidth(labelText),
@@ -288,59 +364,23 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
       const b = roleRects.get(flow.to_role_id);
       if (!a || !b) continue;
       const isPillarFlow = a.isPillar || b.isPillar;
-      const stroke = isPillarFlow ? "#6366f1" : "#64748b";
+      const stroke = isPillarFlow ? FLOW_COLORS.pillar : FLOW_COLORS.normal;
       const dash = isPillarFlow || flow.dashed ? 'stroke-dasharray="5 3"' : "";
       const marker = isPillarFlow ? "url(#arr-indigo)" : "url(#arr-slate)";
 
-      let x1 = a.x + a.w / 2;
-      let y1 = a.y + a.h;
-      let x2 = b.x + b.w / 2;
-      let y2 = b.y;
-      let d = "";
-      let lx = (x1 + x2) / 2;
-      let ly = (y1 + y2) / 2;
-
-      if (Math.abs(a.y - b.y) < 20) {
-        // Horizontal flow within same layer or pillar -> layer
-        const leftToRight = a.x < b.x;
-        x1 = leftToRight ? a.x + a.w : a.x;
-        y1 = a.y + a.h / 2;
-        x2 = leftToRight ? b.x : b.x + b.w;
-        y2 = b.y + b.h / 2;
-        d = `M ${x1} ${y1} L ${x2} ${y2}`;
-        lx = (x1 + x2) / 2;
-        // Label sits on the arrow itself, centred in the gap between the cards.
-        ly = (y1 + y2) / 2;
-      } else if (a.isPillar && !b.isPillar) {
-        x1 = a.x + a.w;
-        y1 = a.y + a.h / 2;
-        x2 = b.x;
-        y2 = b.y + b.h / 2;
-        const midX = (x1 + x2) / 2;
-        d = `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
-        lx = midX;
-        ly = (y1 + y2) / 2;
-      } else {
-        // Vertical orthogonal route through gutter
-        const goingDown = a.y < b.y;
-        y1 = goingDown ? a.y + a.h : a.y;
-        y2 = goingDown ? b.y : b.y + b.h;
-        const midY = (y1 + y2) / 2;
-        // Segments attached to the top edge of a card pass through that layer's heading band.
-        if (goingDown) {
-          x2 = clearTopX(b, x2, midY, y2);
-        } else {
-          x1 = clearTopX(a, x1, y1, midY);
-        }
-        d = `M ${x1} ${y1} L ${x1} ${midY} L ${x2} ${midY} L ${x2} ${y2}`;
-        lx = (x1 + x2) / 2;
-        ly = midY;
-      }
+      const routed = routeFlow(a, b, {
+        clearTopX,
+        obstacles: [...roleRects.values()],
+        labelWidth: flow.label ? Math.max(36, flow.label.length * 6.2 + 12) : 12,
+      });
+      const d = routed.d;
+      const lx = routed.labelX;
+      const ly = routed.labelY;
 
       parts.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.6" ${dash} marker-end="${marker}"/>`);
       if (flow.label) {
         const lw = Math.max(36, flow.label.length * 6.2 + 12);
-        parts.push(`<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>`);
+        parts.push(`<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" filter="url(#ra-lbl-shadow)"/>`);
         parts.push(`<text x="${lx}" y="${ly + 3.5}" text-anchor="middle" font-family="${font}" font-size="9.5" font-weight="600" fill="${stroke}">${esc(flow.label)}</text>`);
       }
     }
@@ -350,7 +390,15 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   const fy = height - 16;
   parts.push(`<line x1="${pad}" y1="${height - footerH}" x2="${width - pad}" y2="${height - footerH}" stroke="#e2e8f0" stroke-width="1"/>`);
   parts.push(`<text x="${pad}" y="${fy}" font-family="${font}" font-size="11" font-weight="500" fill="#64748b">${esc((orgName ? `${orgName} · ` : "") + "Target state")}</text>`);
-  parts.push(`<text x="${width - pad}" y="${fy}" text-anchor="end" font-family="${font}" font-size="11" font-weight="600" fill="#475569">BuboMap · Reference Architecture</text>`);
+  const brand = "BuboMap · Reference Architecture";
+  parts.push(`<text x="${width - pad}" y="${fy}" text-anchor="end" font-family="${font}" font-size="11" font-weight="600" fill="#475569">${brand}</text>`);
+  // Official BuboMap owl mark (components/brand/BuboMapLogo.tsx), drawn inline so the
+  // export stays synchronous and works offline without loading an external image.
+  const logoSize = 19;
+  const brandW = estimateHeadingWidth(brand) - 6 + 8;
+  const logoX = width - pad - brandW - 7 - logoSize;
+  const logoY = fy - 4 - logoSize / 2;
+  parts.push(buboMapLogoSvg(logoX, logoY, logoSize));
   parts.push("</svg>");
 
   return { svg: parts.join(""), width, height };

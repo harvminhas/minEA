@@ -375,3 +375,172 @@ test("buildPatternExportSvg reflects resized pillar, role widths, role heights, 
   assert.ok(resizedOut.svg.includes('height="240"'), "horizontal layer uses custom min_height");
   assert.ok(resizedOut.svg.includes("Events"), "horizontal flow label preserved");
 });
+
+import {
+  LAYER_ACCENTS,
+  PILLAR_ACCENT,
+  layerAccent,
+  roleAccent,
+} from "./layer-palette.ts";
+import {
+  PILLAR_GAP_DEFAULT,
+  ROLE_COL_GAP_DEFAULT,
+  flowLabelPillWidth,
+  pillarGap,
+  roleColumnGap,
+  routeFlow,
+} from "./flow-routing.ts";
+import { buboMapLogoSvg } from "./export-png.ts";
+
+test("layer palette cycles deterministically through the six signature accents and wraps", () => {
+  assert.deepEqual(
+    LAYER_ACCENTS.map((a) => a.accent),
+    ["#0284C7", "#4F46E5", "#0D9488", "#D97706", "#E11D48", "#475569"]
+  );
+  assert.equal(layerAccent(0).badgeBg, "#E0F2FE");
+  assert.equal(layerAccent(1).badgeText, "#4338CA");
+  assert.equal(layerAccent(6).key, layerAccent(0).key);
+  assert.equal(layerAccent(7).key, "indigo");
+  assert.equal(layerAccent(-1).key, "slate");
+  assert.equal(roleAccent(2, false).key, "teal");
+  assert.equal(roleAccent(2, true), PILLAR_ACCENT);
+  assert.equal(PILLAR_ACCENT.accent, "#7C3AED");
+});
+
+const harnessFlows = [
+  { from_role_id: "access", to_role_id: "api-gw", label: "call harness api" },
+  { from_role_id: "clients", to_role_id: "api-gw", label: "HTTPS" },
+  { from_role_id: "clients", to_role_id: "ai-gw", label: "Harness API" },
+  { from_role_id: "ai-gw", to_role_id: "guardrails", label: "Safety Check" },
+  { from_role_id: "ai-gw", to_role_id: "runtime", label: "Invoke Agent" },
+];
+const harnessPillar = new Set(["access", "guardrails"]);
+const harnessLayers = new Map([
+  ["api-gw", "ux"],
+  ["clients", "ux"],
+  ["ai-gw", "orch"],
+  ["runtime", "orch"],
+]);
+
+test("gaps widen to fit flow labels crossing them, and stay default otherwise", () => {
+  assert.equal(pillarGap([], harnessPillar), PILLAR_GAP_DEFAULT);
+  assert.equal(roleColumnGap([], harnessLayers), ROLE_COL_GAP_DEFAULT);
+  const pg = pillarGap(harnessFlows, harnessPillar);
+  assert.ok(pg >= flowLabelPillWidth("call harness api") + 36, `pillar gap ${pg} fits label`);
+  const cg = roleColumnGap(harnessFlows, harnessLayers);
+  assert.ok(cg >= flowLabelPillWidth("Invoke Agent") + 28, `column gap ${cg} fits label`);
+  assert.equal(pillarGap(harnessFlows, harnessPillar, false), PILLAR_GAP_DEFAULT);
+  assert.equal(roleColumnGap(harnessFlows, harnessLayers, false), ROLE_COL_GAP_DEFAULT);
+  // A cross-layer vertical flow label does not widen the column gap.
+  assert.equal(
+    roleColumnGap([{ from_role_id: "clients", to_role_id: "ai-gw", label: "Harness API" }], harnessLayers),
+    ROLE_COL_GAP_DEFAULT
+  );
+});
+
+test("cross-pillar flows leave and enter through side edges in both directions", () => {
+  const access = { x: 42, y: 156, w: 200, h: 78, isPillar: true };
+  const apiGw = { x: 392, y: 132, w: 348, h: 78, isPillar: false };
+  const fwd = routeFlow(access, apiGw);
+  assert.equal(fwd.kind, "cross-pillar");
+  assert.match(fwd.d, /^M 242 /);
+  assert.match(fwd.d, /L 392 /);
+  assert.equal(fwd.labelX, (242 + 392) / 2);
+
+  const aiGw = { x: 392, y: 286, w: 348, h: 78, isPillar: false };
+  const guard = { x: 42, y: 318, w: 200, h: 78, isPillar: true };
+  const back = routeFlow(aiGw, guard);
+  assert.equal(back.kind, "cross-pillar");
+  assert.match(back.d, /^M 392 /);
+  assert.match(back.d, /L 242 /);
+
+  // Misaligned pillar/layer roles: orthogonal jog whose vertical segment stays in the gap.
+  const low = { x: 392, y: 600, w: 348, h: 78, isPillar: false };
+  const jog = routeFlow(access, low);
+  const midX = (242 + 392) / 2;
+  assert.equal(jog.d, `M 242 195 L ${midX} 195 L ${midX} 639 L 392 639`);
+});
+
+test("side-by-side and cross-layer flows keep horizontal / orthogonal routing", () => {
+  const a = { x: 0, y: 100, w: 200, h: 78, isPillar: false };
+  const b = { x: 320, y: 100, w: 200, h: 78, isPillar: false };
+  const h = routeFlow(b, a);
+  assert.equal(h.kind, "horizontal");
+  assert.equal(h.d, "M 320 139 L 200 139");
+  const c = { x: 0, y: 300, w: 200, h: 78, isPillar: false };
+  const v = routeFlow(a, c, { clearTopX: (_card, preferred) => preferred - 40 });
+  assert.equal(v.kind, "vertical");
+  assert.equal(v.d, "M 100 178 L 100 239 L 60 239 L 60 300");
+});
+
+function harnessSpec() {
+  return parseRefArchSpec({
+    layers: [
+      {
+        id: "gov",
+        kind: "pillar",
+        name: "Identity and Governance",
+        roles: [
+          { id: "access", name: "Access Management", object_ids: [] },
+          { id: "guardrails", name: "AI Guardrails", object_ids: [] },
+        ],
+      },
+      {
+        id: "ux",
+        kind: "layer",
+        name: "User Experience Layer",
+        roles: [
+          { id: "api-gw", name: "API Gateway", object_ids: ["azure"] },
+          { id: "clients", name: "Client Applications", object_ids: [] },
+        ],
+      },
+      {
+        id: "orch",
+        kind: "layer",
+        name: "AI Orchestration Layer",
+        roles: [
+          { id: "ai-gw", name: "AI Gateway", object_ids: [] },
+          { id: "runtime", name: "Agent Runtime", object_ids: [] },
+        ],
+      },
+    ],
+    flows: harnessFlows,
+  });
+}
+
+test("export PNG uses the signature accent stripes, LAYER badges, violet pillar bar and logo", () => {
+  const azure = { id: "azure", name: "Azure" } as unknown as MinEAObject;
+  const out = buildPatternExportSvg({
+    name: "Enterprise AI Harness Reference Architecture",
+    spec: harnessSpec(),
+    objectById: new Map([["azure", azure]]),
+    showFlows: true,
+    alignedCount: 0,
+  });
+  assert.ok(out.svg.includes(`fill="${layerAccent(0).accent}"`), "layer 1 sky stripe");
+  assert.ok(out.svg.includes(`fill="${layerAccent(1).accent}"`), "layer 2 indigo stripe");
+  assert.ok(out.svg.includes(">LAYER 1</text>") && out.svg.includes(">LAYER 2</text>"));
+  assert.ok(out.svg.includes(`fill="${PILLAR_ACCENT.accent}"`), "violet pillar top bar");
+  assert.ok(out.svg.includes(`fill="${layerAccent(0).chipBg}"`), "Azure pill tinted sky");
+  assert.ok(out.svg.includes('aria-label="BuboMap"'), "logo in footer");
+  assert.ok(buboMapLogoSvg(0, 0, 19).includes('#b45309'), "official owl mark colours");
+
+  // Cross-pillar labels sit inside the widened gap, clear of the pillar and the first layer card.
+  const label = out.svg.match(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="18" rx="9"[^>]*\/><text[^>]*>call harness api/);
+  assert.ok(label, "call harness api label pill present");
+});
+
+test("a side-by-side flow that skips over a middle card puts its label in a clear gap", () => {
+  const a = { x: 0, y: 100, w: 200, h: 120, isPillar: false };
+  const mid = { x: 320, y: 100, w: 120, h: 78, isPillar: false };
+  const c = { x: 560, y: 100, w: 160, h: 78, isPillar: false };
+  // Live canvas passes freshly measured copies of the endpoint rects.
+  const r = routeFlow(a, c, {
+    obstacles: [{ ...a }, { ...mid }, { ...c }],
+    labelWidth: 50,
+  });
+  assert.equal(r.kind, "horizontal");
+  assert.ok(r.labelX - 25 >= 200 && r.labelX + 25 <= 320, `label at ${r.labelX} sits in the gap before the middle card`);
+  const plain = routeFlow(a, { ...mid }, { obstacles: [a, mid], labelWidth: 50 });
+  assert.equal(plain.labelX, (200 + 320) / 2);
+});
