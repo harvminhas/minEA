@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -56,6 +57,13 @@ import {
   type ReferenceArchitectureSpec,
 } from "@/lib/reference-architectures/types";
 import { downloadPatternPng } from "@/lib/reference-architectures/export-png";
+import {
+  inferSlotCreateType,
+  isPlannedObject,
+  QUICK_CREATE_SLOT_STATUS,
+  QUICK_CREATE_SLOT_TYPES,
+  type QuickCreateSlotType,
+} from "@/lib/reference-architectures/slot-create";
 import {
   LAYER_SURFACE,
   PILLAR_ACCENT,
@@ -164,6 +172,19 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   // Interactive pickers / dialogs
   const [slottingRoleKey, setSlottingRoleKey] = useState<{ layerId: string; roleId: string } | null>(null);
   const [slotSearch, setSlotSearch] = useState("");
+  // Inline "+ Add as Planned" inside the Slot system picker. A manual type pick
+  // sticks while the picker stays open; otherwise the type is inferred.
+  const [slotCreateTypeOverride, setSlotCreateTypeOverride] = useState<QuickCreateSlotType | null>(null);
+  const [slotCreating, setSlotCreating] = useState(false);
+  const [slotCreateError, setSlotCreateError] = useState<string | null>(null);
+  const slotPickerRef = useRef<HTMLDivElement | null>(null);
+  const [slotPickerPos, setSlotPickerPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const [addingLayer, setAddingLayer] = useState(false);
   const [newLayerName, setNewLayerName] = useState("");
   const [newLayerKind, setNewLayerKind] = useState<"layer" | "pillar">("layer");
@@ -295,6 +316,69 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     () => roadmaps.filter((r) => !alignedRoadmapIdSet.has(r.id)),
     [roadmaps, alignedRoadmapIdSet]
   );
+
+  // Place the Slot system picker with fixed positioning so narrow role cards
+  // still get a readable picker and the canvas card (overflow-hidden) never
+  // clips it; it opens upward when there is more room above the role card.
+  useLayoutEffect(() => {
+    if (!slottingRoleKey) {
+      setSlotPickerPos(null);
+      return;
+    }
+    const place = () => {
+      const card = roleRefs.current.get(slottingRoleKey.roleId);
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      const margin = 12;
+      const gap = 6;
+      const width = Math.min(Math.max(r.width, 280), window.innerWidth - margin * 2);
+      let left = r.left;
+      if (left + width > window.innerWidth - margin) left = window.innerWidth - margin - width;
+      left = Math.max(margin, left);
+      const below = window.innerHeight - r.bottom - gap - margin;
+      const above = r.top - gap - margin;
+      const next =
+        below < 250 && above > below
+          ? { left, bottom: window.innerHeight - r.top + gap, width, maxHeight: Math.max(160, above) }
+          : { left, top: r.bottom + gap, width, maxHeight: Math.max(160, below) };
+      setSlotPickerPos((cur) =>
+        cur &&
+        cur.left === next.left &&
+        cur.top === next.top &&
+        cur.bottom === next.bottom &&
+        cur.width === next.width &&
+        cur.maxHeight === next.maxHeight
+          ? cur
+          : next
+      );
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [slottingRoleKey, spec, resizePreview]);
+
+  useEffect(() => {
+    if (!slottingRoleKey) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (slotPickerRef.current && t && slotPickerRef.current.contains(t)) return;
+      if (t instanceof Element && t.closest("[data-slot-trigger]")) return;
+      setSlottingRoleKey(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSlottingRoleKey(null);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [slottingRoleKey]);
 
   // Persist spec updates
   const updatePatternMutation = useMutation({
@@ -600,6 +684,77 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   }, [recomputeFlows]);
 
   // Role & Layer mutation helpers
+  const resetSlotCreate = () => {
+    setSlotCreateTypeOverride(null);
+    setSlotCreateError(null);
+  };
+
+  const openSlotPicker = (layerId: string, roleId: string, isPicking: boolean) => {
+    setSlottingRoleKey(isPicking ? null : { layerId, roleId });
+    setSlotSearch("");
+    resetSlotCreate();
+  };
+
+  /**
+   * Creates a workspace system with status "planned" from the typed name and
+   * slots it into the role straight away. The new object is added to the local
+   * objects cache before slotting so the pill renders without a flash.
+   */
+  const handleCreateAndSlotSystem = async (
+    layerId: string,
+    roleId: string,
+    rawName: string,
+    type: QuickCreateSlotType
+  ) => {
+    const name = rawName.trim();
+    if (!name || slotCreating) return;
+    setSlotCreating(true);
+    setSlotCreateError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Not authenticated");
+      const created = await objectsApi.create(
+        orgSlug,
+        workspaceSlug,
+        { type, name, status: QUICK_CREATE_SLOT_STATUS },
+        token
+      );
+      await queryClient.cancelQueries({ queryKey: allObjectsQueryKey });
+      queryClient.setQueryData<{ items: MinEAObject[]; total: number }>(allObjectsQueryKey, (prev) => {
+        if (!prev) return prev;
+        if (prev.items.some((o) => o.id === created.id)) return prev;
+        return { ...prev, items: [...prev.items, created], total: prev.total + 1 };
+      });
+
+      const curSpec = specRef.current ?? spec;
+      const nextLayers = curSpec.layers.map((l) => {
+        if (l.id !== layerId) return l;
+        return {
+          ...l,
+          roles: l.roles.map((r) =>
+            r.id !== roleId || r.object_ids.includes(created.id)
+              ? r
+              : { ...r, object_ids: [...r.object_ids, created.id] }
+          ),
+        };
+      });
+      saveSpec({ ...curSpec, layers: nextLayers });
+      setSlottingRoleKey(null);
+      setSlotSearch("");
+      resetSlotCreate();
+    } catch (err) {
+      // apiFetch errors read "409 detail (/orgs/.../objects)"; keep status + detail only.
+      const msg = (err instanceof Error ? err.message : "")
+        .replace(new RegExp("\s*\(/[^)]*\)\s*$"), "")
+        .trim();
+      setSlotCreateError(
+        msg ? `Could not add "${name}": ${msg}` : `Could not add "${name}". Please try again.`
+      );
+    } finally {
+      setSlotCreating(false);
+    }
+  };
+
   const toggleSlotObject = (layerId: string, roleId: string, objectId: string) => {
     const nextLayers = spec.layers.map((l) => {
       if (l.id !== layerId) return l;
@@ -1274,6 +1429,12 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           o.name.toLowerCase().includes(slotSearch.trim().toLowerCase())
         )
       : slottableObjects;
+    const slotCreateQuery = slotSearch.trim();
+    const canCreateFromSlotSearch =
+      canEdit &&
+      slotCreateQuery.length > 0 &&
+      !slottableObjects.some((o) => o.name.trim().toLowerCase() === slotCreateQuery.toLowerCase());
+    const slotCreateType = slotCreateTypeOverride ?? inferSlotCreateType(role.name, slotCreateQuery);
     const isResizingThisRole = resizePreview?.kind === "role" && resizePreview.roleId === role.id;
     const effectiveMinH =
       isResizingThisRole && resizePreview.min_height !== undefined
@@ -1527,9 +1688,9 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 <button
                   type="button"
                   data-testid={`slot-btn-${role.id}`}
+                  data-slot-trigger
                   onClick={() => {
-                    setSlottingRoleKey(isPicking ? null : { layerId: layer.id, roleId: role.id });
-                    setSlotSearch("");
+                    openSlotPicker(layer.id, role.id, isPicking);
                   }}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
                 >
@@ -1544,34 +1705,52 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             {slotted.map((obj) => (
               <span
                 key={obj.id}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-medium"
+                data-planned={isPlannedObject(obj) ? "true" : undefined}
+                title={isPlannedObject(obj) ? `${obj.name} · Planned` : undefined}
+                className={cn(
+                  "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-medium max-w-full min-w-0",
+                  isPlannedObject(obj) && "border-dashed flex-col items-start gap-0 py-1"
+                )}
                 style={{
                   backgroundColor: accent.chipBg,
                   borderColor: accent.chipBorder,
                   color: accent.chipText,
                 }}
               >
-                <span
-                  className="w-4 h-4 rounded text-white text-[10px] font-bold flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: accent.accent }}
-                >
-                  {obj.name.charAt(0).toUpperCase()}
-                </span>
-                <Link
-                  href={objectDetailHref(basePath, obj)}
-                  className="hover:underline truncate max-w-[140px]"
-                >
-                  {obj.name}
-                </Link>
-                {canEdit && (
-                  <button
-                    type="button"
-                    aria-label={`Unslot ${obj.name}`}
-                    onClick={() => toggleSlotObject(layer.id, role.id, obj.id)}
-                    className="opacity-60 hover:opacity-100 ml-0.5"
+                <span className="flex items-center gap-1 min-w-0 max-w-full">
+                  <span
+                    className="w-4 h-4 rounded text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: accent.accent }}
                   >
-                    <X className="w-3 h-3" />
-                  </button>
+                    {obj.name.charAt(0).toUpperCase()}
+                  </span>
+                  <Link
+                    href={objectDetailHref(basePath, obj)}
+                    className={cn(
+                      "hover:underline min-w-0",
+                      isPlannedObject(obj) ? "break-words" : "truncate max-w-[140px]"
+                    )}
+                  >
+                    {obj.name}
+                  </Link>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      aria-label={`Unslot ${obj.name}`}
+                      onClick={() => toggleSlotObject(layer.id, role.id, obj.id)}
+                      className="opacity-60 hover:opacity-100 ml-0.5 shrink-0"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </span>
+                {isPlannedObject(obj) && (
+                  <span
+                    data-testid={`planned-tag-${obj.id}`}
+                    className="pl-5 text-[9.5px] font-medium leading-tight text-slate-500"
+                  >
+                    Planned
+                  </span>
                 )}
               </span>
             ))}
@@ -1579,9 +1758,9 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
               <button
                 type="button"
                 data-testid={`slot-btn-${role.id}`}
+                  data-slot-trigger
                 onClick={() => {
-                  setSlottingRoleKey(isPicking ? null : { layerId: layer.id, roleId: role.id });
-                  setSlotSearch("");
+                  openSlotPicker(layer.id, role.id, isPicking);
                 }}
                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border border-dashed border-slate-300 text-[11px] text-slate-500 hover:border-indigo-300 hover:text-indigo-700"
               >
@@ -1593,10 +1772,20 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         )}
 
         {/* Inline searchable system picker */}
-        {isPicking && (
+        {isPicking && slotPickerPos && typeof document !== "undefined" &&
+          createPortal(
           <div
+            ref={slotPickerRef}
             data-testid={`slot-picker-${role.id}`}
-            className="mt-2.5 rounded-lg border border-indigo-200 bg-white shadow-lg p-2 space-y-2 z-30 relative"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed rounded-lg border border-indigo-200 bg-white shadow-xl p-2 space-y-2 z-[60] overflow-y-auto cursor-default"
+            style={{
+              left: slotPickerPos.left,
+              top: slotPickerPos.top,
+              bottom: slotPickerPos.bottom,
+              width: slotPickerPos.width,
+              maxHeight: slotPickerPos.maxHeight,
+            }}
           >
             <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-slate-50 border border-slate-200">
               <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -1604,7 +1793,15 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 type="text"
                 autoFocus
                 value={slotSearch}
-                onChange={(e) => setSlotSearch(e.target.value)}
+                onChange={(e) => {
+                  setSlotSearch(e.target.value);
+                  setSlotCreateError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" || !canCreateFromSlotSearch || filteredCandidates.length > 0) return;
+                  e.preventDefault();
+                  void handleCreateAndSlotSystem(layer.id, role.id, slotCreateQuery, slotCreateType);
+                }}
                 placeholder="Search workspace systems…"
                 className="w-full text-xs bg-transparent focus:outline-none text-slate-800"
               />
@@ -1616,6 +1813,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+            {!(filteredCandidates.length === 0 && canCreateFromSlotSearch) && (
             <div className="max-h-40 overflow-y-auto divide-y divide-slate-100">
               {filteredCandidates.length === 0 ? (
                 <div className="py-2 text-center text-[11px] text-slate-400">
@@ -1646,7 +1844,65 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 })
               )}
             </div>
-          </div>
+            )}
+            {canCreateFromSlotSearch && (
+              <div
+                data-testid={`slot-create-${role.id}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                className={cn(
+                  "space-y-1.5",
+                  filteredCandidates.length > 0 && "pt-2 border-t border-slate-100"
+                )}
+              >
+                <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Type of new system">
+                  {QUICK_CREATE_SLOT_TYPES.map((t) => {
+                    const active = slotCreateType === t.type;
+                    return (
+                      <button
+                        key={t.type}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={slotCreating}
+                        onClick={() => setSlotCreateTypeOverride(t.type)}
+                        className={cn(
+                          "px-1.5 py-0.5 rounded-full border text-[10px] font-medium transition-colors",
+                          active
+                            ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                            : "border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700"
+                        )}
+                      >
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  data-testid={`slot-create-btn-${role.id}`}
+                  disabled={slotCreating}
+                  onClick={() => void handleCreateAndSlotSystem(layer.id, role.id, slotCreateQuery, slotCreateType)}
+                  className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md border border-indigo-200 bg-indigo-50/60 text-left text-xs font-medium text-indigo-700 hover:bg-indigo-100/70 disabled:opacity-60 disabled:cursor-wait transition-colors"
+                >
+                  {slotCreating ? (
+                    <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {slotCreating ? "Adding" : "Add"} &quot;{slotCreateQuery}&quot; as Planned
+                  </span>
+                </button>
+                {slotCreateError && (
+                  <div role="alert" className="flex items-start gap-1 text-[10.5px] text-red-600">
+                    <AlertCircle className="w-3 h-3 mt-[1px] shrink-0" />
+                    <span className="break-words">{slotCreateError}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>,
+          document.body
         )}
       </div>
     );

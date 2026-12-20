@@ -10,7 +10,8 @@ import {
   pruneInvalidFlows,
 } from "./types.ts";
 import { REF_ARCH_TEMPLATES } from "./templates.ts";
-import { buildPatternExportSvg } from "./export-png.ts";
+import { buildPatternExportSvg, PLANNED_CUE_TEXT } from "./export-png.ts";
+import { inferSlotCreateType, QUICK_CREATE_SLOT_TYPES } from "./slot-create.ts";
 
 function fakeRoadmap(id: string, name: string, cost?: number, category?: string): MinEAObject {
   return {
@@ -578,4 +579,73 @@ test("a side-by-side flow that skips over a middle card puts its label in a clea
   assert.ok(r.labelX - 25 >= 200 && r.labelX + 25 <= 320, `label at ${r.labelX} sits in the gap before the middle card`);
   const plain = routeFlow(a, { ...mid }, { obstacles: [a, mid], labelWidth: 50 });
   assert.equal(plain.labelX, (200 + 320) / 2);
+});
+
+test("inferSlotCreateType picks a sensible type from the typed name and role", () => {
+  assert.equal(QUICK_CREATE_SLOT_TYPES.length, 5);
+  assert.deepEqual(
+    QUICK_CREATE_SLOT_TYPES.map((t) => t.type),
+    ["application", "cloud_service", "data_store", "ai_model", "agent"]
+  );
+  assert.equal(inferSlotCreateType("Managed Database", "Azure SQL Service"), "data_store");
+  assert.equal(inferSlotCreateType("API Gateway", "Azure API Management"), "cloud_service");
+  assert.equal(inferSlotCreateType("Foundation Models", "Claude Sonnet"), "ai_model");
+  assert.equal(inferSlotCreateType("Agent Runtime", "Support Agent"), "agent");
+  assert.equal(inferSlotCreateType("Client Applications", "Employee Portal"), "application");
+  assert.equal(inferSlotCreateType("Cache", "Redis Enterprise"), "data_store");
+  assert.equal(inferSlotCreateType("Messaging", "Azure Service Bus"), "cloud_service");
+  assert.equal(inferSlotCreateType("Assistants", "HR Copilot"), "agent");
+});
+
+test("export PNG marks planned slotted systems with a dashed pill and a Planned cue", () => {
+  const azure = { id: "azure", name: "Azure", status: "active" } as unknown as MinEAObject;
+  const sql = { id: "azuresql", name: "Azure SQL Service", status: "planned" } as unknown as MinEAObject;
+  const spec = parseRefArchSpec({
+    layers: [
+      {
+        id: "ux",
+        kind: "layer",
+        name: "User Experience Layer",
+        roles: [{ id: "api-gw", name: "API Gateway", object_ids: ["azure"] }],
+      },
+      {
+        id: "data",
+        kind: "layer",
+        name: "Data and Infrastructure",
+        roles: [{ id: "db", name: "Managed Database", object_ids: ["azuresql"] }],
+      },
+    ],
+    flows: [],
+  });
+  const out = buildPatternExportSvg({
+    name: "Planned systems",
+    spec,
+    objectById: new Map([
+      ["azure", azure],
+      ["azuresql", sql],
+    ]),
+    showFlows: true,
+    alignedCount: 0,
+  });
+  const rects = out.svg
+    .split("<rect ")
+    .slice(1)
+    .map((chunk) => chunk.slice(0, chunk.indexOf("/>")));
+  const plannedRects = rects.filter((r) => r.includes('data-planned="true"'));
+  assert.equal(plannedRects.length, 1, "only the planned pill is marked");
+  assert.ok(plannedRects[0]!.includes('stroke-dasharray="3 2"'), "planned pill has dashed stroke");
+  assert.ok(plannedRects[0]!.includes('height="24"'), "planned marker is on the system pill");
+  const plannedTextAt = out.svg.indexOf(">Azure SQL Service<tspan");
+  assert.ok(plannedTextAt > 0, "planned name rendered");
+  assert.ok(
+    out.svg.indexOf(PLANNED_CUE_TEXT + "</tspan>", plannedTextAt) > plannedTextAt,
+    "Planned cue rendered inside the pill"
+  );
+  const azureTextAt = out.svg.indexOf(">Azure</text>");
+  assert.ok(azureTextAt > 0, "active Azure pill present");
+  const azureRectStart = out.svg.lastIndexOf("<rect ", azureTextAt);
+  const azureRect = out.svg.slice(azureRectStart, out.svg.indexOf("/>", azureRectStart));
+  assert.ok(azureRect.includes('height="24"'), "rect before Azure text is the pill");
+  assert.ok(!azureRect.includes("stroke-dasharray"), "active pill keeps a solid border");
+  assert.ok(!out.svg.includes(">Azure<tspan"), "active pill has no Planned cue");
 });

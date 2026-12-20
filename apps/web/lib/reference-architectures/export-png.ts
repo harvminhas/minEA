@@ -8,6 +8,7 @@ import {
   layerAccent,
   type LayerAccent,
 } from "./layer-palette";
+import { isPlannedObject } from "./slot-create";
 import { pillarGap as computePillarGap, roleColumnGap, routeFlow } from "./flow-routing";
 
 /**
@@ -53,6 +54,10 @@ export function buboMapLogoSvg(x: number, y: number, size: number): string {
     `</svg>`
   );
 }
+
+/** Compact cue appended to planned slotted systems in the export. */
+export const PLANNED_CUE_TEXT = "· Planned";
+const PLANNED_CUE_WIDTH = 46;
 
 function r2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -362,14 +367,20 @@ function buildPatternExportParts(
         parts.push(`<clipPath id="${clipId}"><rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9"/></clipPath>`);
         parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${LAYER_SURFACE.roleTopBar + 0.5}" fill="${acc.accent}" clip-path="url(#${clipId})"/>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
-        const chipNames = slotted.slice(0, 2).map((o) => trunc(o.name, 18));
-        if (slotted.length > 2) chipNames.push(`+${slotted.length - 2}`);
+        const chips: Array<{ name: string; planned: boolean }> = slotted
+          .slice(0, 2)
+          .map((o) => ({ name: trunc(o.name, 18), planned: isPlannedObject(o) }));
+        if (slotted.length > 2) chips.push({ name: `+${slotted.length - 2}`, planned: false });
         let cx = rect.x + 10;
-        for (const cname of chipNames) {
-          const cw = Math.min(rect.w - 20, Math.max(48, cname.length * 6.8 + 16));
+        for (const chip of chips) {
+          const cname = chip.name;
+          // Planned systems carry a compact muted "· Planned" cue inside the pill.
+          const plannedW = chip.planned ? PLANNED_CUE_WIDTH : 0;
+          const cw = Math.min(rect.w - 20, Math.max(48, cname.length * 6.8 + 16 + plannedW));
           if (cx + cw > rect.x + rect.w - 8) break;
-          parts.push(`<rect x="${cx}" y="${rect.y + 36}" width="${cw}" height="24" rx="6" fill="${acc.chipBg}" stroke="${acc.chipBorder}" stroke-width="1"/>`);
-          parts.push(`<text x="${cx + 8}" y="${rect.y + 52}" font-family="${font}" font-size="11" font-weight="600" fill="${acc.chipText}">${esc(cname)}</text>`);
+          const dash = chip.planned ? ' stroke-dasharray="3 2"' : "";
+          parts.push(`<rect x="${cx}" y="${rect.y + 36}" width="${cw}" height="24" rx="6" fill="${acc.chipBg}" stroke="${acc.chipBorder}" stroke-width="1"${dash}${chip.planned ? ' data-planned="true"' : ""}/>`);
+          parts.push(`<text x="${cx + 8}" y="${rect.y + 52}" font-family="${font}" font-size="11" font-weight="600" fill="${acc.chipText}">${esc(cname)}${chip.planned ? `<tspan font-size="9.5" font-weight="500" fill="#64748b" dx="3">${esc(PLANNED_CUE_TEXT)}</tspan>` : ""}</text>`);
           cx += cw + 6;
         }
       }
