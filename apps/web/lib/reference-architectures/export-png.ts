@@ -85,10 +85,64 @@ export interface ExportPatternPngOptions {
  * (including cross-cutting pillar, horizontal layers, slotted systems, unfilled roles,
  * routed flows, and subtle BuboMap branding footer) and downloads it as a 2x PNG.
  */
-export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
+export function buildPatternExportSvg(
+  opts: ExportPatternPngOptions,
+  layout: BuildPatternExportLayout = {}
+): {
   svg: string;
   width: number;
   height: number;
+} {
+  const { svg, width, height } = buildPatternExportParts(opts, layout);
+  return { svg, width, height };
+}
+
+/**
+ * Right-hand footer tagline, drawn as two runs so "bubomap.com" can be indigo.
+ * The owl mark sits a fixed gap to the left of the tagline, so the tagline's
+ * rendered width decides where the mark goes.
+ */
+export const FOOTER_TAGLINE_LEAD = "BuboMap · Draw & edit with AI at ";
+export const FOOTER_TAGLINE_URL = "bubomap.com";
+const FOOTER_LOGO_GAP = 7;
+const FOOTER_LOGO_SIZE = 19;
+
+export interface BuildPatternExportLayout {
+  /**
+   * Rendered advance width (CSS px) of the whole footer tagline, as measured in
+   * the browser that rasterises the export. When omitted, a conservative
+   * estimate is used (e.g. in non-browser tests).
+   */
+  footerTaglineWidth?: number;
+  /** Leave the owl mark out (measurement pass). */
+  omitFooterLogo?: boolean;
+}
+
+export interface FooterTaglineLayout {
+  baseline: number;
+  leadFont: string;
+  urlFont: string;
+  /** Right edge the tagline is anchored to (canvas content edge). */
+  right: number;
+  logoSize: number;
+  logoGap: number;
+}
+
+function estimateFooterTaglineWidth(): number {
+  // Per-character estimate tuned for 10.5px headings; scale to 11px and add a
+  // small margin so the fallback never lets the mark touch the text.
+  const text = FOOTER_TAGLINE_LEAD + FOOTER_TAGLINE_URL;
+  return (estimateHeadingWidth(text) - 6) * (11 / 10.5) + 4;
+}
+
+function buildPatternExportParts(
+  opts: ExportPatternPngOptions,
+  layout: BuildPatternExportLayout
+): {
+  svg: string;
+  width: number;
+  height: number;
+  footer: FooterTaglineLayout;
 } {
   const { name, orgName, spec, objectById, showFlows, alignedCount } = opts;
   const pillars = spec.layers.filter((l) => l.kind === "pillar");
@@ -390,25 +444,41 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   const fy = height - 16;
   parts.push(`<line x1="${pad}" y1="${height - footerH}" x2="${width - pad}" y2="${height - footerH}" stroke="#e2e8f0" stroke-width="1"/>`);
   parts.push(`<text x="${pad}" y="${fy}" font-family="${font}" font-size="11" font-weight="500" fill="#64748b">${esc((orgName ? `${orgName} · ` : "") + "Target state")}</text>`);
-  const brand = "BuboMap · Reference Architecture";
-  parts.push(`<text x="${width - pad}" y="${fy}" text-anchor="end" font-family="${font}" font-size="11" font-weight="600" fill="#475569">${brand}</text>`);
+  parts.push(
+    `<text x="${width - pad}" y="${fy}" text-anchor="end" font-family="${font}" font-size="11" font-weight="600" fill="#475569">` +
+      `${esc(FOOTER_TAGLINE_LEAD)}<tspan font-weight="500" fill="#4F46E5">${FOOTER_TAGLINE_URL}</tspan></text>`
+  );
   // Official BuboMap owl mark (components/brand/BuboMapLogo.tsx), drawn inline so the
   // export stays synchronous and works offline without loading an external image.
-  const logoSize = 19;
-  const brandW = estimateHeadingWidth(brand) - 6 + 8;
-  const logoX = width - pad - brandW - 7 - logoSize;
+  // It sits a fixed gap to the left of the tagline, using the tagline's measured width.
+  const logoSize = FOOTER_LOGO_SIZE;
+  const brandW =
+    layout.footerTaglineWidth !== undefined && Number.isFinite(layout.footerTaglineWidth)
+      ? layout.footerTaglineWidth
+      : estimateFooterTaglineWidth();
+  const logoX = width - pad - brandW - FOOTER_LOGO_GAP - logoSize;
   const logoY = fy - 4 - logoSize / 2;
-  parts.push(buboMapLogoSvg(logoX, logoY, logoSize));
+  if (!layout.omitFooterLogo) parts.push(buboMapLogoSvg(logoX, logoY, logoSize));
   parts.push("</svg>");
 
-  return { svg: parts.join(""), width, height };
+  return {
+    svg: parts.join(""),
+    width,
+    height,
+    footer: {
+      baseline: fy,
+      leadFont: `600 11px ${font}`,
+      urlFont: `500 11px ${font}`,
+      right: width - pad,
+      logoSize,
+      logoGap: FOOTER_LOGO_GAP,
+    },
+  };
 }
 
-export async function downloadPatternPng(opts: ExportPatternPngOptions): Promise<void> {
-  const { svg, width, height } = buildPatternExportSvg(opts);
+async function rasterizeSvg(svg: string, width: number, height: number, scale: number): Promise<HTMLCanvasElement> {
   const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(blob);
-
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const image = new Image();
@@ -416,8 +486,6 @@ export async function downloadPatternPng(opts: ExportPatternPngOptions): Promise
       image.onerror = (err) => reject(err);
       image.src = url;
     });
-
-    const scale = 2;
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
@@ -427,24 +495,94 @@ export async function downloadPatternPng(opts: ExportPatternPngOptions): Promise
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
-
-    const pngBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG export failed"))), "image/png");
-    });
-
-    const safeName = opts.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "reference-architecture";
-    const downloadUrl = URL.createObjectURL(pngBlob);
-    const link = document.createElement("a");
-    link.href = downloadUrl;
-    link.download = `${safeName}.png`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    return canvas;
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/**
+ * Exact rendered width of the right-aligned footer tagline: rasterises the export
+ * once without the owl mark (same SVG-as-image path as the final PNG, so the same
+ * fonts are used) and finds the leftmost ink pixel of the tagline in the footer
+ * band, scanning left from the content edge until a wide blank gap.
+ * Returns undefined if nothing is found, so the caller falls back to the estimate.
+ */
+async function measureRenderedFooterTaglineWidth(
+  opts: ExportPatternPngOptions,
+  scale: number
+): Promise<number | undefined> {
+  const probe = buildPatternExportParts(opts, { omitFooterLogo: true });
+  const { footer, width, height } = probe;
+  const canvas = await rasterizeSvg(probe.svg, width, height, scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return undefined;
+  const x0 = Math.max(0, Math.floor(width / 2));
+  // Only the text's own rows: stay clear of the divider line above and the canvas edge below.
+  const y0 = Math.ceil(footer.baseline - 12);
+  const y1 = Math.min(height, Math.floor(footer.baseline + 4));
+  const w = Math.ceil(footer.right + 2) - x0;
+  const h = y1 - y0;
+  if (w <= 0 || h <= 0) return undefined;
+  const data = ctx.getImageData(Math.round(x0 * scale), Math.round(y0 * scale), Math.round(w * scale), Math.round(h * scale));
+  const cols = data.width;
+  const rows = data.height;
+  const ink = new Array<boolean>(cols).fill(false);
+  for (let x = 0; x < cols; x++) {
+    for (let y = 0; y < rows; y++) {
+      const i = (y * cols + x) * 4;
+      // Non-white pixel (text is slate or indigo on white).
+      if (data.data[i] < 235 || data.data[i + 1] < 235 || data.data[i + 2] < 235) {
+        ink[x] = true;
+        break;
+      }
+    }
+  }
+  // Walk left from the right content edge.
+  const rightCol = Math.min(cols - 1, Math.round((footer.right - x0) * scale) + Math.ceil(scale));
+  let x = rightCol;
+  while (x >= 0 && !ink[x]) x--;
+  if (x < 0) return undefined;
+  const gapLimit = Math.round(6 * scale); // wider than any inter-glyph/space gap in the tagline
+  let left = x;
+  let gap = 0;
+  for (; x >= 0; x--) {
+    if (ink[x]) {
+      left = x;
+      gap = 0;
+    } else if (++gap > gapLimit) {
+      break;
+    }
+  }
+  const leftCss = (Math.round(x0 * scale) + left) / scale;
+  return footer.right - leftCss;
+}
+
+export async function downloadPatternPng(opts: ExportPatternPngOptions): Promise<void> {
+  const scale = 2;
+  let footerTaglineWidth: number | undefined;
+  try {
+    footerTaglineWidth = await measureRenderedFooterTaglineWidth(opts, scale);
+  } catch {
+    footerTaglineWidth = undefined;
+  }
+  const { svg, width, height } = buildPatternExportSvg(opts, { footerTaglineWidth });
+  const canvas = await rasterizeSvg(svg, width, height, scale);
+
+  const pngBlob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG export failed"))), "image/png");
+  });
+
+  const safeName = opts.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "reference-architecture";
+  const downloadUrl = URL.createObjectURL(pngBlob);
+  const link = document.createElement("a");
+  link.href = downloadUrl;
+  link.download = `${safeName}.png`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
 }

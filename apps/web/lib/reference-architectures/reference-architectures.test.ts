@@ -530,6 +530,41 @@ test("export PNG uses the signature accent stripes, LAYER badges, violet pillar 
   assert.ok(label, "call harness api label pill present");
 });
 
+test("export PNG footer shows the AI tagline with indigo bubomap.com and the owl placed from the measured width", () => {
+  const opts = {
+    name: "Enterprise AI Harness Reference Architecture",
+    spec: harnessSpec(),
+    objectById: new Map<string, MinEAObject>(),
+    showFlows: true,
+    alignedCount: 0,
+  };
+  const out = buildPatternExportSvg(opts);
+  assert.ok(!out.svg.includes("BuboMap · Reference Architecture</text>"), "old footer text removed");
+  assert.ok(
+    out.svg.includes(
+      'fill="#475569">BuboMap · Draw &amp; edit with AI at <tspan font-weight="500" fill="#4F46E5">bubomap.com</tspan></text>'
+    ),
+    "footer tagline with indigo bubomap.com"
+  );
+  const logoRight = (svg: string) => {
+    const m = svg.match(/<svg x="([\d.]+)" y="[\d.]+" width="19" height="19" viewBox="0 0 28 28"[^>]*aria-label="BuboMap">/);
+    assert.ok(m, "owl mark present");
+    return Number(m![1]) + 19;
+  };
+  const textRight = Number(out.svg.match(/<text x="([\d.]+)" y="[\d.]+" text-anchor="end"[^>]*fill="#475569">BuboMap · Draw/)![1]);
+
+  // A measured width positions the owl exactly one 7px gap left of the tagline start.
+  const measured = buildPatternExportSvg(opts, { footerTaglineWidth: 240 });
+  assert.equal(Math.round((textRight - 240 - logoRight(measured.svg)) * 100) / 100, 7);
+
+  // Without a measurement the estimate is used and still leaves a gap (never overlaps).
+  const gap = textRight - 240 - logoRight(out.svg);
+  assert.ok(gap >= 7, "estimated placement keeps at least the 7px gap, got " + gap);
+
+  // Measurement pass omits the owl so it cannot be mistaken for tagline ink.
+  assert.ok(!buildPatternExportSvg(opts, { omitFooterLogo: true }).svg.includes('aria-label="BuboMap"'));
+});
+
 test("a side-by-side flow that skips over a middle card puts its label in a clear gap", () => {
   const a = { x: 0, y: 100, w: 200, h: 120, isPillar: false };
   const mid = { x: 320, y: 100, w: 120, h: 78, isPillar: false };
