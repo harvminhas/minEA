@@ -62,7 +62,7 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   const pad = 28;
   const headerH = 74;
   const footerH = 40;
-  const pillarW = pillars.length > 0 ? 228 : 0;
+  const pillarW = pillars.length > 0 ? Math.round(pillars[0]!.width_px ?? 228) : 0;
   const pillarGap = pillars.length > 0 ? 24 : 0;
   const mainW = 860;
   const width = pad * 2 + pillarW + pillarGap + mainW;
@@ -91,24 +91,49 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   hLayers.forEach((layer, idx) => {
     const roles = layer.roles;
     const cols = Math.max(1, Math.min(roles.length, 4));
-    const rows = Math.max(1, Math.ceil(roles.length / cols));
-    const h = layerHeaderH + rows * roleCardH + (rows - 1) * 10 + layerBottomPad;
+    const rowCount = Math.max(1, Math.ceil(roles.length / cols));
+    const innerW = mainW - layerPadX * 2;
+    // Wide enough that a horizontal flow label (e.g. "Events") sits on the arrow in
+    // the gap between two role cards instead of overlapping either card.
+    const colGap = ROLE_COL_GAP;
+    const availW = innerW - colGap * (cols - 1);
+
+    // Compute per-row heights and proportional widths using each role's optional width_weight & min_height.
+    const rowHeights: number[] = [];
+    for (let row = 0; row < rowCount; row++) {
+      const rowRoles = roles.slice(row * cols, (row + 1) * cols);
+      const maxH = rowRoles.reduce(
+        (acc, r) => Math.max(acc, r.min_height ? Math.max(roleCardH, Math.round(r.min_height)) : roleCardH),
+        roleCardH
+      );
+      rowHeights.push(maxH);
+    }
+    const naturalH =
+      layerHeaderH +
+      rowHeights.reduce((acc, rh) => acc + rh, 0) +
+      (rowCount - 1) * 10 +
+      layerBottomPad;
+    const h = layer.min_height ? Math.max(naturalH, Math.round(layer.min_height)) : naturalH;
+
     const filledCount = roles.filter((r) => r.object_ids.some((id) => objectById.has(id))).length;
     layerBoxes.push({ layer, idx, x: mainX, y: curY, w: mainW, h, filledCount });
 
-    const innerW = mainW - layerPadX * 2;
-      // Wide enough that a horizontal flow label (e.g. "Events") sits on the arrow in
-    // the gap between two role cards instead of overlapping either card.
-  const colGap = ROLE_COL_GAP;
-    const cardW = (innerW - colGap * (cols - 1)) / cols;
-    roles.forEach((role, rIdx) => {
-      const col = rIdx % cols;
-      const row = Math.floor(rIdx / cols);
-      const rx = mainX + layerPadX + col * (cardW + colGap);
-      const ry = curY + layerHeaderH + row * (roleCardH + 10);
-      const isGap = !role.object_ids.some((id) => objectById.has(id));
-      roleRects.set(role.id, { x: rx, y: ry, w: cardW, h: roleCardH, isGap, isPillar: false });
-    });
+    let rowY = curY + layerHeaderH;
+    for (let row = 0; row < rowCount; row++) {
+      const rowRoles = roles.slice(row * cols, (row + 1) * cols);
+      const weights = rowRoles.map((r) => r.width_weight ?? 1);
+      // If a trailing row has fewer items than cols, pad with weight 1 so cards keep column proportion
+      const totalWeight = weights.reduce((acc, w) => acc + w, 0) + Math.max(0, cols - rowRoles.length);
+      let rx = mainX + layerPadX;
+      rowRoles.forEach((role, cIdx) => {
+        const cardW = totalWeight > 0 ? (availW * weights[cIdx]!) / totalWeight : availW / cols;
+        const cardH = role.min_height ? Math.max(roleCardH, Math.round(role.min_height)) : roleCardH;
+        const isGap = !role.object_ids.some((id) => objectById.has(id));
+        roleRects.set(role.id, { x: rx, y: rowY, w: cardW, h: cardH, isGap, isPillar: false });
+        rx += cardW + colGap;
+      });
+      rowY += rowHeights[row]! + 10;
+    }
 
     curY += h + layerGap;
   });
@@ -127,16 +152,23 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
   }[] = [];
 
   if (pillars.length > 0) {
-    let py = pad + headerH;
-    const eachPillarH = Math.max(mainStackH, pillars.reduce((acc, p) => acc + 52 + p.roles.length * (roleCardH + 12), 0));
+    const py = pad + headerH;
     const p = pillars[0]!;
+    const pillarContentH =
+      54 +
+      p.roles.reduce(
+        (acc, r) => acc + (r.min_height ? Math.max(roleCardH, Math.round(r.min_height)) : roleCardH) + 14,
+        0
+      );
+    const eachPillarH = Math.max(mainStackH, pillarContentH);
     const filledCount = p.roles.filter((r) => r.object_ids.some((id) => objectById.has(id))).length;
     pillarBoxes.push({ layer: p, x: pad, y: py, w: pillarW, h: eachPillarH, filledCount });
     let ry = py + 54;
     for (const role of p.roles) {
       const isGap = !role.object_ids.some((id) => objectById.has(id));
-      roleRects.set(role.id, { x: pad + 14, y: ry, w: pillarW - 28, h: roleCardH, isGap, isPillar: true });
-      ry += roleCardH + 14;
+      const cardH = role.min_height ? Math.max(roleCardH, Math.round(role.min_height)) : roleCardH;
+      roleRects.set(role.id, { x: pad + 14, y: ry, w: pillarW - 28, h: cardH, isGap, isPillar: true });
+      ry += cardH + 14;
     }
     pillarStackH = eachPillarH;
   }
@@ -189,13 +221,14 @@ export function buildPatternExportSvg(opts: ExportPatternPngOptions): {
       const rect = roleRects.get(role.id);
       if (!rect) continue;
       const slotted = role.object_ids.map((id) => objectById.get(id)).filter((o): o is MinEAObject => Boolean(o));
+      const maxTitleChars = Math.max(12, Math.floor((rect.w - 20) / 7.2));
       if (rect.isGap) {
         parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" fill-opacity="0.6" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>`);
-        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, 24))}</text>`);
+        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 44}" font-family="${font}" font-size="11" fill="#94a3b8">No system slotted</text>`);
       } else {
         parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>`);
-        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, 26))}</text>`);
+        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
         const chipNames = slotted.slice(0, 2).map((o) => trunc(o.name, 18));
         if (slotted.length > 2) chipNames.push(`+${slotted.length - 2}`);
         let cx = rect.x + 10;

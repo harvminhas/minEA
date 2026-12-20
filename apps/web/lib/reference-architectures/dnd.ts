@@ -1,4 +1,17 @@
-import type { RefArchFlow, RefArchLayer } from "./types";
+import {
+  clampSizeValue,
+  LAYER_MIN_HEIGHT_MAX,
+  LAYER_MIN_HEIGHT_MIN,
+  PILLAR_WIDTH_MAX,
+  PILLAR_WIDTH_MIN,
+  ROLE_MIN_HEIGHT_MAX,
+  ROLE_MIN_HEIGHT_MIN,
+  ROLE_WIDTH_WEIGHT_MAX,
+  ROLE_WIDTH_WEIGHT_MIN,
+  type RefArchFlow,
+  type RefArchLayer,
+  type RefArchRole,
+} from "./types";
 
 /**
  * Where a dragged item should land: before the item with `beforeId`, or at the
@@ -138,4 +151,107 @@ export function setFlowLabel(flows: RefArchFlow[], flowId: string, label: string
     return trimmed ? { ...rest, label: trimmed } : rest;
   });
   return changed ? next : flows;
+}
+
+export interface RoleSizePatch {
+  /** Relative horizontal width weight within a layer row; null resets to default (1). */
+  width_weight?: number | null;
+  /** Minimum role card height in px; null resets to auto. */
+  min_height?: number | null;
+}
+
+/** Update (with clamping) or reset (with null) a role card's optional sizing fields. */
+export function setRoleSize(
+  layers: RefArchLayer[],
+  roleId: string,
+  patch: RoleSizePatch
+): RefArchLayer[] {
+  let changed = false;
+  const next = layers.map((layer) => {
+    let layerChanged = false;
+    const roles = layer.roles.map((role) => {
+      if (role.id !== roleId) return role;
+      let nextRole: RefArchRole = role;
+
+      if (patch.width_weight !== undefined) {
+        const nextW =
+          patch.width_weight === null
+            ? undefined
+            : clampSizeValue(patch.width_weight, ROLE_WIDTH_WEIGHT_MIN, ROLE_WIDTH_WEIGHT_MAX, 2);
+        if (nextW !== nextRole.width_weight) {
+          const { width_weight: _oldW, ...rest } = nextRole;
+          nextRole = nextW !== undefined ? { ...rest, width_weight: nextW } : rest;
+          layerChanged = true;
+        }
+      }
+
+      if (patch.min_height !== undefined) {
+        const nextH =
+          patch.min_height === null
+            ? undefined
+            : clampSizeValue(patch.min_height, ROLE_MIN_HEIGHT_MIN, ROLE_MIN_HEIGHT_MAX, 0);
+        if (nextH !== nextRole.min_height) {
+          const { min_height: _oldH, ...rest } = nextRole;
+          nextRole = nextH !== undefined ? { ...rest, min_height: nextH } : rest;
+          layerChanged = true;
+        }
+      }
+
+      return nextRole;
+    });
+    if (!layerChanged) return layer;
+    changed = true;
+    return { ...layer, roles };
+  });
+  return changed ? next : layers;
+}
+
+export interface LayerSizePatch {
+  /** Cross-cutting side pillar width in px; null resets to default. */
+  width_px?: number | null;
+  /** Horizontal layer minimum height in px; null resets to auto. */
+  min_height?: number | null;
+}
+
+/** Update (with clamping) or reset (with null) a layer or pillar's optional sizing fields. */
+export function setLayerSize(
+  layers: RefArchLayer[],
+  layerId: string,
+  patch: LayerSizePatch
+): RefArchLayer[] {
+  let changed = false;
+  const next = layers.map((layer) => {
+    if (layer.id !== layerId) return layer;
+    let nextLayer: RefArchLayer = layer;
+    let layerChanged = false;
+
+    if (patch.width_px !== undefined && layer.kind === "pillar") {
+      const nextW =
+        patch.width_px === null
+          ? undefined
+          : clampSizeValue(patch.width_px, PILLAR_WIDTH_MIN, PILLAR_WIDTH_MAX, 0);
+      if (nextW !== nextLayer.width_px) {
+        const { width_px: _oldW, ...rest } = nextLayer;
+        nextLayer = nextW !== undefined ? { ...rest, width_px: nextW } : rest;
+        layerChanged = true;
+      }
+    }
+
+    if (patch.min_height !== undefined && layer.kind === "layer") {
+      const nextH =
+        patch.min_height === null
+          ? undefined
+          : clampSizeValue(patch.min_height, LAYER_MIN_HEIGHT_MIN, LAYER_MIN_HEIGHT_MAX, 0);
+      if (nextH !== nextLayer.min_height) {
+        const { min_height: _oldH, ...rest } = nextLayer;
+        nextLayer = nextH !== undefined ? { ...rest, min_height: nextH } : rest;
+        layerChanged = true;
+      }
+    }
+
+    if (!layerChanged) return layer;
+    changed = true;
+    return nextLayer;
+  });
+  return changed ? next : layers;
 }

@@ -2,6 +2,29 @@ import type { MinEAObject, Relationship, RoadmapItemProperties } from "@minea/ty
 import { resolveRoadmapSpend, type InvestmentCategory } from "../investment-pipeline";
 import { defaultInvestmentCategory } from "../roadmap-utils";
 
+export const ROLE_WIDTH_WEIGHT_MIN = 0.4;
+export const ROLE_WIDTH_WEIGHT_MAX = 3.5;
+export const ROLE_MIN_HEIGHT_MIN = 88;
+export const ROLE_MIN_HEIGHT_MAX = 420;
+export const PILLAR_WIDTH_MIN = 170;
+export const PILLAR_WIDTH_MAX = 360;
+export const PILLAR_WIDTH_DEFAULT = 232;
+export const LAYER_MIN_HEIGHT_MIN = 120;
+export const LAYER_MIN_HEIGHT_MAX = 520;
+
+export function clampSizeValue(
+  value: unknown,
+  min: number,
+  max: number,
+  decimals = 0
+): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const clamped = Math.min(max, Math.max(min, value));
+  if (decimals <= 0) return Math.round(clamped);
+  const factor = 10 ** decimals;
+  return Math.round(clamped * factor) / factor;
+}
+
 export type RefArchStatus = "draft" | "approved" | "target";
 
 export interface RefArchRole {
@@ -9,6 +32,8 @@ export interface RefArchRole {
   name: string;
   description?: string;
   object_ids: string[];
+  width_weight?: number;
+  min_height?: number;
 }
 
 export interface RefArchLayer {
@@ -16,6 +41,8 @@ export interface RefArchLayer {
   name: string;
   kind: "layer" | "pillar";
   roles: RefArchRole[];
+  width_px?: number;
+  min_height?: number;
 }
 
 export interface RefArchFlow {
@@ -100,23 +127,50 @@ export function parseRefArchSpec(
     .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === "object"))
     .map((l, idx) => {
       const rawRoles = Array.isArray(l.roles) ? l.roles : [];
+      const kind: "layer" | "pillar" = l.kind === "pillar" ? "pillar" : "layer";
       const roles: RefArchRole[] = rawRoles
         .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"))
-        .map((r, rIdx) => ({
-          id: typeof r.id === "string" && r.id.trim() ? r.id.trim() : `role-${idx + 1}-${rIdx + 1}`,
-          name: typeof r.name === "string" && r.name.trim() ? r.name.trim() : "Untitled role",
-          ...(typeof r.description === "string" && r.description.trim()
-            ? { description: r.description.trim() }
-            : {}),
-          object_ids: Array.isArray(r.object_ids)
-            ? r.object_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
-            : [],
-        }));
+        .map((r, rIdx) => {
+          const widthWeight = clampSizeValue(
+            r.width_weight,
+            ROLE_WIDTH_WEIGHT_MIN,
+            ROLE_WIDTH_WEIGHT_MAX,
+            2
+          );
+          const minHeight = clampSizeValue(
+            r.min_height,
+            ROLE_MIN_HEIGHT_MIN,
+            ROLE_MIN_HEIGHT_MAX,
+            0
+          );
+          return {
+            id: typeof r.id === "string" && r.id.trim() ? r.id.trim() : `role-${idx + 1}-${rIdx + 1}`,
+            name: typeof r.name === "string" && r.name.trim() ? r.name.trim() : "Untitled role",
+            ...(typeof r.description === "string" && r.description.trim()
+              ? { description: r.description.trim() }
+              : {}),
+            object_ids: Array.isArray(r.object_ids)
+              ? r.object_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+              : [],
+            ...(widthWeight !== undefined ? { width_weight: widthWeight } : {}),
+            ...(minHeight !== undefined ? { min_height: minHeight } : {}),
+          };
+        });
+      const widthPx =
+        kind === "pillar"
+          ? clampSizeValue(l.width_px, PILLAR_WIDTH_MIN, PILLAR_WIDTH_MAX, 0)
+          : undefined;
+      const layerMinHeight =
+        kind === "layer"
+          ? clampSizeValue(l.min_height, LAYER_MIN_HEIGHT_MIN, LAYER_MIN_HEIGHT_MAX, 0)
+          : undefined;
       return {
         id: typeof l.id === "string" && l.id.trim() ? l.id.trim() : `layer-${idx + 1}`,
         name: typeof l.name === "string" && l.name.trim() ? l.name.trim() : `Layer ${idx + 1}`,
-        kind: l.kind === "pillar" ? "pillar" : "layer",
+        kind,
         roles,
+        ...(widthPx !== undefined ? { width_px: widthPx } : {}),
+        ...(layerMinHeight !== undefined ? { min_height: layerMinHeight } : {}),
       };
     });
 

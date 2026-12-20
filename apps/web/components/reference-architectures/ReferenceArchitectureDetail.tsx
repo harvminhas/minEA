@@ -33,11 +33,21 @@ import { formatRoadmapTimelineLabel, roadmapDetailPath } from "@/lib/roadmap-uti
 import { modelPath } from "@/lib/mvp-paths";
 import {
   alignedRoadmapIdsForPattern,
+  clampSizeValue,
   computePatternStats,
+  LAYER_MIN_HEIGHT_MAX,
+  LAYER_MIN_HEIGHT_MIN,
   makeId,
   parseRefArchSpec,
+  PILLAR_WIDTH_DEFAULT,
+  PILLAR_WIDTH_MAX,
+  PILLAR_WIDTH_MIN,
   pruneInvalidFlows,
   REF_ARCH_STATUS_META,
+  ROLE_MIN_HEIGHT_MAX,
+  ROLE_MIN_HEIGHT_MIN,
+  ROLE_WIDTH_WEIGHT_MAX,
+  ROLE_WIDTH_WEIGHT_MIN,
   SLOTTED_OBJECT_TYPES,
   type RefArchFlow,
   type RefArchLayer,
@@ -50,7 +60,11 @@ import {
   moveRoleInLayers,
   reorderHorizontalLayers,
   setFlowLabel as writeFlowLabel,
+  setLayerSize,
+  setRoleSize,
   upsertFlow,
+  type LayerSizePatch,
+  type RoleSizePatch,
 } from "@/lib/reference-architectures/dnd";
 import { uiTypeLabel } from "@/lib/ui-type-labels";
 import { cn } from "@/lib/utils";
@@ -93,6 +107,11 @@ interface LayerDragState {
   /** Layer the dragged layer lands before; null = end; equal to layerId = no target. */
   beforeLayerId: string | null;
 }
+
+type ResizePreview =
+  | { kind: "role"; roleId: string; width_weight?: number; min_height?: number }
+  | { kind: "pillar"; layerId: string; width_px: number }
+  | { kind: "layer"; layerId: string; min_height: number };
 
 const PORT_SIDES: PortSide[] = ["top", "right", "bottom", "left"];
 
@@ -153,15 +172,19 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   const [roleDrag, setRoleDrag] = useState<RoleDragState | null>(null);
   const [layerDrag, setLayerDrag] = useState<LayerDragState | null>(null);
   const [flowEditor, setFlowEditor] = useState<{ flowId: string; draft: string; isNew: boolean } | null>(null);
+  const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null);
   const connectDragRef = useRef<ConnectDragState | null>(null);
   const roleDragRef = useRef<RoleDragState | null>(null);
   const layerDragRef = useRef<LayerDragState | null>(null);
+  const resizePreviewRef = useRef<ResizePreview | null>(null);
   const specRef = useRef<ReferenceArchitectureSpec | null>(null);
   const suppressClickRef = useRef(false);
 
   // SVG flow measurement refs
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const roleRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const layerGridRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const layerBoxRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [measuredFlows, setMeasuredFlows] = useState<MeasuredFlow[]>([]);
   const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
@@ -460,16 +483,18 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       let labelX = 0;
       let labelY = 0;
 
-      const sameRow = Math.abs(a.y + a.h / 2 - (b.y + b.h / 2)) < 36;
+      const overlapTop = Math.max(a.y, b.y);
+      const overlapBottom = Math.min(a.y + a.h, b.y + b.h);
+      const sameRow =
+        overlapBottom - overlapTop > 16 && (a.x + a.w <= b.x + 4 || b.x + b.w <= a.x + 4);
       if (sameRow && !(aMeta?.isPillar && !bMeta?.isPillar)) {
         const leftToRight = a.x < b.x;
         const x1 = leftToRight ? a.x + a.w : a.x;
-        const y1 = a.y + a.h / 2;
         const x2 = leftToRight ? b.x : b.x + b.w;
-        const y2 = b.y + b.h / 2;
-        d = `M ${x1} ${y1} L ${x2} ${y2}`;
+        const sharedY = (overlapTop + overlapBottom) / 2;
+        d = `M ${x1} ${sharedY} L ${x2} ${sharedY}`;
         labelX = (x1 + x2) / 2;
-        labelY = (y1 + y2) / 2;
+        labelY = sharedY;
       } else if (aMeta?.isPillar && !bMeta?.isPillar) {
         const x1 = a.x + a.w;
         const y1 = a.y + a.h / 2;
@@ -512,7 +537,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
   useLayoutEffect(() => {
     recomputeFlows();
-  }, [recomputeFlows, spec.layers]);
+  }, [recomputeFlows, spec.layers, resizePreview]);
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -769,7 +794,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   const startRoleDrag = (e: React.PointerEvent, roleId: string) => {
     if (!canEdit || e.button !== 0) return;
     const target = e.target as HTMLElement;
-    if (target.closest("button, a, input, select, textarea, [data-connect-port]")) return;
+    if (target.closest("button, a, input, select, textarea, [data-connect-port], [data-resize-handle]")) return;
     const startX = e.clientX;
     const startY = e.clientY;
     let active = false;
@@ -917,6 +942,274 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     }
   };
 
+
+  // Drag-to-resize handlers (role width/height/corner, pillar width, horizontal layer height)
+  const resetRoleSize = (roleId: string, patch: RoleSizePatch) => {
+    const curSpec = specRef.current;
+    if (!curSpec) return;
+    const nextLayers = setRoleSize(curSpec.layers, roleId, patch);
+    if (nextLayers !== curSpec.layers) {
+      saveSpec({ ...curSpec, layers: nextLayers });
+    }
+  };
+
+  const resetLayerSize = (layerId: string, patch: LayerSizePatch) => {
+    const curSpec = specRef.current;
+    if (!curSpec) return;
+    const nextLayers = setLayerSize(curSpec.layers, layerId, patch);
+    if (nextLayers !== curSpec.layers) {
+      saveSpec({ ...curSpec, layers: nextLayers });
+    }
+  };
+
+  const startRoleResize = (
+    e: React.PointerEvent,
+    layer: RefArchLayer,
+    role: RefArchRole,
+    mode: "width" | "height" | "both"
+  ) => {
+    if (!canEdit || e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    const cardEl = roleRefs.current.get(role.id);
+    if (!cardEl) return;
+    const cardRect = cardEl.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startH = cardRect.height;
+    const startW = cardRect.width;
+    const startWeight = role.width_weight ?? 1;
+
+    // Measure sibling row inner width for 1:1 cursor tracking of width_weight
+    const gridEl = layerGridRefs.current.get(layer.id);
+    const colCount = Math.max(2, Math.min(layer.roles.length, 3));
+    const colIdx = layer.roles.findIndex((r) => r.id === role.id) % colCount;
+    const colWeights = Array.from({ length: colCount }, (_, c) => layer.roles[c]?.width_weight ?? 1);
+    const otherWeights = colWeights.reduce((acc, w, idx) => (idx === colIdx ? acc : acc + w), 0);
+    const colGap = 72;
+    const gridW = gridEl ? gridEl.getBoundingClientRect().width : startW * colCount + colGap * (colCount - 1);
+    const rowInnerW = Math.max(160, gridW - colGap * (colCount - 1));
+
+    let moved = false;
+    let rafId: number | null = null;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor =
+      mode === "width" ? "ew-resize" : mode === "height" ? "ns-resize" : "nwse-resize";
+    setSlottingRoleKey(null);
+    setFlowEditor(null);
+
+    const schedulePreview = (next: ResizePreview) => {
+      resizePreviewRef.current = next;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (resizePreviewRef.current) {
+          setResizePreview({ ...resizePreviewRef.current });
+        }
+      });
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 2) return;
+      moved = true;
+      ev.preventDefault();
+
+      let nextWeight: number | undefined;
+      let nextHeight: number | undefined;
+
+      if (mode === "width" || mode === "both") {
+        const targetW = Math.min(rowInnerW - 80, Math.max(80, startW + dx));
+        const rawWeight =
+          otherWeights > 0
+            ? (targetW * otherWeights) / Math.max(60, rowInnerW - targetW)
+            : startWeight + dx / 200;
+        nextWeight = clampSizeValue(rawWeight, ROLE_WIDTH_WEIGHT_MIN, ROLE_WIDTH_WEIGHT_MAX, 2);
+      }
+
+      if (mode === "height" || mode === "both") {
+        nextHeight = clampSizeValue(startH + dy, ROLE_MIN_HEIGHT_MIN, ROLE_MIN_HEIGHT_MAX, 0);
+      }
+
+      schedulePreview({
+        kind: "role",
+        roleId: role.id,
+        ...(nextWeight !== undefined ? { width_weight: nextWeight } : {}),
+        ...(nextHeight !== undefined ? { min_height: nextHeight } : {}),
+      });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      resizePreviewRef.current = null;
+      setResizePreview(null);
+    };
+
+    const onUp = () => {
+      const preview = resizePreviewRef.current;
+      cleanup();
+      if (!moved || !preview || preview.kind !== "role") return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => (suppressClickRef.current = false), 0);
+      const curSpec = specRef.current;
+      if (!curSpec) return;
+      const patch: RoleSizePatch = {
+        ...(preview.width_weight !== undefined ? { width_weight: preview.width_weight } : {}),
+        ...(preview.min_height !== undefined ? { min_height: preview.min_height } : {}),
+      };
+      const nextLayers = setRoleSize(curSpec.layers, role.id, patch);
+      if (nextLayers !== curSpec.layers) {
+        saveSpec({ ...curSpec, layers: nextLayers });
+      }
+    };
+
+    const onCancel = () => cleanup();
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const startPillarResize = (e: React.PointerEvent, pillar: RefArchLayer) => {
+    if (!canEdit || e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    const boxEl = layerBoxRefs.current.get(pillar.id);
+    const startW = boxEl ? boxEl.getBoundingClientRect().width : (pillar.width_px ?? PILLAR_WIDTH_DEFAULT);
+    const startX = e.clientX;
+    let moved = false;
+    let rafId: number | null = null;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "ew-resize";
+    setSlottingRoleKey(null);
+    setFlowEditor(null);
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (!moved && Math.abs(dx) < 2) return;
+      moved = true;
+      ev.preventDefault();
+      const widthPx = clampSizeValue(startW + dx, PILLAR_WIDTH_MIN, PILLAR_WIDTH_MAX, 0)!;
+      resizePreviewRef.current = { kind: "pillar", layerId: pillar.id, width_px: widthPx };
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (resizePreviewRef.current) setResizePreview({ ...resizePreviewRef.current });
+        });
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      resizePreviewRef.current = null;
+      setResizePreview(null);
+    };
+
+    const onUp = () => {
+      const preview = resizePreviewRef.current;
+      cleanup();
+      if (!moved || !preview || preview.kind !== "pillar") return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => (suppressClickRef.current = false), 0);
+      const curSpec = specRef.current;
+      if (!curSpec) return;
+      const nextLayers = setLayerSize(curSpec.layers, pillar.id, { width_px: preview.width_px });
+      if (nextLayers !== curSpec.layers) {
+        saveSpec({ ...curSpec, layers: nextLayers });
+      }
+    };
+
+    const onCancel = () => cleanup();
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const startLayerResize = (e: React.PointerEvent, layer: RefArchLayer) => {
+    if (!canEdit || e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    const boxEl = layerBoxRefs.current.get(layer.id);
+    const startH = boxEl ? boxEl.getBoundingClientRect().height : (layer.min_height ?? 140);
+    const startY = e.clientY;
+    let moved = false;
+    let rafId: number | null = null;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "ns-resize";
+    setSlottingRoleKey(null);
+    setFlowEditor(null);
+
+    const onMove = (ev: PointerEvent) => {
+      const dy = ev.clientY - startY;
+      if (!moved && Math.abs(dy) < 2) return;
+      moved = true;
+      ev.preventDefault();
+      const minH = clampSizeValue(startH + dy, LAYER_MIN_HEIGHT_MIN, LAYER_MIN_HEIGHT_MAX, 0)!;
+      resizePreviewRef.current = { kind: "layer", layerId: layer.id, min_height: minH };
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (resizePreviewRef.current) setResizePreview({ ...resizePreviewRef.current });
+        });
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      resizePreviewRef.current = null;
+      setResizePreview(null);
+    };
+
+    const onUp = () => {
+      const preview = resizePreviewRef.current;
+      cleanup();
+      if (!moved || !preview || preview.kind !== "layer") return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => (suppressClickRef.current = false), 0);
+      const curSpec = specRef.current;
+      if (!curSpec) return;
+      const nextLayers = setLayerSize(curSpec.layers, layer.id, { min_height: preview.min_height });
+      if (nextLayers !== curSpec.layers) {
+        saveSpec({ ...curSpec, layers: nextLayers });
+      }
+    };
+
+    const onCancel = () => cleanup();
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
   const renderRoleCard = (layer: RefArchLayer, role: RefArchRole) => {
     const slotted = role.object_ids
       .map((id) => objectById.get(id))
@@ -929,6 +1222,13 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           o.name.toLowerCase().includes(slotSearch.trim().toLowerCase())
         )
       : slottableObjects;
+    const isResizingThisRole = resizePreview?.kind === "role" && resizePreview.roleId === role.id;
+    const effectiveMinH =
+      isResizingThisRole && resizePreview.min_height !== undefined
+        ? resizePreview.min_height
+        : role.min_height;
+    const showResizeHandles =
+      canEdit && (hoveredRoleId === role.id || isResizingThisRole) && !connectDrag && !roleDrag;
 
     return (
       <div
@@ -943,11 +1243,12 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         onMouseEnter={() => setHoveredRoleId(role.id)}
         onMouseLeave={() => setHoveredRoleId((cur) => (cur === role.id ? null : cur))}
         className={cn(
-          "relative z-10 rounded-xl px-3 py-2.5 transition-all",
+          "relative z-10 rounded-xl px-3 py-2.5",
+          !resizePreview && "transition-all",
           isEmpty
             ? "border border-dashed border-slate-300 bg-white/60 hover:border-indigo-300"
             : "border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-indigo-300",
-          hoveredRoleId === role.id && !connectDrag && "ring-2 ring-indigo-200/80",
+          (hoveredRoleId === role.id || isResizingThisRole) && !connectDrag && "ring-2 ring-indigo-200/80",
           canEdit && "cursor-grab active:cursor-grabbing",
           roleDrag?.roleId === role.id && "opacity-40",
           connectDrag?.moved &&
@@ -956,8 +1257,111 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           connectDrag?.targetRoleId === role.id &&
             "ring-2 ring-indigo-500 bg-indigo-50/70 border-indigo-400"
         )}
-        style={canEdit ? { touchAction: "none" } : undefined}
+        style={{
+          ...(canEdit ? { touchAction: "none" } : {}),
+          ...(effectiveMinH ? { minHeight: `${effectiveMinH}px` } : {}),
+        }}
       >
+        {canEdit && (
+          <>
+            {/* Right-edge width resize handle (horizontal layers only; clear of right-midpoint port and corner grip) */}
+            {layer.kind !== "pillar" && (
+              <span
+                data-resize-handle="role-width"
+                data-testid={`role-resize-w-${role.id}`}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={`Resize width of ${role.name}`}
+                title="Drag to resize width (double-click to reset)"
+                onPointerDown={(e) => startRoleResize(e, layer, role, "width")}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  resetRoleSize(role.id, { width_weight: null });
+                }}
+                style={{ touchAction: "none" }}
+                className={cn(
+                  "group/rw absolute z-20 -right-[3px] top-[calc(50%+10px)] bottom-[18px] w-[7px] flex items-center justify-center cursor-ew-resize transition-opacity duration-100",
+                  showResizeHandles ? "opacity-100" : "opacity-0 pointer-events-none"
+                )}
+              >
+                <span
+                  className={cn(
+                    "w-[3px] h-full max-h-[24px] rounded-full transition-colors",
+                    isResizingThisRole && resizePreview?.width_weight !== undefined
+                      ? "bg-indigo-600"
+                      : "bg-slate-300/90 group-hover/rw:bg-indigo-500"
+                  )}
+                />
+              </span>
+            )}
+            {/* Bottom-edge height resize handle (left of bottom-midpoint port; clear of port and corner grip) */}
+            <span
+              data-resize-handle="role-height"
+              data-testid={`role-resize-h-${role.id}`}
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={`Resize height of ${role.name}`}
+              title="Drag to resize height (double-click to reset)"
+              onPointerDown={(e) => startRoleResize(e, layer, role, "height")}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                resetRoleSize(role.id, { min_height: null });
+              }}
+              style={{ touchAction: "none" }}
+              className={cn(
+                "group/rh absolute z-20 -bottom-[3px] left-[16px] right-[calc(50%+12px)] h-[7px] flex items-center justify-center cursor-ns-resize transition-opacity duration-100",
+                showResizeHandles ? "opacity-100" : "opacity-0 pointer-events-none"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-[3px] w-full max-w-[36px] rounded-full transition-colors",
+                  isResizingThisRole && resizePreview?.min_height !== undefined
+                    ? "bg-indigo-600"
+                    : "bg-slate-300/90 group-hover/rh:bg-indigo-500"
+                )}
+              />
+            </span>
+            {/* Bottom-right corner grip (resizes width + height on horizontal roles; height on pillar roles) */}
+            <span
+              data-resize-handle="role-corner"
+              data-testid={`role-resize-corner-${role.id}`}
+              role="button"
+              aria-label={`Resize ${role.name}`}
+              title={
+                layer.kind === "pillar"
+                  ? "Drag to resize height (double-click to reset)"
+                  : "Drag to resize width & height (double-click to reset)"
+              }
+              onPointerDown={(e) =>
+                startRoleResize(e, layer, role, layer.kind === "pillar" ? "height" : "both")
+              }
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                resetRoleSize(
+                  role.id,
+                  layer.kind === "pillar"
+                    ? { min_height: null }
+                    : { width_weight: null, min_height: null }
+                );
+              }}
+              style={{ touchAction: "none" }}
+              className={cn(
+                "absolute z-30 right-[2px] bottom-[2px] w-[14px] h-[14px] flex items-end justify-end p-[1px] transition-opacity duration-100",
+                layer.kind === "pillar" ? "cursor-ns-resize" : "cursor-nwse-resize",
+                isResizingThisRole ? "text-indigo-600" : "text-slate-400 hover:text-indigo-600",
+                showResizeHandles ? "opacity-100" : "opacity-0 pointer-events-none"
+              )}
+            >
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+            </span>
+          </>
+        )}
         {canEdit && showFlows && (
           <>
             {PORT_SIDES.map((side) => {
@@ -1739,22 +2143,66 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
               {/* Pillar + Horizontal Layers stack */}
               <div className="flex flex-col lg:flex-row gap-6 items-stretch">
                 {/* Left cross-cutting pillar(s) */}
-                {pillars.length > 0 && (
-                  <div className="w-full lg:w-[232px] shrink-0 flex flex-col gap-4">
+                {pillars.length > 0 && (() => {
+                  const firstPillar = pillars[0]!;
+                  const isResizingPillar =
+                    resizePreview?.kind === "pillar" && resizePreview.layerId === firstPillar.id;
+                  const effectivePillarW = isResizingPillar
+                    ? resizePreview.width_px
+                    : (firstPillar.width_px ?? PILLAR_WIDTH_DEFAULT);
+                  return (
+                  <div
+                    className="w-full lg:w-[var(--pillar-w)] shrink-0 flex flex-col gap-4"
+                    style={{ "--pillar-w": `${effectivePillarW}px` } as React.CSSProperties}
+                  >
                     {pillars.map((pillar) => {
                       const filledCount = pillar.roles.filter((r) =>
                         r.object_ids.some((id) => objectById.has(id))
                       ).length;
+                      const isThisPillarResizing =
+                        resizePreview?.kind === "pillar" && resizePreview.layerId === pillar.id;
                       return (
                         <div
                           key={pillar.id}
+                          ref={(el) => {
+                            if (el) layerBoxRefs.current.set(pillar.id, el);
+                            else layerBoxRefs.current.delete(pillar.id);
+                          }}
                           data-testid={`pillar-${pillar.id}`}
                           data-layer-id={pillar.id}
                           className={cn(
-                            "flex-1 flex flex-col justify-between rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 space-y-3 transition-colors",
-                            roleDrag?.layerId === pillar.id && "border-indigo-400 ring-2 ring-indigo-200 bg-indigo-50/80"
+                            "group/pillar relative flex-1 flex flex-col justify-between rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 space-y-3 transition-colors",
+                            roleDrag?.layerId === pillar.id && "border-indigo-400 ring-2 ring-indigo-200 bg-indigo-50/80",
+                            isThisPillarResizing && "border-indigo-400 ring-2 ring-indigo-200/80"
                           )}
                         >
+                          {canEdit && (
+                            <span
+                              data-resize-handle="pillar-width"
+                              data-testid={`pillar-resize-${pillar.id}`}
+                              role="separator"
+                              aria-orientation="vertical"
+                              aria-label={`Resize width of ${pillar.name}`}
+                              title="Drag to resize pillar width (double-click to reset)"
+                              onPointerDown={(e) => startPillarResize(e, pillar)}
+                              onClick={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                resetLayerSize(pillar.id, { width_px: null });
+                              }}
+                              style={{ touchAction: "none" }}
+                              className="hidden lg:flex absolute z-20 -right-[5px] top-6 bottom-6 w-[10px] items-center justify-center cursor-ew-resize"
+                            >
+                              <span
+                                className={cn(
+                                  "w-[3px] h-12 rounded-full transition-all",
+                                  isThisPillarResizing
+                                    ? "bg-indigo-600 opacity-100 h-20"
+                                    : "bg-indigo-400/70 opacity-0 group-hover/pillar:opacity-100 hover:bg-indigo-600"
+                                )}
+                              />
+                            </span>
+                          )}
                           <div className="space-y-3">
                             <div className="flex items-start justify-between gap-2">
                               <div>
@@ -1823,7 +2271,8 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       );
                     })}
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* Right horizontal layers stack */}
                 <div className="flex-1 min-w-0 space-y-7">
@@ -1831,15 +2280,45 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                     const filledCount = layer.roles.filter((r) =>
                       r.object_ids.some((id) => objectById.has(id))
                     ).length;
+                    const isThisLayerResizing =
+                      resizePreview?.kind === "layer" && resizePreview.layerId === layer.id;
+                    const effectiveLayerMinH = isThisLayerResizing
+                      ? resizePreview.min_height
+                      : layer.min_height;
+                    const colCount = Math.max(2, Math.min(layer.roles.length, 3));
+                    const colTrackList = Array.from({ length: colCount }, (_, cIdx) => {
+                      const colRole = layer.roles[cIdx];
+                      const liveW =
+                        colRole &&
+                        resizePreview?.kind === "role" &&
+                        resizePreview.roleId === colRole.id &&
+                        resizePreview.width_weight !== undefined
+                          ? resizePreview.width_weight
+                          : colRole?.width_weight ?? 1;
+                      return `minmax(0, ${liveW}fr)`;
+                    }).join(" ");
+                    const hasCustomRoleHeight = layer.roles.some(
+                      (r) =>
+                        r.min_height !== undefined ||
+                        (resizePreview?.kind === "role" &&
+                          resizePreview.roleId === r.id &&
+                          resizePreview.min_height !== undefined)
+                    );
                     return (
                       <div
                         key={layer.id}
+                        ref={(el) => {
+                          if (el) layerBoxRefs.current.set(layer.id, el);
+                          else layerBoxRefs.current.delete(layer.id);
+                        }}
                         data-testid={`layer-${layer.id}`}
                         data-layer-id={layer.id}
+                        style={effectiveLayerMinH ? { minHeight: `${effectiveLayerMinH}px` } : undefined}
                         className={cn(
-                          "relative rounded-2xl border border-slate-200/90 bg-slate-50/70 px-3.5 py-2.5 space-y-2.5 transition-colors",
+                          "group/layer relative rounded-2xl border border-slate-200/90 bg-slate-50/70 px-3.5 py-2.5 space-y-2.5 transition-colors",
                           roleDrag?.layerId === layer.id && "border-indigo-300 bg-indigo-50/40",
-                          layerDrag?.layerId === layer.id && "opacity-50"
+                          layerDrag?.layerId === layer.id && "opacity-50",
+                          isThisLayerResizing && "border-indigo-300 ring-2 ring-indigo-200/70"
                         )}
                       >
                         {layerDrag && layerDrag.layerId !== layer.id && layerDrag.beforeLayerId === layer.id && (
@@ -1906,11 +2385,14 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                         </div>
 
                         <div
+                          ref={(el) => {
+                            if (el) layerGridRefs.current.set(layer.id, el);
+                            else layerGridRefs.current.delete(layer.id);
+                          }}
+                          style={{ "--ref-layer-cols": colTrackList } as React.CSSProperties}
                           className={cn(
-                            "grid gap-y-3 gap-x-[72px]",
-                            layer.roles.length >= 3
-                              ? "grid-cols-1 md:grid-cols-3"
-                              : "grid-cols-1 md:grid-cols-2"
+                            "grid grid-cols-1 md:[grid-template-columns:var(--ref-layer-cols)] gap-y-3 gap-x-[72px]",
+                            hasCustomRoleHeight && "items-start"
                           )}
                         >
                           {layer.roles.map((role) => renderRoleCard(layer, role))}
@@ -1945,6 +2427,33 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                             </div>
                           )}
                         </div>
+                        {canEdit && (
+                          <span
+                            data-resize-handle="layer-height"
+                            data-testid={`layer-resize-${layer.id}`}
+                            role="separator"
+                            aria-orientation="horizontal"
+                            aria-label={`Resize height of ${layer.name}`}
+                            title="Drag to resize layer height (double-click to reset)"
+                            onPointerDown={(e) => startLayerResize(e, layer)}
+                            onClick={(e) => e.stopPropagation()}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              resetLayerSize(layer.id, { min_height: null });
+                            }}
+                            style={{ touchAction: "none" }}
+                            className="absolute z-20 -bottom-[5px] left-8 right-8 h-[10px] flex items-center justify-center cursor-ns-resize"
+                          >
+                            <span
+                              className={cn(
+                                "h-[3px] w-14 rounded-full transition-all",
+                                isThisLayerResizing
+                                  ? "bg-indigo-600 opacity-100 w-24"
+                                  : "bg-slate-300 opacity-0 group-hover/layer:opacity-100 hover:bg-indigo-500"
+                              )}
+                            />
+                          </span>
+                        )}
                       </div>
                     );
                   })}

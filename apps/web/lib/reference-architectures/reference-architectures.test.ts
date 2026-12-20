@@ -10,6 +10,7 @@ import {
   pruneInvalidFlows,
 } from "./types.ts";
 import { REF_ARCH_TEMPLATES } from "./templates.ts";
+import { buildPatternExportSvg } from "./export-png.ts";
 
 function fakeRoadmap(id: string, name: string, cost?: number, category?: string): MinEAObject {
   return {
@@ -131,7 +132,14 @@ test("pruneInvalidFlows drops dangling and duplicate flows", () => {
   assert.equal(kept[0]!.id, "a");
 });
 
-import { moveRoleInLayers, reorderHorizontalLayers, setFlowLabel, upsertFlow } from "./dnd.ts";
+import {
+  moveRoleInLayers,
+  reorderHorizontalLayers,
+  setFlowLabel,
+  setLayerSize,
+  setRoleSize,
+  upsertFlow,
+} from "./dnd.ts";
 import type { RefArchLayer } from "./types.ts";
 
 function dndLayers(): RefArchLayer[] {
@@ -215,4 +223,155 @@ test("upsertFlow prevents duplicate flows and updates existing labels", () => {
   assert.equal(upsertFlow(flows, "gw", "gw", "f5").flowId, null);
   assert.deepEqual(setFlowLabel(flows, "f1", "  "), [{ id: "f1", from_role_id: "idp", to_role_id: "gw" }]);
   assert.equal(setFlowLabel(flows, "f1", "SSO"), flows);
+});
+
+test("parseRefArchSpec preserves and clamps optional role/layer sizing fields", () => {
+  const parsed = parseRefArchSpec({
+    layers: [
+      {
+        id: "pillar",
+        name: "Identity",
+        kind: "pillar",
+        width_px: 500, // above max 360
+        min_height: 240, // ignored on pillar
+        roles: [{ id: "idp", name: "IdP", object_ids: [], width_weight: 0.1, min_height: 50 }],
+      },
+      {
+        id: "l1",
+        name: "Integration",
+        kind: "layer",
+        width_px: 280, // ignored on horizontal layer
+        min_height: 90, // below min 120
+        roles: [
+          { id: "gw", name: "API Gateway", object_ids: [], width_weight: 1.846, min_height: 185.4 },
+          { id: "hub", name: "Event Hub", object_ids: [], width_weight: 9, min_height: 999 },
+          { id: "plain", name: "Plain", object_ids: [] },
+        ],
+      },
+    ],
+    flows: [],
+  });
+
+  const pillar = parsed.layers[0]!;
+  assert.equal(pillar.width_px, 360);
+  assert.equal(pillar.min_height, undefined);
+  assert.equal(pillar.roles[0]!.width_weight, 0.4);
+  assert.equal(pillar.roles[0]!.min_height, 88);
+
+  const layer = parsed.layers[1]!;
+  assert.equal(layer.width_px, undefined);
+  assert.equal(layer.min_height, 120);
+  assert.equal(layer.roles[0]!.width_weight, 1.85);
+  assert.equal(layer.roles[0]!.min_height, 185);
+  assert.equal(layer.roles[1]!.width_weight, 3.5);
+  assert.equal(layer.roles[1]!.min_height, 420);
+  // Existing roles without sizing stay free of optional keys
+  assert.equal("width_weight" in layer.roles[2]!, false);
+  assert.equal("min_height" in layer.roles[2]!, false);
+});
+
+test("setRoleSize and setLayerSize clamp, update, and reset sizing fields", () => {
+  const layers = dndLayers();
+
+  // Role width & height update + clamping
+  const r1 = setRoleSize(layers, "gw", { width_weight: 2.156, min_height: 190 });
+  const gw1 = r1.find((l) => l.id === "l2")!.roles.find((r) => r.id === "gw")!;
+  assert.equal(gw1.width_weight, 2.16);
+  assert.equal(gw1.min_height, 190);
+  // No-op returns same reference
+  assert.equal(setRoleSize(r1, "gw", { width_weight: 2.16, min_height: 190 }), r1);
+
+  // Clamp extremes
+  const r2 = setRoleSize(r1, "gw", { width_weight: 99, min_height: 10 });
+  const gw2 = r2.find((l) => l.id === "l2")!.roles.find((r) => r.id === "gw")!;
+  assert.equal(gw2.width_weight, 3.5);
+  assert.equal(gw2.min_height, 88);
+
+  // Reset to default with null
+  const r3 = setRoleSize(r2, "gw", { width_weight: null, min_height: null });
+  const gw3 = r3.find((l) => l.id === "l2")!.roles.find((r) => r.id === "gw")!;
+  assert.equal("width_weight" in gw3, false);
+  assert.equal("min_height" in gw3, false);
+
+  // Pillar width update + clamp + reset
+  const p1 = setLayerSize(layers, "pillar", { width_px: 310, min_height: 200 });
+  const pillar1 = p1.find((l) => l.id === "pillar")!;
+  assert.equal(pillar1.width_px, 310);
+  assert.equal(pillar1.min_height, undefined); // ignored on pillar
+  const p2 = setLayerSize(p1, "pillar", { width_px: 100 });
+  assert.equal(p2.find((l) => l.id === "pillar")!.width_px, 170);
+  const p3 = setLayerSize(p2, "pillar", { width_px: null });
+  assert.equal("width_px" in p3.find((l) => l.id === "pillar")!, false);
+
+  // Horizontal layer height update + clamp + reset
+  const l1 = setLayerSize(layers, "l2", { min_height: 260, width_px: 300 });
+  const layer2 = l1.find((l) => l.id === "l2")!;
+  assert.equal(layer2.min_height, 260);
+  assert.equal(layer2.width_px, undefined); // ignored on horizontal layer
+  const l2 = setLayerSize(l1, "l2", { min_height: 999 });
+  assert.equal(l2.find((l) => l.id === "l2")!.min_height, 520);
+  const l3 = setLayerSize(l2, "l2", { min_height: null });
+  assert.equal("min_height" in l3.find((l) => l.id === "l2")!, false);
+});
+
+test("buildPatternExportSvg reflects resized pillar, role widths, role heights, and layer heights", () => {
+  const baseSpec = parseRefArchSpec({
+    layers: [
+      { id: "pillar", name: "Identity", kind: "pillar", roles: [{ id: "idp", name: "IdP", object_ids: [] }] },
+      {
+        id: "l1",
+        name: "Integration",
+        kind: "layer",
+        roles: [
+          { id: "gw", name: "API Gateway", object_ids: [] },
+          { id: "hub", name: "Event Hub", object_ids: [] },
+        ],
+      },
+    ],
+    flows: [{ id: "f1", from_role_id: "gw", to_role_id: "hub", label: "Events" }],
+  });
+  const resizedSpec = parseRefArchSpec({
+    layers: [
+      {
+        id: "pillar",
+        name: "Identity",
+        kind: "pillar",
+        width_px: 310,
+        roles: [{ id: "idp", name: "IdP", object_ids: [], min_height: 140 }],
+      },
+      {
+        id: "l1",
+        name: "Integration",
+        kind: "layer",
+        min_height: 240,
+        roles: [
+          { id: "gw", name: "API Gateway", object_ids: [], width_weight: 2.0, min_height: 160 },
+          { id: "hub", name: "Event Hub", object_ids: [], width_weight: 1.0 },
+        ],
+      },
+    ],
+    flows: [{ id: "f1", from_role_id: "gw", to_role_id: "hub", label: "Events" }],
+  });
+
+  const baseOut = buildPatternExportSvg({
+    name: "Test",
+    spec: baseSpec,
+    objectById: new Map(),
+    showFlows: true,
+    alignedCount: 0,
+  });
+  const resizedOut = buildPatternExportSvg({
+    name: "Test",
+    spec: resizedSpec,
+    objectById: new Map(),
+    showFlows: true,
+    alignedCount: 0,
+  });
+
+  assert.ok(resizedOut.width > baseOut.width, "wider pillar increases exported SVG width");
+  assert.ok(resizedOut.height > baseOut.height, "taller layer increases exported SVG height");
+  assert.ok(resizedOut.svg.includes('width="310"'), "pillar uses custom width_px");
+  assert.ok(resizedOut.svg.includes('height="160"'), "role card uses custom min_height");
+  assert.ok(resizedOut.svg.includes('height="240"'), "horizontal layer uses custom min_height");
+  assert.ok(resizedOut.svg.includes("Events"), "horizontal flow label preserved");
 });

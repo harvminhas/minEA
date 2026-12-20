@@ -21,6 +21,8 @@ class RefArchRolePayload(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     description: str | None = None
     object_ids: list[str] = Field(default_factory=list)
+    width_weight: float | None = None
+    min_height: int | None = None
 
 
 class RefArchLayerPayload(BaseModel):
@@ -28,6 +30,8 @@ class RefArchLayerPayload(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     kind: Literal["layer", "pillar"] = "layer"
     roles: list[RefArchRolePayload] = Field(default_factory=list)
+    width_px: int | None = None
+    min_height: int | None = None
 
 
 class RefArchFlowPayload(BaseModel):

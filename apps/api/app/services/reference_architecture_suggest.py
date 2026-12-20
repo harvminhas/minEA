@@ -84,21 +84,47 @@ def sanitize_pattern(
     if not isinstance(raw, dict):
         return None
 
-    # Build lookup of existing object_ids by role id and normalized role name
+    # Build lookup of existing object_ids and optional sizing by id / normalized name
     existing_by_id: dict[str, list[str]] = {}
     existing_by_name: dict[str, list[str]] = {}
+    existing_role_size_by_id: dict[str, dict[str, Any]] = {}
+    existing_role_size_by_name: dict[str, dict[str, Any]] = {}
+    existing_layer_size_by_id: dict[str, dict[str, Any]] = {}
+    existing_layer_size_by_name: dict[str, dict[str, Any]] = {}
     if isinstance(current, dict):
         for layer in current.get("layers") or []:
             if not isinstance(layer, dict):
                 continue
+            lid_cur = str(layer.get("id") or "").strip()
+            lname_cur = _norm(str(layer.get("name") or ""))
+            lsize: dict[str, Any] = {}
+            if isinstance(layer.get("width_px"), (int, float)) and not isinstance(layer.get("width_px"), bool):
+                lsize["width_px"] = max(170, min(360, round(float(layer["width_px"]))))
+            if isinstance(layer.get("min_height"), (int, float)) and not isinstance(layer.get("min_height"), bool):
+                lsize["min_height"] = max(120, min(520, round(float(layer["min_height"]))))
+            if lsize:
+                if lid_cur:
+                    existing_layer_size_by_id[lid_cur] = lsize
+                if lname_cur:
+                    existing_layer_size_by_name[lname_cur] = lsize
             for role in layer.get("roles") or []:
                 if not isinstance(role, dict):
                     continue
+                rid = str(role.get("id") or "").strip()
+                rname = _norm(str(role.get("name") or ""))
+                rsize: dict[str, Any] = {}
+                if isinstance(role.get("width_weight"), (int, float)) and not isinstance(role.get("width_weight"), bool):
+                    rsize["width_weight"] = round(max(0.4, min(3.5, float(role["width_weight"]))), 2)
+                if isinstance(role.get("min_height"), (int, float)) and not isinstance(role.get("min_height"), bool):
+                    rsize["min_height"] = max(88, min(420, round(float(role["min_height"]))))
+                if rsize:
+                    if rid:
+                        existing_role_size_by_id[rid] = rsize
+                    if rname:
+                        existing_role_size_by_name[rname] = rsize
                 oids = [str(x) for x in (role.get("object_ids") or []) if isinstance(x, str) and x.strip()]
                 if not oids:
                     continue
-                rid = str(role.get("id") or "").strip()
-                rname = _norm(str(role.get("name") or ""))
                 if rid:
                     existing_by_id[rid] = oids
                 if rname:
@@ -143,16 +169,29 @@ def sanitize_pattern(
             }
             if desc:
                 role_obj["description"] = desc
+            preserved_rsize = existing_role_size_by_id.get(raw_rid) or existing_role_size_by_id.get(rid) or existing_role_size_by_name.get(_norm(rname))
+            if preserved_rsize:
+                if "width_weight" in preserved_rsize:
+                    role_obj["width_weight"] = preserved_rsize["width_weight"]
+                if "min_height" in preserved_rsize:
+                    role_obj["min_height"] = preserved_rsize["min_height"]
             clean_roles.append(role_obj)
 
         if not clean_roles:
             continue
-        clean_layers.append({
+        layer_obj: dict[str, Any] = {
             "id": lid,
             "name": lname,
             "kind": kind,
             "roles": clean_roles,
-        })
+        }
+        preserved_lsize = existing_layer_size_by_id.get(raw_lid) or existing_layer_size_by_id.get(lid) or existing_layer_size_by_name.get(_norm(lname))
+        if preserved_lsize:
+            if kind == "pillar" and "width_px" in preserved_lsize:
+                layer_obj["width_px"] = preserved_lsize["width_px"]
+            if kind == "layer" and "min_height" in preserved_lsize:
+                layer_obj["min_height"] = preserved_lsize["min_height"]
+        clean_layers.append(layer_obj)
 
     if not clean_layers:
         return None
