@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Download,
   GitBranch,
+  GripVertical,
   Layers,
   Link2,
   Loader2,
@@ -45,6 +46,12 @@ import {
   type ReferenceArchitectureSpec,
 } from "@/lib/reference-architectures/types";
 import { downloadPatternPng } from "@/lib/reference-architectures/export-png";
+import {
+  moveRoleInLayers,
+  reorderHorizontalLayers,
+  setFlowLabel as writeFlowLabel,
+  upsertFlow,
+} from "@/lib/reference-architectures/dnd";
 import { uiTypeLabel } from "@/lib/ui-type-labels";
 import { cn } from "@/lib/utils";
 
@@ -59,6 +66,35 @@ interface MeasuredFlow {
   labelY: number;
   isPillar: boolean;
 }
+
+type PortSide = "top" | "right" | "bottom" | "left";
+
+interface ConnectDragState {
+  fromRoleId: string;
+  side: PortSide;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  targetRoleId: string | null;
+  moved: boolean;
+}
+
+interface RoleDragState {
+  roleId: string;
+  x: number;
+  y: number;
+  layerId: string | null;
+  beforeRoleId: string | null;
+}
+
+interface LayerDragState {
+  layerId: string;
+  /** Layer the dragged layer lands before; null = end; equal to layerId = no target. */
+  beforeLayerId: string | null;
+}
+
+const PORT_SIDES: PortSide[] = ["top", "right", "bottom", "left"];
 
 const SLOTTED_TYPE_SET = new Set<string>(SLOTTED_OBJECT_TYPES);
 const EMPTY_OBJECTS: MinEAObject[] = [];
@@ -111,6 +147,17 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   const [flowLabel, setFlowLabel] = useState("");
   const [showLinkRoadmap, setShowLinkRoadmap] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Drag & drop: connect flows, move roles, reorder layers
+  const [connectDrag, setConnectDrag] = useState<ConnectDragState | null>(null);
+  const [roleDrag, setRoleDrag] = useState<RoleDragState | null>(null);
+  const [layerDrag, setLayerDrag] = useState<LayerDragState | null>(null);
+  const [flowEditor, setFlowEditor] = useState<{ flowId: string; draft: string; isNew: boolean } | null>(null);
+  const connectDragRef = useRef<ConnectDragState | null>(null);
+  const roleDragRef = useRef<RoleDragState | null>(null);
+  const layerDragRef = useRef<LayerDragState | null>(null);
+  const specRef = useRef<ReferenceArchitectureSpec | null>(null);
+  const suppressClickRef = useRef(false);
 
   // SVG flow measurement refs
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -174,6 +221,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     () => parseRefArchSpec(patternObj?.properties, patternObj?.description),
     [patternObj]
   );
+  specRef.current = spec;
 
   const pillars = useMemo(() => spec.layers.filter((l) => l.kind === "pillar"), [spec.layers]);
   const hLayers = useMemo(() => spec.layers.filter((l) => l.kind !== "pillar"), [spec.layers]);
@@ -225,6 +273,30 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         },
         token
       );
+    },
+    onMutate: async (patch) => {
+      // Apply layout changes (drag moves, new flows) immediately so arrows re-route
+      // before the server round trip finishes.
+      await queryClient.cancelQueries({ queryKey: patternQueryKey });
+      const previous = queryClient.getQueryData<MinEAObject>(patternQueryKey);
+      if (previous && patch.spec) {
+        const nextSpec = patch.spec;
+        queryClient.setQueryData<MinEAObject>(patternQueryKey, {
+          ...previous,
+          ...(patch.name ? { name: patch.name } : {}),
+          properties: {
+            ...(previous.properties ?? {}),
+            summary: nextSpec.summary ?? "",
+            status: nextSpec.status ?? "target",
+            layers: nextSpec.layers,
+            flows: pruneInvalidFlows(nextSpec.layers, nextSpec.flows),
+          },
+        });
+      }
+      return { previous };
+    },
+    onError: (_err, _patch, context) => {
+      if (context?.previous) queryClient.setQueryData(patternQueryKey, context.previous);
     },
     onSuccess: (updated) => {
       queryClient.setQueryData(patternQueryKey, updated);
@@ -333,11 +405,17 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   // Measure DOM rects for auto-routed SVG flows
   const recomputeFlows = useCallback(() => {
     const container = canvasRef.current;
-    if (!container || !showFlows || spec.flows.length === 0) {
+    if (!container) return;
+    const cRect = container.getBoundingClientRect();
+    if (!showFlows || spec.flows.length === 0) {
+      setCanvasSize((prev) =>
+        Math.abs(prev.w - cRect.width) < 0.5 && Math.abs(prev.h - cRect.height) < 0.5
+          ? prev
+          : { w: cRect.width, h: cRect.height }
+      );
       setMeasuredFlows((prev) => (prev.length === 0 ? prev : []));
       return;
     }
-    const cRect = container.getBoundingClientRect();
     setCanvasSize((prev) =>
       Math.abs(prev.w - cRect.width) < 0.5 && Math.abs(prev.h - cRect.height) < 0.5
         ? prev
@@ -422,6 +500,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           (p, i) =>
             p.flow.id === out[i]!.flow.id &&
             p.d === out[i]!.d &&
+            p.flow.label === out[i]!.flow.label &&
             p.isPillar === out[i]!.isPillar
         )
       ) {
@@ -544,6 +623,276 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     saveSpec({ ...spec, flows: spec.flows.filter((f) => f.id !== flowId) });
   };
 
+
+  // ── Drag & drop ─────────────────────────────────────────────────────────
+  const canvasPoint = (clientX: number, clientY: number) => {
+    const c = canvasRef.current?.getBoundingClientRect();
+    return { x: clientX - (c?.left ?? 0), y: clientY - (c?.top ?? 0) };
+  };
+
+  const roleAtPoint = (clientX: number, clientY: number): string | null => {
+    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+    const card = el?.closest?.("[data-role-id]") as HTMLElement | null;
+    if (card?.dataset.roleId) return card.dataset.roleId;
+    // Ports and edges sit slightly outside the card: accept a small halo.
+    for (const [id, node] of roleRefs.current) {
+      const r = node.getBoundingClientRect();
+      if (
+        clientX >= r.left - 8 &&
+        clientX <= r.right + 8 &&
+        clientY >= r.top - 8 &&
+        clientY <= r.bottom + 8
+      )
+        return id;
+    }
+    return null;
+  };
+
+  const openFlowEditor = (flowId: string, isNew: boolean) => {
+    const flow = specRef.current?.flows.find((f) => f.id === flowId);
+    setFlowEditor({ flowId, draft: flow?.label ?? "", isNew });
+  };
+
+  const startConnectDrag = (e: React.PointerEvent, roleId: string, side: PortSide) => {
+    if (!canEdit || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const p = canvasPoint(e.clientX, e.clientY);
+    const state: ConnectDragState = {
+      fromRoleId: roleId,
+      side,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: p.x,
+      y: p.y,
+      targetRoleId: null,
+      moved: false,
+    };
+    connectDragRef.current = state;
+    setConnectDrag(state);
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev: PointerEvent) => {
+      const cur = connectDragRef.current;
+      if (!cur) return;
+      const pt = canvasPoint(ev.clientX, ev.clientY);
+      const moved =
+        cur.moved || Math.hypot(ev.clientX - cur.startX, ev.clientY - cur.startY) > 4;
+      const hit = moved ? roleAtPoint(ev.clientX, ev.clientY) : null;
+      const next = {
+        ...cur,
+        x: pt.x,
+        y: pt.y,
+        moved,
+        targetRoleId: hit && hit !== cur.fromRoleId ? hit : null,
+      };
+      connectDragRef.current = next;
+      setConnectDrag(next);
+    };
+    const finish = (ev: PointerEvent | null) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      document.body.style.userSelect = "";
+      const cur = connectDragRef.current;
+      connectDragRef.current = null;
+      setConnectDrag(null);
+      if (!cur || !ev || !cur.moved) return;
+      const target = roleAtPoint(ev.clientX, ev.clientY);
+      if (!target || target === cur.fromRoleId) return;
+      const current = specRef.current;
+      if (!current) return;
+      const result = upsertFlow(current.flows, cur.fromRoleId, target, makeId("flow"));
+      if (!result.flowId) return;
+      if (result.created) {
+        saveSpec({ ...current, flows: pruneInvalidFlows(current.layers, result.flows) });
+        specRef.current = { ...current, flows: result.flows };
+      }
+      setShowFlows(true);
+      const flowId = result.flowId;
+      const created = result.created;
+      window.setTimeout(() => openFlowEditor(flowId, created), 0);
+    };
+    const onUp = (ev: PointerEvent) => finish(ev);
+    const onCancel = () => finish(null);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const computeRoleDrop = (
+    clientX: number,
+    clientY: number,
+    roleId: string
+  ): { layerId: string; beforeRoleId: string | null } | null => {
+    const current = specRef.current;
+    if (!current) return null;
+    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+    const layerEl = el?.closest?.("[data-layer-id]") as HTMLElement | null;
+    if (!layerEl?.dataset.layerId) return null;
+    const layerId = layerEl.dataset.layerId;
+    const layer = current.layers.find((l) => l.id === layerId);
+    if (!layer) return null;
+    const vertical = layer.kind === "pillar";
+    const cardEl = el?.closest?.("[data-role-id]") as HTMLElement | null;
+    const others = layer.roles.filter((r) => r.id !== roleId);
+    if (cardEl?.dataset.roleId) {
+      const hoveredId = cardEl.dataset.roleId;
+      if (hoveredId === roleId) {
+        // Hovering itself: keep position (insert before the next sibling).
+        const idx = layer.roles.findIndex((r) => r.id === roleId);
+        return { layerId, beforeRoleId: layer.roles[idx + 1]?.id ?? null };
+      }
+      const r = cardEl.getBoundingClientRect();
+      const after = vertical ? clientY > r.top + r.height / 2 : clientX > r.left + r.width / 2;
+      if (!after) return { layerId, beforeRoleId: hoveredId };
+      const i = others.findIndex((o) => o.id === hoveredId);
+      return { layerId, beforeRoleId: others[i + 1]?.id ?? null };
+    }
+    // Empty area of the layer: insert before the first role whose centre is past the pointer,
+    // otherwise append.
+    for (const o of others) {
+      const node = roleRefs.current.get(o.id);
+      if (!node) continue;
+      const r = node.getBoundingClientRect();
+      if (vertical) {
+        if (clientY < r.top + r.height / 2) return { layerId, beforeRoleId: o.id };
+      } else {
+        const sameRow = clientY >= r.top - 4 && clientY <= r.bottom + 4;
+        if (clientY < r.top - 4) return { layerId, beforeRoleId: o.id };
+        if (sameRow && clientX < r.left + r.width / 2) return { layerId, beforeRoleId: o.id };
+      }
+    }
+    return { layerId, beforeRoleId: null };
+  };
+
+  const startRoleDrag = (e: React.PointerEvent, roleId: string) => {
+    if (!canEdit || e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("button, a, input, select, textarea, [data-connect-port]")) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+        active = true;
+        document.body.style.userSelect = "none";
+        setSlottingRoleKey(null);
+      }
+      ev.preventDefault();
+      const drop = computeRoleDrop(ev.clientX, ev.clientY, roleId);
+      const next: RoleDragState = {
+        roleId,
+        x: ev.clientX,
+        y: ev.clientY,
+        layerId: drop?.layerId ?? null,
+        beforeRoleId: drop?.beforeRoleId ?? null,
+      };
+      roleDragRef.current = next;
+      setRoleDrag(next);
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      document.body.style.userSelect = "";
+      roleDragRef.current = null;
+      setRoleDrag(null);
+    };
+    const onUp = (ev: PointerEvent) => {
+      const cur = roleDragRef.current;
+      cleanup();
+      if (!active) return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => (suppressClickRef.current = false), 0);
+      const drop = computeRoleDrop(ev.clientX, ev.clientY, roleId) ?? (cur?.layerId ? cur : null);
+      const current = specRef.current;
+      if (!drop || !drop.layerId || !current) return;
+      const nextLayers = moveRoleInLayers(current.layers, roleId, drop.layerId, drop.beforeRoleId);
+      if (nextLayers !== current.layers) saveSpec({ ...current, layers: nextLayers });
+    };
+    const onCancel = () => cleanup();
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const computeLayerDrop = (clientY: number, layerId: string): string | null | undefined => {
+    const current = specRef.current;
+    if (!current) return undefined;
+    const horizontal = current.layers.filter((l) => l.kind !== "pillar" && l.id !== layerId);
+    for (const l of horizontal) {
+      const node = document.querySelector(`[data-testid="layer-${CSS.escape(l.id)}"]`);
+      if (!node) continue;
+      const r = node.getBoundingClientRect();
+      if (clientY < r.top + r.height / 2) return l.id;
+    }
+    return null;
+  };
+
+  const startLayerDrag = (e: React.PointerEvent, layerId: string) => {
+    if (!canEdit || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    let active = false;
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.abs(ev.clientY - startY) < 5) return;
+        active = true;
+        document.body.style.userSelect = "none";
+      }
+      ev.preventDefault();
+      const before = computeLayerDrop(ev.clientY, layerId);
+      const next: LayerDragState = { layerId, beforeLayerId: before === undefined ? layerId : before };
+      layerDragRef.current = next;
+      setLayerDrag(next);
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      document.body.style.userSelect = "";
+      layerDragRef.current = null;
+      setLayerDrag(null);
+    };
+    const onUp = (ev: PointerEvent) => {
+      cleanup();
+      if (!active) return;
+      const before = computeLayerDrop(ev.clientY, layerId);
+      const current = specRef.current;
+      if (before === undefined || !current) return;
+      const nextLayers = reorderHorizontalLayers(current.layers, layerId, before);
+      if (nextLayers !== current.layers) saveSpec({ ...current, layers: nextLayers });
+    };
+    const onCancel = () => cleanup();
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const commitFlowEditor = (keepLabel: boolean) => {
+    const editor = flowEditor;
+    if (!editor) return;
+    setFlowEditor(null);
+    if (!keepLabel) return;
+    const current = specRef.current;
+    if (!current) return;
+    const nextFlows = writeFlowLabel(current.flows, editor.flowId, editor.draft);
+    if (nextFlows !== current.flows) saveSpec({ ...current, flows: nextFlows });
+  };
+
+  const deleteEditedFlow = () => {
+    const editor = flowEditor;
+    if (!editor) return;
+    setFlowEditor(null);
+    const current = specRef.current;
+    if (!current) return;
+    saveSpec({ ...current, flows: current.flows.filter((f) => f.id !== editor.flowId) });
+  };
+
   const cycleStatus = () => {
     if (!canEdit) return;
     const order: RefArchStatus[] = ["draft", "target", "approved"];
@@ -589,6 +938,8 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           else roleRefs.current.delete(role.id);
         }}
         data-testid={`role-card-${role.id}`}
+        data-role-id={role.id}
+        onPointerDown={(e) => startRoleDrag(e, role.id)}
         onMouseEnter={() => setHoveredRoleId(role.id)}
         onMouseLeave={() => setHoveredRoleId((cur) => (cur === role.id ? null : cur))}
         className={cn(
@@ -596,11 +947,95 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           isEmpty
             ? "border border-dashed border-slate-300 bg-white/60 hover:border-indigo-300"
             : "border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-indigo-300",
-          hoveredRoleId === role.id && "ring-2 ring-indigo-200/80"
+          hoveredRoleId === role.id && !connectDrag && "ring-2 ring-indigo-200/80",
+          canEdit && "cursor-grab active:cursor-grabbing",
+          roleDrag?.roleId === role.id && "opacity-40",
+          connectDrag?.moved &&
+            connectDrag.fromRoleId !== role.id &&
+            "ring-1 ring-indigo-200 hover:ring-2",
+          connectDrag?.targetRoleId === role.id &&
+            "ring-2 ring-indigo-500 bg-indigo-50/70 border-indigo-400"
         )}
+        style={canEdit ? { touchAction: "none" } : undefined}
       >
+        {canEdit && showFlows && (
+          <>
+            {PORT_SIDES.map((side) => {
+              const visible =
+                hoveredRoleId === role.id ||
+                connectDrag?.fromRoleId === role.id ||
+                connectDrag?.targetRoleId === role.id;
+              const pos =
+                side === "top"
+                  ? "left-1/2 top-0 -translate-x-1/2 -translate-y-1/2"
+                  : side === "bottom"
+                    ? "left-1/2 bottom-0 -translate-x-1/2 translate-y-1/2"
+                    : side === "left"
+                      ? "top-1/2 left-0 -translate-x-1/2 -translate-y-1/2"
+                      : "top-1/2 right-0 translate-x-1/2 -translate-y-1/2";
+              return (
+                <span
+                  key={side}
+                  data-connect-port={side}
+                  data-testid={`role-port-${role.id}-${side}`}
+                  role="button"
+                  aria-label={`Drag to connect ${role.name} (${side})`}
+                  title="Drag to another box to add a flow"
+                  onPointerDown={(e) => startConnectDrag(e, role.id, side)}
+                  className={cn(
+                    "absolute z-30 w-[11px] h-[11px] rounded-full border-2 border-indigo-500 bg-white shadow-sm cursor-crosshair transition-all duration-100 hover:scale-125 hover:bg-indigo-500",
+                    pos,
+                    visible ? "opacity-100" : "opacity-0 pointer-events-none"
+                  )}
+                />
+              );
+            })}
+          </>
+        )}
+
+        {/* Drop indicator while a role is being dragged */}
+        {roleDrag && roleDrag.layerId === layer.id && roleDrag.beforeRoleId === role.id && roleDrag.roleId !== role.id && (
+          <span
+            data-testid="role-drop-indicator"
+            className={cn(
+              "absolute z-30 rounded-full bg-indigo-500 pointer-events-none",
+              layer.kind === "pillar"
+                ? "left-0 right-0 -top-[8px] h-[3px]"
+                : "top-0 bottom-0 -left-[37px] w-[3px]"
+            )}
+          />
+        )}
+        {roleDrag &&
+          roleDrag.layerId === layer.id &&
+          roleDrag.beforeRoleId === null &&
+          layer.roles[layer.roles.length - 1]?.id === role.id &&
+          roleDrag.roleId !== role.id && (
+            <span
+              data-testid="role-drop-indicator-end"
+              className={cn(
+                "absolute z-30 rounded-full bg-indigo-500 pointer-events-none",
+                layer.kind === "pillar"
+                  ? "left-0 right-0 -bottom-[8px] h-[3px]"
+                  : "top-0 bottom-0 -right-[37px] w-[3px]"
+              )}
+            />
+          )}
+
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
+          <div className="min-w-0 flex items-start gap-1">
+            {canEdit && (
+              <span
+                data-testid={`role-grip-${role.id}`}
+                title="Drag to move this box"
+                aria-hidden
+                className={cn(
+                  "-ml-1.5 mt-[1px] shrink-0 text-slate-300 transition-opacity",
+                  hoveredRoleId === role.id || roleDrag?.roleId === role.id ? "opacity-100" : "opacity-0"
+                )}
+              >
+                <GripVertical className="w-3.5 h-3.5" />
+              </span>
+            )}
             <div className="text-[13px] font-semibold text-slate-900 leading-snug">
               {role.name}
             </div>
@@ -1082,7 +1517,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             {/* Diagram body */}
             <div ref={canvasRef} className="relative px-5 py-3">
               {/* Auto-routed SVG flows overlay */}
-              {showFlows && measuredFlows.length > 0 && canvasSize.w > 0 && (
+              {((showFlows && measuredFlows.length > 0) || connectDrag?.moved) && canvasSize.w > 0 && (
                 <svg
                   data-testid="flows-svg-overlay"
                   width={canvasSize.w}
@@ -1112,6 +1547,17 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                     >
                       <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" />
                     </marker>
+                    <marker
+                      id="ra-arrow-preview"
+                      viewBox="0 0 10 10"
+                      refX="8"
+                      refY="5"
+                      markerWidth="6"
+                      markerHeight="6"
+                      orient="auto-start-reverse"
+                    >
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4f46e5" />
+                    </marker>
                   </defs>
                   {measuredFlows.map(({ flow, d, labelX, labelY, isPillar }) => {
                     const isHighlighted =
@@ -1134,12 +1580,28 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           strokeDasharray={dashed ? "5 3" : undefined}
                           markerEnd={markerEnd}
                         />
+                        {!flow.label && canEdit && (
+                          <circle
+                            data-testid={`flow-handle-${flow.id}`}
+                            cx={labelX}
+                            cy={labelY}
+                            r={5}
+                            fill="#ffffff"
+                            stroke="#a5b4fc"
+                            strokeWidth={1.5}
+                            className="pointer-events-auto cursor-pointer"
+                            onClick={() => openFlowEditor(flow.id, false)}
+                          >
+                            <title>Add a label or delete this flow</title>
+                          </circle>
+                        )}
                         {flow.label && (
                           <g
+                            data-testid={`flow-label-${flow.id}`}
                             className={canEdit ? "pointer-events-auto cursor-pointer" : undefined}
-                            onClick={() => canEdit && handleRemoveFlow(flow.id)}
+                            onClick={() => canEdit && openFlowEditor(flow.id, false)}
                           >
-                            <title>{canEdit ? `${flow.label} (click to remove flow)` : flow.label}</title>
+                            <title>{canEdit ? `${flow.label} (click to edit or delete)` : flow.label}</title>
                             <rect
                               x={labelX - Math.max(22, flow.label.length * 3.3 + 8)}
                               y={labelY - 9}
@@ -1165,8 +1627,114 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       </g>
                     );
                   })}
+                  {connectDrag?.moved && (() => {
+                    const fromEl = roleRefs.current.get(connectDrag.fromRoleId);
+                    const c = canvasRef.current?.getBoundingClientRect();
+                    if (!fromEl || !c) return null;
+                    const fr = fromEl.getBoundingClientRect();
+                    const a = { x: fr.left - c.left, y: fr.top - c.top, w: fr.width, h: fr.height };
+                    const sx =
+                      connectDrag.side === "left" ? a.x : connectDrag.side === "right" ? a.x + a.w : a.x + a.w / 2;
+                    const sy =
+                      connectDrag.side === "top" ? a.y : connectDrag.side === "bottom" ? a.y + a.h : a.y + a.h / 2;
+                    let ex = connectDrag.x;
+                    let ey = connectDrag.y;
+                    const targetEl = connectDrag.targetRoleId
+                      ? roleRefs.current.get(connectDrag.targetRoleId)
+                      : null;
+                    if (targetEl) {
+                      const tr = targetEl.getBoundingClientRect();
+                      const b = { x: tr.left - c.left, y: tr.top - c.top, w: tr.width, h: tr.height };
+                      const mids = [
+                        { x: b.x + b.w / 2, y: b.y },
+                        { x: b.x + b.w, y: b.y + b.h / 2 },
+                        { x: b.x + b.w / 2, y: b.y + b.h },
+                        { x: b.x, y: b.y + b.h / 2 },
+                      ];
+                      const best = mids.reduce((p, q) =>
+                        Math.hypot(q.x - sx, q.y - sy) < Math.hypot(p.x - sx, p.y - sy) ? q : p
+                      );
+                      ex = best.x;
+                      ey = best.y;
+                    }
+                    const horizontal = Math.abs(ex - sx) >= Math.abs(ey - sy);
+                    const d = horizontal
+                      ? `M ${sx} ${sy} C ${(sx + ex) / 2} ${sy}, ${(sx + ex) / 2} ${ey}, ${ex} ${ey}`
+                      : `M ${sx} ${sy} C ${sx} ${(sy + ey) / 2}, ${ex} ${(sy + ey) / 2}, ${ex} ${ey}`;
+                    return (
+                      <path
+                        data-testid="flow-connect-preview"
+                        d={d}
+                        fill="none"
+                        stroke="#4f46e5"
+                        strokeWidth={2}
+                        strokeDasharray="6 4"
+                        markerEnd="url(#ra-arrow-preview)"
+                      />
+                    );
+                  })()}
                 </svg>
               )}
+
+              {/* Inline flow label editor */}
+              {flowEditor && canEdit && (() => {
+                const m = measuredFlows.find((mf) => mf.flow.id === flowEditor.flowId);
+                if (!m) return null;
+                // Sit beside the flow's midpoint so the popover never covers the label or arrow.
+                const preferRight = m.labelX + 22 + 240 <= canvasSize.w - 8;
+                const left = preferRight
+                  ? m.labelX + 22
+                  : Math.max(8, m.labelX - 22 - 240);
+                const top = Math.max(4, m.labelY - 30);
+                const fromName = allRoles.find((r) => r.id === m.flow.from_role_id)?.name ?? "";
+                const toName = allRoles.find((r) => r.id === m.flow.to_role_id)?.name ?? "";
+                return (
+                  <div
+                    data-testid="flow-label-editor"
+                    className="absolute z-40 w-[240px] rounded-lg border border-indigo-200 bg-white shadow-lg p-2 space-y-1.5"
+                    style={{ left, top }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center gap-1 text-[10px] text-slate-500 truncate">
+                      <span className="truncate">{fromName}</span>
+                      <ArrowRight className="w-3 h-3 shrink-0 text-slate-400" />
+                      <span className="truncate">{toName}</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        autoFocus
+                        data-testid="flow-label-input"
+                        value={flowEditor.draft}
+                        onChange={(e) => setFlowEditor((cur) => (cur ? { ...cur, draft: e.target.value } : cur))}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitFlowEditor(true);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            commitFlowEditor(false);
+                          }
+                        }}
+                        onBlur={() => commitFlowEditor(true)}
+                        placeholder="Label (e.g. REST, Events)"
+                        className="flex-1 min-w-0 px-2 py-1 rounded-md border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
+                      />
+                      <button
+                        type="button"
+                        data-testid="flow-delete-btn"
+                        title="Delete flow"
+                        aria-label="Delete flow"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={deleteEditedFlow}
+                        className="p-1 rounded text-slate-400 hover:text-red-500 hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Pillar + Horizontal Layers stack */}
               <div className="flex flex-col lg:flex-row gap-6 items-stretch">
@@ -1181,7 +1749,11 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                         <div
                           key={pillar.id}
                           data-testid={`pillar-${pillar.id}`}
-                          className="flex-1 flex flex-col justify-between rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 space-y-3"
+                          data-layer-id={pillar.id}
+                          className={cn(
+                            "flex-1 flex flex-col justify-between rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3.5 space-y-3 transition-colors",
+                            roleDrag?.layerId === pillar.id && "border-indigo-400 ring-2 ring-indigo-200 bg-indigo-50/80"
+                          )}
                         >
                           <div className="space-y-3">
                             <div className="flex items-start justify-between gap-2">
@@ -1263,10 +1835,43 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       <div
                         key={layer.id}
                         data-testid={`layer-${layer.id}`}
-                        className="rounded-2xl border border-slate-200/90 bg-slate-50/70 px-3.5 py-2.5 space-y-2.5"
+                        data-layer-id={layer.id}
+                        className={cn(
+                          "relative rounded-2xl border border-slate-200/90 bg-slate-50/70 px-3.5 py-2.5 space-y-2.5 transition-colors",
+                          roleDrag?.layerId === layer.id && "border-indigo-300 bg-indigo-50/40",
+                          layerDrag?.layerId === layer.id && "opacity-50"
+                        )}
                       >
+                        {layerDrag && layerDrag.layerId !== layer.id && layerDrag.beforeLayerId === layer.id && (
+                          <span
+                            data-testid="layer-drop-indicator"
+                            className="absolute left-2 right-2 -top-[16px] h-[3px] rounded-full bg-indigo-500 pointer-events-none z-30"
+                          />
+                        )}
+                        {layerDrag &&
+                          layerDrag.layerId !== layer.id &&
+                          layerDrag.beforeLayerId === null &&
+                          hLayers[hLayers.length - 1]?.id === layer.id && (
+                            <span
+                              data-testid="layer-drop-indicator-end"
+                              className="absolute left-2 right-2 -bottom-[16px] h-[3px] rounded-full bg-indigo-500 pointer-events-none z-30"
+                            />
+                          )}
                         {/* Right-aligned layer header so vertical arrows never cross titles */}
                         <div className="flex items-center justify-end gap-2 text-xs">
+                          {canEdit && (
+                            <span
+                              data-testid={`layer-grip-${layer.id}`}
+                              role="button"
+                              aria-label={`Drag to reorder ${layer.name}`}
+                              title="Drag to reorder layer"
+                              onPointerDown={(e) => startLayerDrag(e, layer.id)}
+                              style={{ touchAction: "none" }}
+                              className="-mr-1 p-0.5 rounded text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 cursor-grab active:cursor-grabbing"
+                            >
+                              <GripVertical className="w-3.5 h-3.5" />
+                            </span>
+                          )}
                           <span className="text-[10px] font-bold tracking-wider uppercase text-slate-400">
                             Layer {idx + 1}
                           </span>
