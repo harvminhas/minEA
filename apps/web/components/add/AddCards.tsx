@@ -220,6 +220,7 @@ function CardWhere({ row, onChange, pending }: { row: AddRow; onChange: (patch: 
   const { tenants, custom, addRegion } = useCloudPicker();
   const saasProvider = providerForVendor(row.tool?.vendor) ?? "other";
   const detail = cardDetail(row, saasProvider);
+  const [saasOpen, setSaasOpen] = useState(Boolean(row.tenantName || row.tenantId || row.regionKey));
   return (
     <div data-testid="card-where">
       <p className="mb-1">Where does it run?</p>
@@ -234,9 +235,9 @@ function CardWhere({ row, onChange, pending }: { row: AddRow; onChange: (patch: 
           );
         })}
       </div>
-      {(row.choice === "own_cloud" || row.choice === "saas") && (
+      {row.choice === "own_cloud" && (
         <CloudPicker
-          mode={row.choice === "own_cloud" ? "own_cloud" : "saas"}
+          mode="own_cloud"
           value={detail}
           tenants={tenants}
           pending={pending}
@@ -244,6 +245,23 @@ function CardWhere({ row, onChange, pending }: { row: AddRow; onChange: (patch: 
           onAddRegion={addRegion}
           onChange={(next) => onChange({ cloudProvider: next.provider, tenantName: next.tenantName, tenantId: next.tenantId, regionKey: next.regionKey, tenantShared: next.tenantShared, tenantSharedWith: next.tenantSharedWith })}
         />
+      )}
+      {row.choice === "saas" && (
+        saasOpen ? (
+          <CloudPicker
+            mode="saas"
+            value={detail}
+            tenants={tenants}
+            pending={pending}
+            custom={custom}
+            onAddRegion={addRegion}
+            onChange={(next) => onChange({ cloudProvider: next.provider, tenantName: next.tenantName, tenantId: next.tenantId, regionKey: next.regionKey, tenantShared: next.tenantShared, tenantSharedWith: next.tenantSharedWith })}
+          />
+        ) : (
+          <button type="button" data-testid="card-saas-tenant" onClick={() => setSaasOpen(true)} className="mt-1 text-[12px] font-medium text-[#5b4ce6]">
+            + Tenant &amp; region (optional)
+          </button>
+        )
       )}
     </div>
   );
@@ -393,6 +411,8 @@ export function AddResult({
   limitAction = "Add",
   blockedTick = 0,
   onLeave = () => {},
+  reviewActions = null,
+  onCardsShown,
 }: {
   /** Room on the plan for this Add (null: no limit on apps & AI agents). */
   limit?: LimitState | null;
@@ -402,6 +422,10 @@ export function AddResult({
   blockedTick?: number;
   /** Leaving for Plan & billing: keep the list. */
   onLeave?: () => void;
+  /** Model > Applications review: the one primary action ("Add N apps"), repeated above the cards. */
+  reviewActions?: "model" | "setup" | null;
+  /** Tells the add panel whether the review cards are on screen. */
+  onCardsShown?: (shown: boolean) => void;
   rows: AddRow[];
   phase: AddPhase;
   error: string;
@@ -422,6 +446,14 @@ export function AddResult({
   const byId = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
   const { tenants: cloudTenants } = useCloudPicker();
   const pendingTenants = view.mode === "cards" ? cardPendingTenants(view.addCards, cloudTenants) : [];
+  const cardsShown = view.mode === "cards";
+  useEffect(() => {
+    onCardsShown?.(cardsShown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardsShown]);
+  useEffect(() => () => onCardsShown?.(false),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []);
   if (view.mode === "closed" || (view.mode === "saved" && !snapshot)) return null;
   return (
     <section className="max-w-full overflow-x-hidden">
@@ -455,6 +487,16 @@ export function AddResult({
           )}
           {view.mode === "cards" && (
             <>
+              {reviewActions === "model" && (
+                <div data-testid="review-top-bar" className="mt-3 flex flex-wrap items-center justify-end gap-3 border-b border-[#eef0f4] pb-3">
+                  <button type="button" className="text-[13px] text-[#6b7289]" disabled={phase === "saving"} onClick={onCancel}>Cancel</button>
+                  {view.button && !limit?.over && (
+                    <button type="button" data-testid="review-top-primary" className="rounded-xl bg-[#5b4ce6] px-4 py-2 text-[14px] font-semibold text-white" onClick={() => { if (phase !== "saving") onSave(); }}>
+                      {view.button}
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
                 {view.addCards.map((row, index) => (
                   <AddCard key={row.key} row={row} index={index} dim={phase === "saving"} motion={view.motion} onRemove={() => onRemove(row.key)} onChange={(patch) => onChange(row.key, patch)} pendingTenants={pendingTenants} />
@@ -467,10 +509,10 @@ export function AddResult({
                   ))}
                 </div>
               )}
-              <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div data-testid="review-bottom-bar" className="mt-4 flex flex-wrap items-center gap-3">
                 {/* Over the limit there is no Add button: nothing is saved until the list is shorter. */}
-                {view.button && !limit?.over && (
-                  <button type="button" className="rounded-xl bg-[#5b4ce6] px-4 py-2 text-[14px] font-semibold text-white" onClick={() => { if (phase !== "saving") onSave(); }}>
+                {reviewActions !== "setup" && view.button && !limit?.over && (
+                  <button type="button" data-testid="review-bottom-primary" className="rounded-xl bg-[#5b4ce6] px-4 py-2 text-[14px] font-semibold text-white" onClick={() => { if (phase !== "saving") onSave(); }}>
                     {phase === "saving" && <span className={view.motion ? "add-check mr-1" : "mr-1"}>✓</span>}
                     {view.button}
                   </button>
@@ -498,6 +540,8 @@ export function AskAdd({
   onPendingApps,
   limitAction = "Add",
   onNothingToAdd,
+  reviewActions = null,
+  onCardsShown,
 }: {
   initialText: string;
   kind?: "app" | "platform" | "server" | "location" | "data_store";
@@ -505,6 +549,8 @@ export function AskAdd({
   limitAction?: "Next" | "Add";
   /** Next / Add pressed when every line is already in the map: nothing to save, so the setup wizard just moves on. */
   onNothingToAdd?: (receipt: AddReceipt) => void;
+  reviewActions?: "model" | "setup" | null;
+  onCardsShown?: (shown: boolean) => void;
   /** New applications the cards would still save (what fits on the plan); the setup pill adds it to the saved apps. */
   onPendingApps?: (count: number) => void;
   /** Bump to save the current rows through the same path as the cards' Add button. */
@@ -866,6 +912,8 @@ export function AskAdd({
       limitAction={limitAction}
       blockedTick={blockedTick}
       onLeave={() => keepForUpgrade()}
+      reviewActions={reviewActions}
+      onCardsShown={onCardsShown}
       onUndo={() => { void undo(); }}
       onCancel={() => {
         if (onClose) {

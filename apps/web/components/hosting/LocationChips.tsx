@@ -36,6 +36,8 @@ export function LocationChips({
   vendor,
   onDetail,
   suggest,
+  compactServer = false,
+  serverLocation,
 }: {
   value: LocationChoice;
   serverName?: string;
@@ -56,9 +58,14 @@ export function LocationChips({
   onDetail?: (next: HostingDetail) => void;
   /** A choice to mark as suggested ("We built it ourselves" → Our cloud). */
   suggest?: LocationChoice;
+  /** Setup "Where does each app run?": a compact server <select> + "+ New server" on the app's row. */
+  compactServer?: boolean;
+  /** With compactServer: the picked server's location, edited inline on the same row. */
+  serverLocation?: { value: string; onChange: (value: string) => void; disabled?: boolean };
 }) {
   const [picking, setPicking] = useState(false);
   const [saasOpen, setSaasOpen] = useState(Boolean(detail?.tenantName || detail?.tenantId || detail?.regionKey));
+  const [newServer, setNewServer] = useState<string | null>(null);
   return (
     <div data-testid="location-chips">
       <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap" role="radiogroup" aria-label="Where it runs">
@@ -113,7 +120,73 @@ export function LocationChips({
           </button>
         )
       )}
-      {value === "own" && picking && (
+      {value === "own" && compactServer && (
+        <div data-testid="server-row" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-l-[3px] border-[#d97706] bg-[#fafaf9] px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#b45309]">
+          <label className="flex items-center gap-2">
+            Server
+            <select
+              data-testid="server-select"
+              value={serverName && servers.some((server) => server.name === serverName) ? serverName : serverName ? "__typed__" : ""}
+              disabled={disabled}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (next === "__new__") {
+                  setNewServer("");
+                  return;
+                }
+                if (next && next !== "__typed__") onPickServer(next, servers.find((server) => server.name === next));
+              }}
+              className="h-8 min-w-[150px] rounded-lg border border-[#e6e8ee] bg-white px-2 text-[13px] font-normal normal-case tracking-normal text-[#1c2230]"
+            >
+              <option value="">Select server…</option>
+              {serverName && !servers.some((server) => server.name === serverName) && <option value="__typed__">{serverName}</option>}
+              {servers.map((server) => (
+                <option key={server.id ?? server.name} value={server.name}>{server.name}</option>
+              ))}
+              <option value="__new__">+ New server</option>
+            </select>
+          </label>
+          {newServer !== null && (
+            <input
+              autoFocus
+              data-testid="server-new-name"
+              value={newServer}
+              onChange={(event) => setNewServer(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  const name = newServer.trim();
+                  if (name) onPickServer(findServer(servers, name)?.name ?? name, findServer(servers, name));
+                  setNewServer(null);
+                }
+                if (event.key === "Escape") setNewServer(null);
+              }}
+              onBlur={() => {
+                const name = newServer.trim();
+                if (name) onPickServer(findServer(servers, name)?.name ?? name, findServer(servers, name));
+                setNewServer(null);
+              }}
+              placeholder="Server name, then Enter"
+              aria-label="New server name"
+              className="h-8 w-[180px] rounded-lg border border-[#c9c6f5] bg-white px-2 text-[13px] font-normal normal-case tracking-normal text-[#1c2230] outline-none"
+            />
+          )}
+          {serverLocation && (
+            <label className="flex items-center gap-2">
+              Location
+              <input
+                data-testid="server-location"
+                value={serverLocation.value}
+                disabled={disabled || serverLocation.disabled || !serverName}
+                onChange={(event) => serverLocation.onChange(event.target.value)}
+                placeholder={serverName ? "e.g. Head office server room" : "Choose a server first"}
+                className="h-8 w-[220px] max-w-full rounded-lg border border-[#e6e8ee] bg-white px-2 text-[13px] font-normal normal-case tracking-normal text-[#1c2230] disabled:bg-[#f3f4f8]"
+              />
+            </label>
+          )}
+        </div>
+      )}
+      {value === "own" && picking && !compactServer && (
         <ServerPicker
           servers={servers}
           selected={serverName}

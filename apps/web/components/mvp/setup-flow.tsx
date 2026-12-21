@@ -38,6 +38,8 @@ import { whereStepKeys } from "@/lib/setup/where-needed";
 import { collectPendingTenants } from "@/lib/hosting/pending-tenants";
 import type { LocationChoice } from "@/lib/setup/hosting-choice";
 import { useWorkspaceSetup } from "@/lib/setup/use-setup";
+import { useAddScreen } from "@/components/add/add-screen-context";
+
 import { useTenancy } from "@/lib/tenancy";
 import { applyCatalogWrite, catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 
@@ -162,6 +164,15 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [whereByServer, setWhereByServer] = useState<Record<string, string>>({});
   const [serverIds, setServerIds] = useState<Record<string, string>>({});
+  const [reviewShown, setReviewShown] = useState(false);
+  const screen = useAddScreen();
+  // Step 3 ("Where does each app run?") is the only thing on screen on Model > Applications.
+  useEffect(() => {
+    if (!screen.onApplicationsPage) return;
+    screen.setFocus(step === 3);
+    return () => screen.setFocus(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, screen.onApplicationsPage]);
   const [busy, setBusy] = useState(false);
   const [hosts, setHosts] = useState<Record<string, MinEAObject>>({});
   const [aiRows, setAiRows] = useState<AiStepRow[]>([]);
@@ -529,6 +540,20 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
       {(step === 0 || step === 1) && (
         <div data-testid="setup-what" className={step === 0 && !inline ? "mt-6" : "mt-3"}>
           <Stepper step={1} compact={inline} />
+          {reviewShown && (
+            <div data-testid="setup-review-top-bar" className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[#eef0f4] pb-3">
+              <div>
+                <h2 className="text-[18px] font-semibold text-[#1c2230]">Review the apps found</h2>
+                <p className="text-[13px] text-[#6b7289]">Check each match, remove anything that isn&apos;t an app, then continue.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => void run(skip)} className="rounded-lg px-3 py-1.5 text-[13px] text-[#6b7289]">Skip for now</button>
+                <button type="button" data-testid="setup-review-top-next" disabled={busy || !text.trim()} onClick={next} className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50">
+                  {busy ? "Saving…" : "Next: Where they run →"}
+                </button>
+              </div>
+            </div>
+          )}
           <AppAddPanel
             origin="setup"
             boxId="setup-add-box"
@@ -540,6 +565,7 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
             onPendingApps={setPanelPending}
             onSaved={(receipt) => void run(() => createApps(savedDrafts(receipt)))}
             onNothingToAdd={(receipt) => void run(() => createApps(savedDrafts(receipt)))}
+            onReviewChange={setReviewShown}
             onClose={() => undefined}
           />
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
@@ -547,7 +573,7 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
             <div className="flex items-center gap-2">
               <button type="button" onClick={() => void run(skip)} className="rounded-lg px-3 py-1.5 text-[13px] text-[#6b7289]">Skip for now</button>
               <button type="button" disabled={busy || !text.trim()} onClick={next} className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50">
-                {busy ? "Saving…" : "Next →"}
+                {busy ? "Saving…" : reviewShown ? "Next: Where they run →" : "Next →"}
               </button>
             </div>
           </div>
@@ -631,7 +657,15 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
       {step === 3 && (
         <>
           <Stepper step={3} aiStep={aiStep} compact={inline} />
-          <h2 className="text-[18px] font-semibold text-[#1c2230]">Where does each one live?</h2>
+          <div data-testid="where-top-bar" className="flex flex-wrap items-start justify-between gap-3">
+            <h2 className="text-[18px] font-semibold text-[#1c2230]">Where does each app run?</h2>
+            <div className="flex items-center gap-2">
+              <button type="button" data-testid="where-back" onClick={() => setStep(aiStep === "todo" ? 2 : 1)} className="rounded-lg border border-[#e6e8ee] px-3 py-1.5 text-[13px] text-[#4b5163]">← Back</button>
+              <button type="button" disabled={busy} onClick={() => void run(linkServers)} className="rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50">
+                {busy ? "Saving…" : "Next →"}
+              </button>
+            </div>
+          </div>
           <p className="mt-1 text-[13px] text-[#6b7289]">{meter}. Aim for {SETUP_MIN.apps} apps, and say where at least {SETUP_MIN.located} runs.</p>
           <p className="mt-1 text-[12px] text-[#8b90a0]" data-testid="where-filter-note">
             {whereApps.length === apps.length ? "" : `Only the ${whereApps.length === 1 ? "app" : `${whereApps.length} apps`} you didn't place on the cards. The other ${apps.length - whereApps.length} ${apps.length - whereApps.length === 1 ? "is" : "are"} done.`}
@@ -659,28 +693,27 @@ export function SetupFlow({ inline = false, startAt }: { inline?: boolean; start
                     vendor={app.tool?.vendor || undefined}
                     suggest={suggestsOwnCloud(app) ? "own_cloud" : undefined}
                     onDetail={(detail) => patch(app.key, { detail })}
+                    compactServer
+                    serverLocation={{
+                      value: app.serverName ? (whereByServer[normalizeTerm(app.serverName)] ?? "") : "",
+                      onChange: (value) => {
+                        const key = normalizeTerm(app.serverName);
+                        if (key) setWhereByServer((current) => ({ ...current, [key]: value }));
+                      },
+                    }}
                   />
                 </div>
               </li>
             ))}
           </ul>
-          {planned.servers.length > 0 && (
-            <div className="mt-3 space-y-2">
-              {planned.servers.filter((server) => !catalogServerKeys.has(server.key)).map((server) => (
-                <label key={server.key} className="block text-[13px] text-[#4b5163]">
-                  Where is {server.name}?
-                  <input
-                    value={whereByServer[server.key] ?? ""}
-                    onChange={(event) => setWhereByServer((current) => ({ ...current, [server.key]: event.target.value }))}
-                    placeholder="Main plant"
-                    className="mt-1 h-8 w-full rounded-lg border border-[#e6e8ee] px-2"
-                  />
-                </label>
-              ))}
-            </div>
-          )}
           {stepSaving && <p role="status" data-testid="ai-saving" className="mb-2 text-[12px] text-[#6b7289]">{stepSaving}</p>}
-          <StepButtons busy={busy} onNext={() => void run(linkServers)} onSkip={() => void run(skip)} nextLabel="Next: owners & renewals →" />
+          <div data-testid="where-bottom-bar" className="mt-3 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setStep(aiStep === "todo" ? 2 : 1)} className="rounded-lg border border-[#e6e8ee] px-3 py-1.5 text-[13px] text-[#4b5163]">← Back</button>
+            <button type="button" onClick={() => void run(skip)} className="rounded-lg px-3 py-1.5 text-[13px] text-[#6b7289]">Skip for now</button>
+            <button type="button" disabled={busy} onClick={() => void run(linkServers)} className="ml-auto rounded-lg bg-[#5b4ce6] px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50">
+              {busy ? "Saving…" : "Next: owners & renewals →"}
+            </button>
+          </div>
         </>
       )}
 

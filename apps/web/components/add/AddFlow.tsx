@@ -20,6 +20,8 @@ export function AddFlow({
   onPendingApps,
   limitAction,
   onNothingToAdd,
+  reviewActions,
+  onCardsShown,
 }: {
   origin: "setup" | "ask" | "model" | "views";
   inline?: boolean;
@@ -35,6 +37,8 @@ export function AddFlow({
   limitAction?: "Next" | "Add";
   /** Next / Add pressed when every line is already in the map (setup moves on). */
   onNothingToAdd?: (receipt: AddReceipt) => void;
+  reviewActions?: "model" | "setup" | null;
+  onCardsShown?: (shown: boolean) => void;
 }) {
   if (origin === "setup") return <SetupFlow inline={inline} />;
   const cardKind = kind === "platform" || kind === "server" || kind === "location" || kind === "data_store" ? kind : "app";
@@ -47,6 +51,8 @@ export function AddFlow({
       onPendingApps={onPendingApps}
       limitAction={limitAction}
       onNothingToAdd={onNothingToAdd}
+      reviewActions={reviewActions}
+      onCardsShown={onCardsShown}
     />
   );
 }

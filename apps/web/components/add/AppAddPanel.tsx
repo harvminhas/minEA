@@ -10,6 +10,7 @@ import { takeAddDraft } from "@/lib/add-draft";
 import { APP_OR_PLATFORM_BODY, typeGuidance } from "@/lib/setup/type-guidance";
 import { ADD_BOX_COPY, appendChipName, canSubmitAdd, isSubmitKey, namesInBox, quickAddSuggestions, textHasName, type AddBoxKind } from "@/lib/setup/quick-add";
 import { splitAddList } from "@/lib/setup/add-intent";
+import { useAddScreen } from "@/components/add/add-screen-context";
 
 /**
  * THE add-apps experience: labelled box, Add apps button, quick-add chips that append to the text,
@@ -29,6 +30,7 @@ export function AppAddPanel({
   onTextChange,
   onPendingApps,
   onNothingToAdd,
+  onReviewChange,
 }: {
   origin: "model" | "ask" | "setup";
   /** The page's own type. Each page adds only this type: no type picker. */
@@ -50,9 +52,16 @@ export function AppAddPanel({
   onPendingApps?: (count: number) => void;
   /** Next pressed when every line is already in the map: nothing to save, so the wizard just moves on. */
   onNothingToAdd?: (receipt: AddReceipt) => void;
+  /** Setup: the review cards are showing (the wizard repeats its Next above them). */
+  onReviewChange?: (shown: boolean) => void;
 }) {
   const catalog = useModelCatalog();
+  const screen = useAddScreen();
   const [addText, setAddText] = useState(initialText);
+  // Review cards on screen: the box folds into a "Your list ... Edit list" strip and the top
+  // "Add apps" button goes, so the review has one primary action.
+  const [cardsShown, setCardsShown] = useState(false);
+  const [editingList, setEditingList] = useState(false);
   const [saved, setSaved] = useState(false);
   const [submit, setSubmit] = useState(0);
   const [highlight, setHighlight] = useState(false);
@@ -90,6 +99,23 @@ export function AppAddPanel({
     setSaved(false);
     setRestored(draft.count);
   }, [orgSlug, workspaceSlug, origin]);
+
+  useEffect(() => {
+    onReviewChange?.(cardsShown && kind === "app");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardsShown, kind]);
+  const review = cardsShown && kind === "app" && (origin === "setup" || (origin === "model" && screen.onApplicationsPage));
+  const folded = review && !editingList;
+  useEffect(() => {
+    if (!cardsShown) setEditingList(false);
+  }, [cardsShown]);
+  useEffect(() => {
+    if ((origin !== "setup" && origin !== "model") || !screen.onApplicationsPage) return;
+    screen.setFocus(cardsShown);
+    return () => screen.setFocus(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardsShown, origin, screen.onApplicationsPage]);
+  const listNames = useMemo(() => splitAddList(addText), [addText]);
 
   const appNames = useMemo(() => (catalog.data?.objects ?? []).map((object) => object.name), [catalog.data?.objects]);
   const suggestions = useMemo(
@@ -140,6 +166,26 @@ export function AppAddPanel({
         close();
       }}
     >
+      {folded ? (
+        <div data-testid="add-list-strip" className="mb-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-[#e6e8ee] bg-[#fafafb] px-3 py-2 text-[12px] text-[#6b7289]">
+          <span className="font-medium text-[#4b5163]">Your list:</span>
+          {listNames.map((name) => (
+            <span key={name} className="rounded-full border border-[#e6e8ee] bg-white px-2 py-0.5 text-[#3c4254]">{name}</span>
+          ))}
+          <button
+            type="button"
+            data-testid="edit-list"
+            onClick={() => {
+              setEditingList(true);
+              window.setTimeout(() => boxRef.current?.focus(), 0);
+            }}
+            className="ml-auto font-medium text-[#3f35b5] hover:underline"
+          >
+            ✎ Edit list
+          </button>
+        </div>
+      ) : (
+      <>
       <label htmlFor={boxId} className="mb-1.5 block text-[13px] font-semibold text-[#1c2230]">
         {copy.label}
       </label>
@@ -179,6 +225,7 @@ export function AppAddPanel({
             highlight && "animate-pulse ring-4 ring-[#5b4ce6]/40"
           )}
         />
+        {!review && (
         <button
           type="button"
           data-testid="model-add-submit"
@@ -189,6 +236,12 @@ export function AppAddPanel({
         >
           {copy.button}
         </button>
+        )}
+        {review && (
+          <button type="button" data-testid="edit-list-done" onClick={() => setEditingList(false)} className="shrink-0 rounded-xl border border-[#e6e8ee] px-3 py-2 text-[13px] font-medium text-[#3f35b5]">
+            Done
+          </button>
+        )}
       </div>
       {nameCount > 1 && !saved && (
         <p data-testid="add-list-detected" className="mb-2 text-[12px] text-[#4a43c9]">
@@ -206,6 +259,7 @@ export function AppAddPanel({
           Your list is back: the {restored} {restored === 1 ? "item" : "items"} not added last time.
         </p>
       )}
+      {!review && (
       <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px] text-[#6b7289]">
         {suggestions.length > 0 && <span>Quick add:</span>}
         {suggestions.map((name) => (
@@ -231,7 +285,10 @@ export function AppAddPanel({
           </button>
         )}
       </div>
-      {kind === "app" && (
+      )}
+      </>
+      )}
+      {!review && kind === "app" && (
         <div className="mb-1 text-[12px] leading-5">
           <button
             type="button"
@@ -261,6 +318,8 @@ export function AppAddPanel({
         onPendingApps={onPendingApps}
         limitAction={origin === "setup" ? "Next" : "Add"}
         onNothingToAdd={onNothingToAdd}
+        reviewActions={review ? (origin === "setup" ? "setup" : "model") : null}
+        onCardsShown={setCardsShown}
         onSaved={(receipt) => {
           setSaved(true);
           onSaved?.(receipt);

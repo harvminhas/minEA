@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { LayoutGrid, Plus, Table2 } from "lucide-react";
+import { Grid3x3, LayoutGrid, Plus, Table2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTenancy } from "@/lib/tenancy";
 import { modelItemId, modelItemPath, modelPath, viewsImpactPath, type ModelSection } from "@/lib/mvp-paths";
@@ -39,6 +39,15 @@ import { FirstRunAsk } from "@/components/mvp/FirstRunAsk";
 import { addAnywhereEnabled } from "@/lib/flags";
 import { useWorkspaceSetup } from "@/lib/setup/use-setup";
 import { aiColumnLabel } from "@/lib/ai/features";
+import { AddScreenContext } from "@/components/add/add-screen-context";
+import { usePermissions } from "@/lib/use-permissions";
+import {
+  ApplicationsHeatMap,
+  ApplicationsKpiStrip,
+  HeatmapFilterChips,
+  matchesHeatFilter,
+  type HeatFilter,
+} from "@/components/mvp/ApplicationsHeatMap";
 import { ANY_CAPABILITY, appCapabilityIndex, capabilityFilterOptions, matchesCapabilityFilter } from "@/lib/capabilities";
 
 const SECTION_TITLE: Record<ModelSection, string> = {
@@ -88,7 +97,22 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
   const [criticality, setCriticality] = useState("Any criticality");
   const [missingOnly, setMissingOnly] = useState(false);
   const [capFilter, setCapFilter] = useState(ANY_CAPABILITY);
-  const [view, setView] = useState<"table" | "cards">("table");
+  const [viewChoice, setViewChoice] = useState<"table" | "cards" | "heatmap" | null>(null);
+  const viewParam = searchParams.get("view");
+  // Applications opens on the completeness heatmap unless ?view= or the switcher says otherwise.
+  const view: "table" | "cards" | "heatmap" =
+    viewChoice ??
+    (viewParam === "table" || viewParam === "cards" || viewParam === "heatmap"
+      ? viewParam
+      : section === "applications"
+        ? "heatmap"
+        : "table");
+  const setView = (next: "table" | "cards" | "heatmap") => setViewChoice(next);
+  const [heatFilter, setHeatFilter] = useState<HeatFilter>("all");
+  const { canEdit } = usePermissions();
+  // Add Apps review / setup hosting step on screen: hide the list underneath.
+  const [addFocus, setAddFocus] = useState(false);
+  const addScreen = useMemo(() => ({ onApplicationsPage: section === "applications", setFocus: setAddFocus }), [section]);
   const [creating, setCreating] = useState<"runtime" | "platform" | "application" | null>(null);
   const [appAdd, setAppAdd] = useState(false);
   // Back from Plan & billing with a list waiting (?add=restore): open the add box with it.
@@ -100,6 +124,9 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
   // Setup just finished (?ready=1): show the dismissible "Your map is ready" banner.
   const [readyOpen, setReadyOpen] = useState(true);
   const anywhere = addAnywhereEnabled();
+  // The Add Apps panel hides the list as soon as it opens; the inline setup flow hides it while its
+  // review cards or "Where does each app run?" step are on screen.
+  const hideList = section === "applications" && (addFocus || (anywhere && appAdd));
   const applicationsTab = section === "agents" || section === "ai-models" || searchParams.get("tab") === "ai" ? "ai" : "applications";
   const isApplicationsHub = section === "applications" || ((section === "agents" || section === "ai-models") && Boolean(selectedId));
 
@@ -125,7 +152,7 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
   const capOptions = capabilityFilterOptions(catalog.data?.objects ?? []);
   const aiLabels = new Map(source.map((row) => [row.id, aiColumnLabel(row.object)]));
   const aiColumn = [...aiLabels.values()].some(Boolean);
-  const filtered = source.filter((row) => {
+  const searched = source.filter((row) => {
     const hay = `${row.name} ${row.vendor} ${row.ownerTeam} ${row.ownerPerson}`.toLowerCase();
     if (query && !hay.includes(query.toLowerCase())) return false;
     if (typeChip !== "All" && row.typeLabel !== typeChip) return false;
@@ -135,6 +162,10 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
     if (section === "applications" && !matchesCapabilityFilter(appCaps.get(row.id) ?? [], capFilter)) return false;
     return true;
   });
+  const heatmapOn = section === "applications" && view === "heatmap";
+  const filtered = heatmapOn
+    ? searched.filter((row) => matchesHeatFilter(row, appCaps.get(row.id) ?? [], heatFilter))
+    : searched;
 
   const missingTotal = source.reduce((sum, row) => sum + row.missingCount, 0);
   const trackedCost = filtered.reduce((sum, row) => sum + (row.annualCostNumber ?? 0), 0);
@@ -185,9 +216,10 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
   }, [section, selected, selectedId, catalog.isLoading, basePath, router]);
 
   return (
+    <AddScreenContext.Provider value={addScreen}>
     <div className="flex h-full min-h-0">
       <div className="min-w-0 flex-1">
-        {section !== "overview" && (showPaste || setupLatched) && (
+        {section !== "overview" && (showPaste || setupLatched) && !appAdd && (
           <div className="px-6 pt-5">
             <FirstRunAsk inline />
           </div>
@@ -240,10 +272,10 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
                 }}
               />
             )}
-            {section === "applications" && (
+            {section === "applications" && !hideList && (
               <ApplicationsTabs applicationsCount={source.length} active="applications" />
             )}
-            <div className="mb-4 flex items-center justify-between gap-3">
+            <div className={cn("mb-4 flex items-center justify-between gap-3", hideList && "hidden")}>
               <div>
                 <p className="text-[11px] font-semibold tracking-[0.14em] text-[#8b90a0]">
                 {section === "infrastructure" ? "WHERE THINGS RUN" : "WHAT THE BUSINESS RUNS"}
@@ -286,11 +318,21 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
                 )}
               </div>
             </div>
+            {section === "applications" && !hideList && !catalog.isLoading && (
+              <ApplicationsKpiStrip
+                rows={source}
+                caps={appCaps}
+                onReviewIncomplete={() => {
+                  setView("heatmap");
+                  setHeatFilter("incomplete");
+                }}
+              />
+            )}
             {anywhere && appAdd && section === "applications" && (
               <AppAddPanel origin="model" pulse={addPulse} onClose={() => setAppAdd(false)} onFullDetails={() => setCreating("application")} />
             )}
 
-            <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className={cn("mb-3 flex flex-wrap items-center gap-2", hideList && "hidden")}>
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -300,17 +342,25 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
               <Select value={lifecycle} onChange={setLifecycle} options={["Any lifecycle", "Planned", "Pilot", "Active", "Retiring", "End of life"]} />
               <Select value={criticality} onChange={setCriticality} options={["Any criticality", "Critical", "High", "Medium", "Low"]} />
               {section === "applications" && <Select value={capFilter} onChange={setCapFilter} options={capOptions} />}
-              <div className="ml-auto flex rounded-lg border border-[#e6e8ee] p-0.5">
-                <button type="button" onClick={() => setView("table")} className={cn("rounded-md px-2 py-1", view === "table" && "bg-[#f3f4f8]")} title="Table">
-                  <Table2 size={14} />
+              <div className="ml-auto flex rounded-lg border border-[#e6e8ee] p-0.5" data-testid="apps-view-switcher">
+                <button type="button" onClick={() => setView("table")} className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-[12px]", view === "table" && "bg-[#f3f4f8] font-semibold")} title="Table">
+                  <Table2 size={14} />{section === "applications" && "Table"}
                 </button>
-                <button type="button" onClick={() => setView("cards")} className={cn("rounded-md px-2 py-1", view === "cards" && "bg-[#f3f4f8]")} title="Cards">
-                  <LayoutGrid size={14} />
+                <button type="button" onClick={() => setView("cards")} className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-[12px]", view === "cards" && "bg-[#f3f4f8] font-semibold")} title="Cards">
+                  <LayoutGrid size={14} />{section === "applications" && "Cards"}
                 </button>
+                {section === "applications" && (
+                  <button type="button" onClick={() => setView("heatmap")} className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-[12px]", view === "heatmap" && "bg-[#f3f4f8] font-semibold")} title="Heatmap">
+                    <Grid3x3 size={14} />Heatmap
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="mb-3 flex flex-wrap gap-1.5">
+            {heatmapOn ? (
+              !hideList && <HeatmapFilterChips rows={searched} caps={appCaps} value={heatFilter} onChange={setHeatFilter} />
+            ) : (
+            <div className={cn("mb-3 flex flex-wrap gap-1.5", hideList && "hidden")}>
               {types.map((type) => (
                 <button
                   key={type}
@@ -326,15 +376,32 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
                 </button>
               ))}
             </div>
+            )}
 
-            {catalog.isLoading && <p className="text-[13px] text-[#8b90a0]">Loading…</p>}
-            {!catalog.isLoading && filtered.length === 0 && (
+            {!hideList && catalog.isLoading && <p className="text-[13px] text-[#8b90a0]">Loading…</p>}
+            {!hideList && !catalog.isLoading && filtered.length === 0 && (
               <p className="rounded-xl border border-dashed border-[#e6e8ee] px-4 py-10 text-center text-[13px] text-[#8b90a0]">
                 Nothing matches. Add one, or clear the filters.
               </p>
             )}
 
-            {view === "table" ? (
+            {hideList ? null : heatmapOn ? (
+              filtered.length > 0 && (
+                <ApplicationsHeatMap
+                  rows={filtered}
+                  caps={appCaps}
+                  canEdit={canEdit}
+                  selectedId={selected?.id}
+                  total={source.length}
+                  onOpen={open}
+                  onOpenField={(row, cell) =>
+                    cell.gap
+                      ? openAt(row, cell.gap)
+                      : openRecordField(modelItemPath(basePath, section, row.id, cell.focus ?? null), router.push)
+                  }
+                />
+              )
+            ) : view === "table" ? (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[920px] border-collapse text-left">
                   <thead>
@@ -430,10 +497,12 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
               </div>
             )}
 
+            {!hideList && !heatmapOn && (
             <p className="mt-3 text-[12px] text-[#8b90a0]">
               {filtered.length} of {source.length} shown · amber cells are blank. Click a cell to fill it in.
               {trackedCost > 0 && <> Tracked annual cost: {moneyLabel(trackedCost)}.</>}
             </p>
+            )}
           </div>
         )}
       </div>
@@ -473,6 +542,7 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
         />
       )}
     </div>
+    </AddScreenContext.Provider>
   );
 }
 
