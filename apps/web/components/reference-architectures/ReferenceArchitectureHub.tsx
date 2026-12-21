@@ -18,7 +18,9 @@ import {
   LayoutGrid,
   Loader2,
   Lock,
+  Pencil,
   Plus,
+  RefreshCw,
   Shield,
   Sparkles,
   Workflow,
@@ -88,6 +90,15 @@ export function ReferenceArchitectureHub() {
   const [prompt, setPrompt] = useState("");
   const [aiPreview, setAiPreview] = useState<SuggestedRefArchPattern | null>(null);
   const [aiWarning, setAiWarning] = useState<string | null>(null);
+  // Step 2 (AI draft preview open): the prompt card collapses to a summary strip.
+  const reviewingDraft = aiPreview !== null;
+  const focusPromptOnReturnRef = useRef(false);
+
+  const returnToPrompt = (focus: boolean) => {
+    focusPromptOnReturnRef.current = focus;
+    setAiPreview(null);
+    setAiWarning(null);
+  };
 
   // Sidebar "Draw with AI" opens the hub with ?draw=1: focus the prompt once it is known to be usable.
   const pathname = usePathname();
@@ -166,6 +177,14 @@ export function ReferenceArchitectureHub() {
     // Drop ?draw=1 so a later reload or back navigation doesn't refocus.
     router.replace(pathname, { scroll: false });
   }, [wantsDraw, drawStateKnown, freeCapReached, pathname, router]);
+  useEffect(() => {
+    if (reviewingDraft || !focusPromptOnReturnRef.current) return;
+    focusPromptOnReturnRef.current = false;
+    const el = drawInputRef.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [reviewingDraft]);
   const roadmaps = roadmapsData?.items ?? [];
   const validObjectIds = useMemo(
     () => new Set((allObjectsData?.items ?? []).map((o) => o.id)),
@@ -278,10 +297,12 @@ export function ReferenceArchitectureHub() {
             AI Blueprint Studio
           </span>
           <h1 className="mt-2.5 text-[28px] leading-9 font-semibold tracking-tight text-slate-900 text-center">
-            Draw a blueprint with AI
+            {reviewingDraft ? "Review your blueprint" : "Draw a blueprint with AI"}
           </h1>
           <p className="mt-1.5 text-[13.5px] leading-5 text-slate-500 text-center">
-            Describe your target architecture — BuboMap draws the layers, roles, and flows, ready to map to your real systems.
+            {reviewingDraft
+              ? "Check the AI draft below, then save it to open and map it to your real systems."
+              : "Describe your target architecture — BuboMap draws the layers, roles, and flows, ready to map to your real systems."}
           </p>
 
           {/* Free-plan cap: standout upgrade callout */}
@@ -311,7 +332,35 @@ export function ReferenceArchitectureHub() {
             </div>
           )}
 
+          {/* Step 2: compact prompt summary strip */}
+          {reviewingDraft && (
+            <div
+              data-testid="ai-prompt-summary"
+              className="mt-5 w-full flex items-start gap-3 rounded-xl border border-slate-200 bg-white/80 px-3.5 py-2.5"
+            >
+              <Sparkles className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-baseline gap-x-2.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 shrink-0">
+                  Prompt
+                </span>
+                <p className="text-sm leading-5 text-slate-700 line-clamp-2 break-words" title={prompt}>
+                  {prompt}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="ai-edit-prompt"
+                onClick={() => returnToPrompt(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-700 transition-colors shrink-0"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit prompt
+              </button>
+            </div>
+          )}
+
           {/* Elevated AI prompt card */}
+          {!reviewingDraft && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -382,6 +431,7 @@ export function ReferenceArchitectureHub() {
               </button>
             </div>
           </form>
+          )}
 
           {aiWarning && (
             <div className="mt-3 w-full flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
@@ -410,39 +460,11 @@ export function ReferenceArchitectureHub() {
                     <Sparkles className="w-3.5 h-3.5" />
                     AI draft preview
                   </div>
-                  <h3 className="text-base font-semibold text-slate-900 mt-0.5">
+                  <h3 className="text-lg font-semibold text-slate-900 mt-0.5">
                     {aiPreview.name}
                   </h3>
                   {aiPreview.summary && (
                     <p className="text-xs text-slate-600 mt-0.5">{aiPreview.summary}</p>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAiPreview(null)}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDrawSubmit()}
-                    disabled={aiDrawMutation.isPending}
-                    className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-medium text-indigo-700 hover:bg-indigo-50"
-                  >
-                    Try again
-                  </button>
-                  {canCreate && (
-                    <button
-                      type="button"
-                      onClick={handleSaveAiPreview}
-                      disabled={createPatternMutation.isPending}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      Save &amp; open blueprint
-                    </button>
                   )}
                 </div>
               </div>
@@ -478,15 +500,59 @@ export function ReferenceArchitectureHub() {
                   </div>
                 ))}
               </div>
-              {aiPreview.flows.length > 0 && (
-                <div className="text-[11px] text-slate-500">
-                  {aiPreview.flows.length} auto-routed flows included
+              {/* Bottom action bar: Save & open blueprint is the single primary action */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-indigo-100">
+                <button
+                  type="button"
+                  data-testid="ai-preview-cancel"
+                  onClick={() => returnToPrompt(false)}
+                  className="px-3 py-2 -ml-3 rounded-lg text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-white/70 transition-colors"
+                >
+                  Cancel
+                </button>
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  {aiPreview.flows.length > 0 && (
+                    <span className="hidden sm:inline text-[11px] text-slate-500 mr-1">
+                      {aiPreview.flows.length} auto-routed flows included
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="ai-preview-try-again"
+                    onClick={() => handleDrawSubmit()}
+                    disabled={aiDrawMutation.isPending}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 bg-white text-sm font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-60 transition-colors"
+                  >
+                    {aiDrawMutation.isPending ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    {aiDrawMutation.isPending ? "Redrawing…" : "Try again"}
+                  </button>
+                  {canCreate && (
+                    <button
+                      type="button"
+                      data-testid="ai-preview-save"
+                      onClick={handleSaveAiPreview}
+                      disabled={createPatternMutation.isPending || aiDrawMutation.isPending}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#5b4ce6] text-white text-sm font-semibold hover:bg-[#4c3ed4] disabled:opacity-60 transition-colors shadow-sm"
+                    >
+                      {createPatternMutation.isPending ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Check className="w-4 h-4" />
+                      )}
+                      Save &amp; open blueprint
+                    </button>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
           )}
 
           {/* Try chips */}
+          {!reviewingDraft && (
           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 text-xs">
             <span className="text-slate-400 font-medium mr-0.5">Try:</span>
             {QUICK_CHIPS.map((chip) => (
@@ -503,8 +569,10 @@ export function ReferenceArchitectureHub() {
               </button>
             ))}
           </div>
+          )}
 
           {/* Starter templates */}
+          {!reviewingDraft && (
           <div className="mt-5 flex flex-col items-center w-full">
             <div className="flex items-center gap-3 text-xs font-medium text-slate-400">
               <span className="w-14 h-px bg-slate-200" aria-hidden="true" />
@@ -534,10 +602,11 @@ export function ReferenceArchitectureHub() {
               ))}
             </div>
           </div>
+          )}
         </section>
 
         {/* Your blueprints */}
-        {patterns.length > 0 && (
+        {!reviewingDraft && patterns.length > 0 && (
           <section className="w-full max-w-[960px] mt-7 pt-4 border-t border-gray-200/80 space-y-3" data-testid="your-blueprints">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900">
@@ -647,7 +716,7 @@ export function ReferenceArchitectureHub() {
         )}
 
         {/* ARB Alignment Callout */}
-        {unalignedRoadmaps.length > 0 && (
+        {!reviewingDraft && unalignedRoadmaps.length > 0 && (
           <div
             data-testid="arb-alignment-callout"
             className="mt-6 w-full max-w-[960px] rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 space-y-3"
