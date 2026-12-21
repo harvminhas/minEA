@@ -302,7 +302,8 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         <CapabilityStructureEditor objects={objects} onBack={() => setMode("none")} structure={structure} />
       )}
 
-      {hasMap && !focused && (
+      {/* Map view: the KPI strip inside the heat map carries "Executive view ↗"; the breadcrumb only shows for a domain focus. */}
+      {hasMap && !focused && (view === "list" || focusDomainName) && (
         <div className="mb-3 flex items-center gap-2 text-[13px] text-[#6b7289]" data-testid="capability-map-breadcrumb">
           {focusDomainName ? (
             <>
@@ -315,13 +316,15 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
           ) : (
             <strong className="font-semibold text-[#1c2230]">All domains</strong>
           )}
-          <Link
-            href={executiveMapHref(basePath, { domain: focusDomainId })}
-            data-testid="capabilities-executive-view"
-            className="ml-auto text-[12.5px] text-[#6b7289] hover:text-[#4a43c9]"
-          >
-            Executive view ↗
-          </Link>
+          {view === "list" ? (
+            <Link
+              href={executiveMapHref(basePath, { domain: focusDomainId })}
+              data-testid="capabilities-executive-view"
+              className="ml-auto text-[12.5px] text-[#6b7289] hover:text-[#4a43c9]"
+            >
+              Executive view ↗
+            </Link>
+          ) : null}
         </div>
       )}
 
@@ -336,6 +339,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
             onOpenDomainPage={openDomainPage}
             focusDomainId={focusDomainId}
             structure={structure}
+            executiveHref={executiveMapHref(basePath, { domain: focusDomainId })}
           />
         </div>
       )}
