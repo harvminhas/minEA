@@ -373,15 +373,20 @@ function DomainBand({
       data-testid={"heat-domain-" + domain.id}
       className="group/domain grid grid-cols-1 overflow-hidden rounded-[14px] border border-[#e2e8f0] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)] md:grid-cols-[188px_1fr]"
     >
-      <div className="group flex flex-col bg-[#0f172a] px-3.5 py-3.5 text-white md:min-h-[120px]">
+      <div className={cn(
+          "group relative flex flex-col border-b border-stone-200 bg-[#fafaf9] py-3.5 pl-[19px] pr-3.5 text-[#1c1917] md:min-h-[120px] md:border-b-0 md:border-r",
+          // Option 3: 5px owl-amber left accent stripe (muted stone for the ungrouped band).
+          "before:absolute before:inset-y-0 before:left-0 before:w-[5px] before:content-['']",
+          real ? "before:bg-[linear-gradient(180deg,#b45309_0%,#d97706_100%)]" : "before:bg-[#a8a29e]",
+        )}>
         <div className="flex items-start justify-between gap-1">
-          <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-[#94a3b8]">{real ? "Domain" : "Ungrouped"}</span>
+          <span className={cn("text-[9.5px] font-semibold uppercase tracking-[0.14em]", real ? "text-[#b45309]" : "text-[#78716c]")}>{real ? "Domain" : "Ungrouped"}</span>
           {structure && real ? (
             <StructureKebab
               testId={"structure-menu-domain-" + domain.id}
               ariaLabel={"Actions for " + domain.name}
               className="-mr-1.5 -mt-1.5"
-              buttonClassName="text-[#94a3b8] hover:bg-white/10 hover:text-white hover:shadow-none"
+              buttonClassName="text-stone-400 hover:bg-stone-200/60 hover:text-stone-700 hover:shadow-none"
               items={[
                 { label: "Rename", icon: <Pencil size={14} />, hidden: !structure.canEdit, onClick: () => structure.setRenamingId(domain.id) },
                 { label: "Add capability", icon: <Plus size={14} />, hidden: !structure.canCreate, onClick: () => structure.addCapability(domain.id) },
@@ -405,18 +410,18 @@ function DomainBand({
           <button
             type="button"
             data-testid={"heat-domain-name-" + domain.id}
-            className="mt-1 text-left text-[14px] font-bold leading-[1.25] tracking-[-0.005em] text-white hover:underline disabled:no-underline disabled:cursor-default"
+            className="mt-1 text-left text-[14px] font-bold leading-[1.25] tracking-[-0.005em] text-[#1c1917] hover:text-[#b45309] hover:underline disabled:no-underline disabled:cursor-default disabled:hover:text-[#1c1917]"
             disabled={!real}
             onClick={() => real && (onOpenDomainPage ?? onOpenDomain)?.(domain.id)}
           >
             {domain.name}
           </button>
         )}
-        <div className="mt-[5px] text-[11px] leading-[1.45] text-[#94a3b8]">
+        <div className="mt-[5px] text-[11px] leading-[1.45] text-[#78716c]">
           <button
             type="button"
             data-testid={"heat-domain-count-" + domain.id}
-            className="block text-left hover:text-white disabled:cursor-default disabled:hover:text-[#94a3b8]"
+            className="block text-left hover:text-[#1c1917] disabled:cursor-default disabled:hover:text-[#78716c]"
             disabled={!real}
             onClick={() => real && onOpenDomain?.(domain.id)}
           >
@@ -428,10 +433,10 @@ function DomainBand({
         <div className="mt-auto flex items-end justify-between gap-2 pt-2.5 md:block">
           <div>
             <div className="flex items-baseline">
-              <b className="text-[22px] font-bold leading-none tracking-[-0.02em]" data-testid={"heat-domain-metric-" + domain.id}>{bigValue}</b>
-              <span className="ml-1 text-[10.5px] text-[#cbd5e1]">{bigLabel}</span>
+              <b className="text-[22px] font-bold leading-none tracking-[-0.02em] text-[#0f172a]" data-testid={"heat-domain-metric-" + domain.id}>{bigValue}</b>
+              <span className="ml-1 text-[10.5px] text-[#78716c]">{bigLabel}</span>
             </div>
-            <div className="mt-1.5 h-[5px] w-full min-w-[80px] overflow-hidden rounded-[3px] bg-white/[0.14]">
+            <div className="mt-1.5 h-[5px] w-full min-w-[80px] overflow-hidden rounded-[3px] bg-[#e7e5e4]">
               <span className="block h-full rounded-[3px]" style={{ width: Math.max(0, Math.min(100, barPct)) + "%", background: barColor }} />
             </div>
           </div>
@@ -439,7 +444,7 @@ function DomainBand({
             <button
               type="button"
               data-testid={"heat-add-capability-" + domain.id}
-              className="mt-2.5 inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#cbd5e1] ring-1 ring-inset ring-white/15 hover:bg-white/10 hover:text-white"
+              className="mt-2.5 inline-flex items-center rounded-full border border-stone-300 bg-white px-[9px] py-0.5 text-[10.5px] font-semibold leading-[16px] text-stone-700 shadow-[0_1px_1px_rgba(28,25,23,0.04)] hover:border-stone-400 hover:bg-stone-50"
               onClick={(event) => {
                 event.stopPropagation();
                 structure.addCapability(domain.id);
