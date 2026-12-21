@@ -12,7 +12,11 @@ import {
 import { REF_ARCH_TEMPLATES } from "./templates.ts";
 import { buildPatternExportSvg, PLANNED_CUE_TEXT } from "./export-png.ts";
 import { inferSlotCreateType, QUICK_CREATE_SLOT_TYPES } from "./slot-create.ts";
-import { FREE_MAX_REFERENCE_ARCHITECTURES, isFreeRefArchCapReached } from "./plan-cap.ts";
+import {
+  FREE_MAX_REFERENCE_ARCHITECTURES,
+  freeRefArchCapDescription,
+  isFreeRefArchCapReached,
+} from "./plan-cap.ts";
 
 function fakeRoadmap(id: string, name: string, cost?: number, category?: string): MinEAObject {
   return {
@@ -664,4 +668,16 @@ test("isFreeRefArchCapReached only blocks Free once 1 reference architecture exi
   assert.equal(isFreeRefArchCapReached(null, 1), true);
   assert.equal(isFreeRefArchCapReached(undefined, 0), false);
   assert.equal(isFreeRefArchCapReached(undefined, 1), true);
+});
+
+test("freeRefArchCapDescription pluralizes existing blueprints", () => {
+  assert.equal(
+    freeRefArchCapDescription(1),
+    "Open or delete your existing blueprint to draw another, or upgrade for unlimited blueprints."
+  );
+  assert.equal(
+    freeRefArchCapDescription(2),
+    "Open or delete existing blueprints to draw another, or upgrade for unlimited blueprints."
+  );
+  assert.equal(freeRefArchCapDescription(5), freeRefArchCapDescription(2));
 });

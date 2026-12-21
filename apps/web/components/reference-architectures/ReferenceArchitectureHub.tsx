@@ -12,9 +12,12 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Command,
+  CornerDownLeft,
   Database,
   LayoutGrid,
   Loader2,
+  Lock,
   Plus,
   Shield,
   Sparkles,
@@ -28,8 +31,8 @@ import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { objectsApi, orgsApi, referenceArchitecturesApi, relationshipsApi } from "@/lib/api-client";
 import {
-  FREE_REF_ARCH_CAP_NOTICE,
   FREE_REF_ARCH_CAP_TOOLTIP,
+  freeRefArchCapDescription,
   isFreeRefArchCapReached,
 } from "@/lib/reference-architectures/plan-cap";
 import {
@@ -50,6 +53,14 @@ const QUICK_CHIPS = [
   "Zero-trust identity",
   "Modern data platform",
 ] as const;
+
+const TEMPLATE_PILL_LABELS: Record<string, string> = {
+  "event-driven-integration": "Event-driven",
+  "enterprise-ai-platform": "Enterprise AI",
+  "zero-trust-identity": "Zero-trust",
+  "modern-data-platform": "Modern data",
+  "blank-pattern": "Blank blueprint",
+};
 
 function TemplateIcon({ icon, className }: { icon: RefArchTemplate["icon"]; className?: string }) {
   switch (icon) {
@@ -81,7 +92,14 @@ export function ReferenceArchitectureHub() {
   // Sidebar "Draw with AI" opens the hub with ?draw=1: focus the prompt once it is known to be usable.
   const pathname = usePathname();
   const wantsDraw = useSearchParams()?.get("draw") === "1";
-  const drawInputRef = useRef<HTMLInputElement>(null);
+  const drawInputRef = useRef<HTMLTextAreaElement>(null);
+  // Show ⌘ on Apple keyboards, Ctrl elsewhere (decided after mount to keep SSR markup stable).
+  const [isApple, setIsApple] = useState(true);
+  useEffect(() => {
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    const platform = nav.userAgentData?.platform || nav.platform || nav.userAgent;
+    setIsApple(/mac|iphone|ipad|ipod/i.test(platform));
+  }, []);
   const [showUnalignedDrawer, setShowUnalignedDrawer] = useState(false);
 
   const patternsQueryKey = ["objects", orgSlug, workspaceSlug, "reference_architecture"] as const;
@@ -252,116 +270,121 @@ export function ReferenceArchitectureHub() {
 
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-[#f8f9fb]">
-      <div className="max-w-[1220px] w-full mx-auto px-4 sm:px-8 py-6 space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Blueprints
-            </h1>
-            <p className="text-sm text-slate-500 mt-0.5">
-              Define what good looks like for each part of your architecture.
-            </p>
-          </div>
-          {canCreate && (
-            <button
-              type="button"
-              data-testid="new-pattern-btn"
-              disabled={createPatternMutation.isPending || freeCapReached}
-              title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
-              onClick={() => handleStartTemplate(REF_ARCH_TEMPLATES[4]!)}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-60 transition-colors shadow-sm shrink-0"
-            >
-              {createPatternMutation.isPending ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Plus className="w-4 h-4" />
-              )}
-              New blueprint
-            </button>
-          )}
-        </div>
+      <div className="max-w-[1024px] w-full mx-auto px-4 sm:px-8 pt-7 pb-10 flex flex-col items-center">
+        {/* Draw with AI hero studio */}
+        <section className="w-full max-w-[760px] flex flex-col items-center" data-testid="draw-with-ai-hero">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-600 text-[11.5px] font-semibold tracking-wide">
+            <Sparkles className="w-3.5 h-3.5" />
+            AI Blueprint Studio
+          </span>
+          <h1 className="mt-2.5 text-[28px] leading-9 font-semibold tracking-tight text-slate-900 text-center">
+            Draw a blueprint with AI
+          </h1>
+          <p className="mt-1.5 text-[13.5px] leading-5 text-slate-500 text-center">
+            Describe your target architecture — BuboMap draws the layers, roles, and flows, ready to map to your real systems.
+          </p>
 
-        {freeCapReached && (
-          <div
-            data-testid="free-ref-arch-cap-notice"
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900"
-          >
-            <div className="flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <span>{FREE_REF_ARCH_CAP_NOTICE}</span>
+          {/* Free-plan cap: standout upgrade callout */}
+          {freeCapReached && (
+            <div
+              data-testid="free-ref-arch-cap-notice"
+              role="status"
+              className="mt-5 w-full flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 rounded-xl border border-amber-300 bg-gradient-to-r from-amber-50 via-amber-50/90 to-indigo-50/70 shadow-sm px-4 py-3.5"
+            >
+              <div className="flex items-start gap-3 flex-1 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-amber-100 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900">Free plan includes 1 blueprint</div>
+                  <p className="text-xs text-slate-600 mt-0.5">{freeRefArchCapDescription(patterns.length)}</p>
+                </div>
+              </div>
+              <Link
+                href={"/orgs/" + orgSlug + "/settings?tab=billing"}
+                data-testid="free-ref-arch-upgrade"
+                className="inline-flex items-center justify-center gap-1.5 bg-[#5b4ce6] hover:bg-[#4c3ed4] text-white text-sm font-semibold px-4 py-2 rounded-lg shadow-sm whitespace-nowrap transition-colors shrink-0 self-start sm:self-auto"
+              >
+                Upgrade
+                <ArrowRight className="w-4 h-4" />
+              </Link>
             </div>
-            <Link
-              href={`/orgs/${orgSlug}/settings?tab=billing`}
-              className="font-semibold text-indigo-700 hover:text-indigo-900 underline-offset-2 hover:underline shrink-0"
-            >
-              Plan &amp; billing
-            </Link>
-          </div>
-        )}
+          )}
 
-        {/* AI Draw Bar */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-5 space-y-3">
+          {/* Elevated AI prompt card */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleDrawSubmit();
             }}
-            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+            className={cn(
+              "w-full rounded-2xl bg-white border border-indigo-200/80 px-4 pt-4 pb-3 transition-shadow",
+              freeCapReached
+                ? "mt-5 bg-slate-50/60"
+                : "shadow-[0_0_0_4px_rgba(99,102,241,0.07),0_8px_24px_-8px_rgba(79,70,229,0.16),0_2px_6px_rgba(15,23,42,0.04)] focus-within:border-indigo-400 focus-within:shadow-[0_0_0_4px_rgba(99,102,241,0.14),0_8px_24px_-8px_rgba(79,70,229,0.2),0_2px_6px_rgba(15,23,42,0.04)]",
+              freeCapReached ? "" : "mt-5"
+            )}
           >
-            <div className="flex-1 flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-slate-200 focus-within:border-indigo-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100 transition-all">
-              <Sparkles className="w-4 h-4 text-indigo-500 shrink-0" />
-              <input
+            <div className="flex gap-2.5 px-1">
+              <Sparkles className="w-4 h-4 text-indigo-500 shrink-0 mt-1" />
+              <textarea
                 ref={drawInputRef}
-                type="text"
+                rows={3}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    handleDrawSubmit();
+                  }
+                }}
                 data-testid="ai-draw-input"
                 disabled={freeCapReached}
-                placeholder="Describe the architecture you want to draw — e.g. 'Event-driven integration with API gateway, Kafka, and Snowflake'"
-                className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                aria-label="Describe the architecture you want to draw"
+                placeholder="e.g. Enterprise AI harness with identity & guardrails, orchestration gateway, model router, vector store, and observability..."
+                className="w-full min-h-[92px] resize-none bg-transparent text-[14.5px] leading-[23px] text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed"
               />
             </div>
-            <button
-              type="submit"
-              data-testid="ai-draw-submit"
-              disabled={!prompt.trim() || aiDrawMutation.isPending || freeCapReached}
-              title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50 transition-colors shrink-0"
-            >
-              {aiDrawMutation.isPending ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Drawing…
-                </>
-              ) : (
-                <>
-                  Draw blueprint
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
+            <div className="mt-2.5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 pl-1 text-xs text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  Press
+                  <kbd className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500 font-sans">
+                    {isApple ? <Command className="w-3 h-3" aria-label="Command" /> : "Ctrl"}
+                  </kbd>
+                  <kbd className="inline-flex items-center px-1.5 py-0.5 rounded-[5px] border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500 font-sans">
+                    <CornerDownLeft className="w-3 h-3" aria-label="Enter" />
+                  </kbd>
+                  to draw
+                </span>
+                <span className="text-slate-300">·</span>
+                <span>Creates layers, roles &amp; data flows</span>
+              </div>
+              <button
+                type="submit"
+                data-testid="ai-draw-submit"
+                disabled={!prompt.trim() || aiDrawMutation.isPending || freeCapReached}
+                title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#5b4ce6] text-white text-sm font-medium hover:bg-[#4c3ed4] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm shrink-0"
+              >
+                {aiDrawMutation.isPending ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Drawing…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    Draw blueprint
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </div>
           </form>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-slate-400 font-medium">Try:</span>
-            {QUICK_CHIPS.map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => handleDrawSubmit(chip)}
-                disabled={aiDrawMutation.isPending || freeCapReached}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-200 disabled:hover:text-slate-700 disabled:hover:bg-white border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50/40 transition-colors"
-              >
-                <Sparkles className="w-3 h-3 text-indigo-400" />
-                {chip}
-              </button>
-            ))}
-          </div>
-
           {aiWarning && (
-            <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
+            <div className="mt-3 w-full flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>{aiWarning}</span>
@@ -379,7 +402,7 @@ export function ReferenceArchitectureHub() {
           {aiPreview && (
             <div
               data-testid="ai-draw-preview"
-              className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-3"
+              className="mt-3 w-full rounded-xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-3"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -462,150 +485,172 @@ export function ReferenceArchitectureHub() {
               )}
             </div>
           )}
-        </div>
 
-        {/* Your blueprints */}
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Your blueprints{" "}
-              <span className="text-slate-400 font-normal">· {patterns.length}</span>
-            </h2>
-            {patterns.length > 0 && (
-              <div className="text-xs text-slate-500">
-                {patterns.length} {patterns.length === 1 ? "blueprint" : "blueprints"}
-              </div>
-            )}
+          {/* Try chips */}
+          <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 text-xs">
+            <span className="text-slate-400 font-medium mr-0.5">Try:</span>
+            {QUICK_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => handleDrawSubmit(chip)}
+                disabled={aiDrawMutation.isPending || freeCapReached}
+                title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-white text-slate-700 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-200 disabled:hover:text-slate-700 disabled:hover:bg-white"
+              >
+                <Sparkles className="w-3 h-3 text-indigo-400" />
+                {chip}
+              </button>
+            ))}
           </div>
 
-          {patternsLoading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {[0, 1].map((i) => (
-                <div
-                  key={i}
-                  className="h-52 rounded-2xl border border-slate-200 bg-white animate-pulse"
-                />
+          {/* Starter templates */}
+          <div className="mt-5 flex flex-col items-center w-full">
+            <div className="flex items-center gap-3 text-xs font-medium text-slate-400">
+              <span className="w-14 h-px bg-slate-200" aria-hidden="true" />
+              Or start from a template
+              <span className="w-14 h-px bg-slate-200" aria-hidden="true" />
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2.5">
+              {REF_ARCH_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  data-testid={"starter-template-" + tpl.id}
+                  disabled={!canCreate || createPatternMutation.isPending || freeCapReached}
+                  title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : tpl.name}
+                  onClick={() => handleStartTemplate(tpl)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-slate-200 bg-white text-[12.5px] font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:border-slate-200 disabled:hover:text-slate-600 disabled:hover:bg-white"
+                >
+                  {createPatternMutation.isPending ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />
+                  ) : tpl.id === "blank-pattern" ? (
+                    <Plus className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <TemplateIcon icon={tpl.icon} className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  {TEMPLATE_PILL_LABELS[tpl.id] ?? tpl.name}
+                </button>
               ))}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {patternCards.map(({ obj, spec, stats, alignedRoadmaps }) => {
-                const isComplete = stats.totalRoles > 0 && stats.gapRoles === 0;
-                return (
-                  <Link
-                    key={obj.id}
-                    href={`${basePath}/strategy/reference-architectures/${obj.id}`}
-                    data-testid={`pattern-card-${obj.id}`}
-                    className="group flex flex-col justify-between bg-white rounded-2xl border border-slate-200/90 hover:border-indigo-300 hover:shadow-md transition-all p-5"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
-                            <Blocks className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <h3 className="text-base font-semibold text-slate-900 group-hover:text-indigo-700 truncate">
-                              {obj.name}
-                            </h3>
-                            {spec.summary && (
-                              <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
-                                {spec.summary}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                        {isComplete ? (
-                          <span className="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Complete
-                          </span>
-                        ) : null}
-                      </div>
+          </div>
+        </section>
 
-                      {/* Mini horizontal layer-strip preview */}
-                      <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-3 space-y-1.5">
-                        {spec.layers.slice(0, 5).map((layer) => (
-                          <div key={layer.id} className="flex items-center gap-2.5">
-                            <span className="w-28 text-[11px] text-slate-500 truncate shrink-0">
-                              {layer.name}
-                            </span>
-                            <div className="flex-1 flex items-center gap-1.5">
-                              {layer.roles.map((role) => {
-                                const filled =
-                                  validObjectIds.size > 0
-                                    ? role.object_ids.some((id) => validObjectIds.has(id))
-                                    : role.object_ids.length > 0;
-                                return (
-                                  <div
-                                    key={role.id}
-                                    title={`${role.name} (${filled ? "Slotted" : "No system slotted"})`}
-                                    className={cn(
-                                      "h-2.5 flex-1 rounded-sm",
-                                      filled
-                                        ? isComplete
-                                          ? "bg-emerald-300"
-                                          : "bg-indigo-300/90"
-                                        : "bg-white border border-dashed border-slate-300"
-                                    )}
-                                  />
-                                );
-                              })}
+        {/* Your blueprints */}
+        {patterns.length > 0 && (
+          <section className="w-full max-w-[960px] mt-7 pt-4 border-t border-gray-200/80 space-y-3" data-testid="your-blueprints">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Your blueprints{" "}
+                <span className="text-slate-400 font-normal">· {patterns.length}</span>
+              </h2>
+            </div>
+            {patternsLoading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {[0, 1].map((i) => (
+                  <div
+                    key={i}
+                    className="h-52 rounded-2xl border border-slate-200 bg-white animate-pulse"
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {patternCards.map(({ obj, spec, stats, alignedRoadmaps }) => {
+                  const isComplete = stats.totalRoles > 0 && stats.gapRoles === 0;
+                  return (
+                    <Link
+                      key={obj.id}
+                      href={`${basePath}/strategy/reference-architectures/${obj.id}`}
+                      data-testid={`pattern-card-${obj.id}`}
+                      className="group flex flex-col justify-between bg-white rounded-2xl border border-slate-200/90 hover:border-indigo-300 hover:shadow-md transition-all p-5"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5">
+                              <Blocks className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <h3 className="text-base font-semibold text-slate-900 group-hover:text-indigo-700 truncate">
+                                {obj.name}
+                              </h3>
+                              {spec.summary && (
+                                <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
+                                  {spec.summary}
+                                </p>
+                              )}
                             </div>
                           </div>
-                        ))}
-                      </div>
-                    </div>
+                          {isComplete ? (
+                            <span className="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Complete
+                            </span>
+                          ) : null}
+                        </div>
 
-                    {/* Footer stats */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3.5 mt-3 border-t border-slate-100 text-xs">
-                      <div className="flex flex-wrap items-center gap-2.5 text-slate-600">
-                        <span className="font-semibold text-slate-800">
-                          {stats.filledRoles} of {stats.totalRoles} roles filled
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-slate-500">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                          {alignedRoadmaps.length} roadmap {alignedRoadmaps.length === 1 ? "item" : "items"}
+                        {/* Mini horizontal layer-strip preview */}
+                        <div className="rounded-xl bg-slate-50/90 border border-slate-100 p-3 space-y-1.5">
+                          {spec.layers.slice(0, 5).map((layer) => (
+                            <div key={layer.id} className="flex items-center gap-2.5">
+                              <span className="w-28 text-[11px] text-slate-500 truncate shrink-0">
+                                {layer.name}
+                              </span>
+                              <div className="flex-1 flex items-center gap-1.5">
+                                {layer.roles.map((role) => {
+                                  const filled =
+                                    validObjectIds.size > 0
+                                      ? role.object_ids.some((id) => validObjectIds.has(id))
+                                      : role.object_ids.length > 0;
+                                  return (
+                                    <div
+                                      key={role.id}
+                                      title={`${role.name} (${filled ? "Slotted" : "No system slotted"})`}
+                                      className={cn(
+                                        "h-2.5 flex-1 rounded-sm",
+                                        filled
+                                          ? isComplete
+                                            ? "bg-emerald-300"
+                                            : "bg-indigo-300/90"
+                                          : "bg-white border border-dashed border-slate-300"
+                                      )}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Footer stats */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-3.5 mt-3 border-t border-slate-100 text-xs">
+                        <div className="flex flex-wrap items-center gap-2.5 text-slate-600">
+                          <span className="font-semibold text-slate-800">
+                            {stats.filledRoles} of {stats.totalRoles} roles filled
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-slate-500">
+                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                            {alignedRoadmaps.length} roadmap {alignedRoadmaps.length === 1 ? "item" : "items"}
+                          </span>
+                        </div>
+                        <span className="inline-flex items-center gap-1 font-semibold text-indigo-600 group-hover:translate-x-0.5 transition-transform">
+                          Open <ArrowRight className="w-3.5 h-3.5" />
                         </span>
                       </div>
-                      <span className="inline-flex items-center gap-1 font-semibold text-indigo-600 group-hover:translate-x-0.5 transition-transform">
-                        Open <ArrowRight className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
-                  </Link>
-                );
-              })}
-
-              {/* Dashed add tile */}
-              {canCreate && (
-                <button
-                  type="button"
-                  onClick={() => handleStartTemplate(REF_ARCH_TEMPLATES[4]!)}
-                  disabled={createPatternMutation.isPending || freeCapReached}
-                  title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
-                  className="flex items-center gap-4 rounded-2xl border-2 border-dashed disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:border-slate-200 disabled:hover:bg-white/60 border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/20 bg-white/60 p-6 text-left transition-all min-h-[140px]"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                    <Plus className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="text-sm font-semibold text-indigo-700">
-                      Add another blueprint
-                    </div>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Describe it above and AI draws the layers and roles, or start from a template below.
-                    </p>
-                  </div>
-                </button>
-              )}
+                    </Link>
+                  );
+                })}
             </div>
           )}
-        </section>
+          </section>
+        )}
 
         {/* ARB Alignment Callout */}
         {unalignedRoadmaps.length > 0 && (
           <div
             data-testid="arb-alignment-callout"
-            className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 space-y-3"
+            className="mt-6 w-full max-w-[960px] rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 space-y-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 min-w-0">
@@ -669,39 +714,6 @@ export function ReferenceArchitectureHub() {
             )}
           </div>
         )}
-
-        {/* Starter templates */}
-        <section className="space-y-3 pb-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">Starter templates</h2>
-            <span className="text-xs text-slate-500">
-              Default layers and roles — add or rename layers after you start
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            {REF_ARCH_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                data-testid={`starter-template-${tpl.id}`}
-                disabled={!canCreate || createPatternMutation.isPending || freeCapReached}
-                title={freeCapReached ? FREE_REF_ARCH_CAP_TOOLTIP : undefined}
-                onClick={() => handleStartTemplate(tpl)}
-                className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white hover:border-indigo-300 hover:shadow-xs p-3.5 text-left transition-all disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:border-slate-200 disabled:hover:shadow-none"
-              >
-                <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                  <TemplateIcon icon={tpl.icon} className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-900 truncate">
-                    {tpl.name}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">{tpl.badge}</div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
       </div>
     </div>
   );
