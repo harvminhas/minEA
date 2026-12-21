@@ -22,6 +22,12 @@ import type { ChainItem } from "@/lib/views/opening";
 export const DERIVED_PREFIX = "provider:";
 export const DESKTOP_HOST_ID = `${DERIVED_PREFIX}people-computers`;
 export const UNKNOWN_PROVIDER = "Cloud provider not known";
+
+/**
+ * A placeholder, not a system: "Cloud provider not known" (a SaaS app with no vendor) or "Other"
+ * (a tenant with no real provider). Impact Analysis never offers these as something that can go down.
+ */
+export const isUnknownProviderPlaceholder = (name: string) => name === UNKNOWN_PROVIDER || name === providerLabel("other");
 const CLOUD = new Set(["saas", "cloud", "paas"]);
 
 export type ProviderApp = { id: string; name: string; vendor?: string; properties?: Record<string, unknown> | null };
@@ -111,13 +117,15 @@ export function derivedHosting(
     nodes.push({ id, name, typeLabel });
   };
   for (const group of groups) {
+    // Placeholders stay in the Hosting report (providerGroups) but are not Impact items.
+    if (!group.desktop && isUnknownProviderPlaceholder(group.name)) continue;
     add(group.id, group.name, group.desktop ? "desktop" : "provider", group.desktop ? "Installed desktop software" : "Cloud provider");
     for (const app of group.apps) out.push({ type: "runs_on", fromId: app.id, toId: group.id });
   }
   const custom = extra.custom ?? [];
   for (const tenant of (extra.tenants ?? []).filter((object) => object.type === "cloud_service")) {
     const provider = tenantProvider(tenant.properties, tenant.name);
-    if (provider === "other" && tenant.properties?.cloud_provider !== "other") continue;
+    if (provider === "other") continue; // no real provider: a placeholder, not an Impact item
     add(fixedProviderId(provider), providerLabel(provider), "provider", "Cloud provider");
     out.push({ type: "runs_on", fromId: tenant.id, toId: fixedProviderId(provider) });
   }

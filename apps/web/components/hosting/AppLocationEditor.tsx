@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import type { MinEAObject, Relationship } from "@minea/types";
 import { objectsApi, relationshipsApi } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
@@ -58,6 +59,8 @@ export function AppLocationEditor({ app, compact = false }: { app: MinEAObject; 
   const [optimistic, setOptimistic] = useState<Shown | null>(null);
   const [saved, setSaved] = useState(false);
   const [picking, setPicking] = useState(false);
+  // In-app confirm before a change drops several server links (was window.confirm).
+  const [confirmLinks, setConfirmLinks] = useState<{ next: Shown; plan: ReturnType<typeof planLocationChange> & { newServerName?: string }; names: string } | null>(null);
 
   useEffect(() => {
     if (!saved) return;
@@ -99,11 +102,12 @@ export function AppLocationEditor({ app, compact = false }: { app: MinEAObject; 
     void queryClient.invalidateQueries({ queryKey: ["workspace-setup", orgSlug, workspaceSlug] });
   };
 
-  const apply = async (next: Shown, plan: ReturnType<typeof planLocationChange> & { newServerName?: string }) => {
+  const apply = async (next: Shown, plan: ReturnType<typeof planLocationChange> & { newServerName?: string }, confirmed = false) => {
     if (!orgSlug || !workspaceSlug) return;
-    if (plan.needsConfirm) {
+    if (plan.needsConfirm && !confirmed) {
       const names = serverLinks.map((link) => servers.find((server) => server.id === link.serverId)?.name ?? "a server").join(", ");
-      if (!window.confirm(`${app.name} runs on ${names}. Remove these links?`)) return;
+      setConfirmLinks({ next, plan, names });
+      return;
     }
     setOptimistic(next);
     setBusy(true);
@@ -270,6 +274,19 @@ export function AppLocationEditor({ app, compact = false }: { app: MinEAObject; 
           <button type="button" data-testid="cloud-save" disabled={busy || (shown.choice === "own_cloud" && !detail.tenantId && !detail.tenantName.trim())} onClick={() => void saveCloud(shown.choice as "own_cloud" | "saas")} className="rounded-lg bg-[#5b4ce6] px-3 py-1 text-[12px] font-semibold text-white disabled:opacity-50">Save</button>
           <button type="button" onClick={() => { setDraft(null); setCloudPick(false); }} className="text-[12px] text-[#6b7289]">Cancel</button>
         </div>
+      )}
+      {confirmLinks && (
+        <ConfirmDeleteDialog
+          title="Remove server links"
+          message={`${app.name} runs on ${confirmLinks.names}. Remove these links?`}
+          confirmLabel="Remove"
+          onConfirm={() => {
+            const pending = confirmLinks;
+            setConfirmLinks(null);
+            void apply(pending.next, pending.plan, true);
+          }}
+          onCancel={() => setConfirmLinks(null)}
+        />
       )}
       {compact && saved && <SavedTick />}
       {strayLinks && !optimistic && (

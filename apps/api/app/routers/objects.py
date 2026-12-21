@@ -867,6 +867,37 @@ async def delete_object(
         deleted_ids.extend(row.id for row in await domain_capability_closure(db, ctx.workspace.id, ctx.org_id, obj.id))
         await delete_capabilities_for_domain(db, ctx.workspace.id, ctx.org_id, obj.id)
 
+    if obj.type in {"data_domain", "data_store", "data_object"}:
+        from sqlalchemy import delete as _delete, or_ as _or
+
+        from app.models.data_layer import DataLink
+
+        # data_links has no foreign key to objects: drop links on either side of the deleted record.
+        await db.execute(
+            _delete(DataLink).where(
+                DataLink.workspace_id == ctx.workspace.id,
+                DataLink.org_id == ctx.org_id,
+                _or(DataLink.subject_id == obj.id, DataLink.entity_id == obj.id),
+            )
+        )
+
+    if obj.type == "data_domain":
+        # Entities and stores assigned to this domain go back to Unassigned.
+        assigned = (
+            await db.execute(
+                select(MinEAObject).where(
+                    MinEAObject.workspace_id == ctx.workspace.id,
+                    MinEAObject.org_id == ctx.org_id,
+                    MinEAObject.type.in_(["data_object", "data_store"]),
+                    MinEAObject.properties["data_domain_id"].astext == str(obj.id),
+                )
+            )
+        ).scalars().all()
+        for row in assigned:
+            props = dict(row.properties or {})
+            props.pop("data_domain_id", None)
+            row.properties = props
+
     if obj.type in {"capability", "business_domain"}:
         from app.services.capability_map import clear_tech_debt_affects
 

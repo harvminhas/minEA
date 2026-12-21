@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import type { MinEAObject } from "@minea/types";
@@ -51,6 +52,7 @@ export function ContractDrawer({
   const people = usePeopleContacts();
   const resolvePerson = useResolvePerson();
   const [error, setError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [cost, setCost] = useState(contract.annual_cost_cents != null ? String(contract.annual_cost_cents / 100) : "");
   useEffect(() => setCost(contract.annual_cost_cents != null ? String(contract.annual_cost_cents / 100) : ""), [contract.annual_cost_cents]);
   const run = async (task: () => Promise<unknown>) => {
@@ -194,10 +196,19 @@ export function ContractDrawer({
           {error && <p className="mb-2 text-[12px] text-[#b42318]">{error}</p>}
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="rounded-md bg-[#5b4ce6] px-3 py-1.5 text-[12.5px] font-semibold text-white">Done</button>
-            <button type="button" disabled={pending} onClick={() => window.confirm(`Delete ${contract.name}?`) && run(async () => { await actions.contract.remove(contract); onClose(); })} className="rounded-md border border-[#e6e8ee] px-3 py-1.5 text-[12.5px] text-[#4b5163] disabled:opacity-50">Delete contract</button>
+            <button type="button" disabled={pending} onClick={() => setConfirmDelete(true)} className="rounded-md border border-[#e6e8ee] px-3 py-1.5 text-[12.5px] text-[#4b5163] disabled:opacity-50">Delete contract</button>
           </div>
         </div>
       </aside>
+      {confirmDelete && (
+        <ConfirmDeleteDialog
+          title="Delete contract"
+          message={"Delete " + contract.name + "?"}
+          onConfirm={() => { setConfirmDelete(false); void run(async () => { await actions.contract.remove(contract); onClose(); }); }}
+          onCancel={() => setConfirmDelete(false)}
+          isPending={pending}
+        />
+      )}
     </div>,
     document.body
   );

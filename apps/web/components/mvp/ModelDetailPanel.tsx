@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Trash2, X } from "lucide-react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { serializeNonfunctionalAssessment, type MinEAObject, type NonfunctionalAssessment, type Relationship, type TechDebtHostKind } from "@minea/types";
 import { objectsApi, relationshipsApi } from "@/lib/api-client";
 import { connectionPhrase, groupImpactHits, impactOf } from "@/lib/impact/relationship-impact";
@@ -62,6 +63,7 @@ export function ModelDetailPanel({
   const rawTab = params?.get("tab");
   const tabParam = rawTab === "relationships" || rawTab === "assessment" ? rawTab : null;
   const [tab, setTab] = useState<ObjectDrawerTabId>(tabParam ?? "details");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [openField, setOpenField] = useState<string | null>(focusParam);
   useEffect(() => {
     if (tabParam) setTab(tabParam);
@@ -156,6 +158,7 @@ export function ModelDetailPanel({
   });
 
   return (
+    <>
     <aside className="flex h-full w-[470px] flex-shrink-0 flex-col border-l border-[#e7e8ee] bg-white">
       <div className="flex items-start gap-3 border-b border-[#eef0f4] px-5 py-4">
         <div className="min-w-0 flex-1">
@@ -178,9 +181,7 @@ export function ModelDetailPanel({
         {canDelete && storedObject && (
           <button
             type="button"
-            onClick={() => {
-              if (window.confirm(`Delete ${row.name}?`)) remove.mutate();
-            }}
+            onClick={() => setConfirmDelete(true)}
             className="rounded-md p-1.5 text-[#6b7289] hover:bg-[#f4f5f8]"
             title="Delete"
           >
@@ -306,6 +307,16 @@ export function ModelDetailPanel({
         )}
       </div>
     </aside>
+      {confirmDelete && (
+        <ConfirmDeleteDialog
+          title={`Delete ${row.typeLabel.toLowerCase()}`}
+          message={`Are you sure you want to delete "${row.name}"? Its relationships will be removed. This cannot be undone.`}
+          onConfirm={() => remove.mutate(undefined, { onSettled: () => setConfirmDelete(false) })}
+          onCancel={() => setConfirmDelete(false)}
+          isPending={remove.isPending}
+        />
+      )}
+    </>
   );
 }
 

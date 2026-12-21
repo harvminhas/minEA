@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,6 +45,7 @@ export function CloudsTenantsPage() {
   const [editing, setEditing] = useState<CloudTenantRow | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<{ kind: "tenant" | "region"; row: CloudTenantRow | CloudRegionRow } | null>(null);
   const [newRegion, setNewRegion] = useState<{ provider: CloudProvider; name: string }>({ provider: "azure", name: "" });
 
   const workspaces = useQuery({ queryKey: ["workspaces", orgSlug], queryFn: async () => workspacesApi.list(orgSlug, (await getToken())!) });
@@ -128,7 +130,7 @@ export function CloudsTenantsPage() {
                     <td className="text-right">{row.usage}</td>
                     <td className="text-right">
                       <button type="button" className="text-[#3f35b5]" onClick={() => setEditing(row)}>Edit</button>
-                      <button type="button" className="ml-3 text-[#b91c1c]" onClick={() => { if (window.confirm(tenantDeleteWarning(row))) void act(`${row.name} deleted`, (token) => cloudsApi.deleteTenant(orgSlug, workspace, row.id, token)); }}>Delete</button>
+                      <button type="button" className="ml-3 text-[#b91c1c]" onClick={() => setPendingDelete({ kind: "tenant", row })}>Delete</button>
                     </td>
                   </tr>
                 ))}
@@ -170,11 +172,24 @@ export function CloudsTenantsPage() {
         <table className="mt-3 w-full text-left text-[13px]">
           <thead className="text-[12px] text-[#8b90a0]"><tr><th className="py-1">Provider</th><th>Name</th><th className="text-right">Used by</th><th>Merge into</th><th className="w-[140px]" /></tr></thead>
           <tbody>
-            {custom.map((row) => <RegionRow key={row.id} row={row as CloudRegionRow} custom={custom} onRename={(name) => void act(`${name} saved`, (token) => cloudsApi.renameRegion(orgSlug, workspace, row.id, name, token))} onMerge={(key) => void act(`Merged into ${regionLabel(key, custom)}`, (token) => cloudsApi.mergeRegions(orgSlug, workspace, key, [row.id], token))} onDelete={() => { if (window.confirm(regionDeleteWarning(row as CloudRegionRow))) void act(`${row.name} deleted`, (token) => cloudsApi.deleteRegion(orgSlug, workspace, row.id, token)); }} />)}
+            {custom.map((row) => <RegionRow key={row.id} row={row as CloudRegionRow} custom={custom} onRename={(name) => void act(`${name} saved`, (token) => cloudsApi.renameRegion(orgSlug, workspace, row.id, name, token))} onMerge={(key) => void act(`Merged into ${regionLabel(key, custom)}`, (token) => cloudsApi.mergeRegions(orgSlug, workspace, key, [row.id], token))} onDelete={() => setPendingDelete({ kind: "region", row: row as CloudRegionRow })} />)}
           </tbody>
         </table>
         {custom.length === 0 && <p className="mt-2 text-[13px] text-[#6b7289]">No custom regions.</p>}
       </section>
+      {pendingDelete && (
+        <ConfirmDeleteDialog
+          title={pendingDelete.kind === "tenant" ? "Delete tenant" : "Delete region"}
+          message={pendingDelete.kind === "tenant" ? tenantDeleteWarning(pendingDelete.row as CloudTenantRow) : regionDeleteWarning(pendingDelete.row as CloudRegionRow)}
+          onConfirm={() => {
+            const { kind, row } = pendingDelete;
+            setPendingDelete(null);
+            if (kind === "tenant") void act(row.name + " deleted", (token) => cloudsApi.deleteTenant(orgSlug, workspace, row.id, token));
+            else void act(row.name + " deleted", (token) => cloudsApi.deleteRegion(orgSlug, workspace, row.id, token));
+          }}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </main>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -44,6 +45,7 @@ export function PeopleTeamsPage() {
   const [newName, setNewName] = useState("");
   const [editing, setEditing] = useState<DirectoryRow | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [pendingDelete, setPendingDelete] = useState<DirectoryRow | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -143,7 +145,7 @@ export function PeopleTeamsPage() {
               <td className="text-right">{row.usage}</td>
               <td className="text-right">
                 <button type="button" className="text-[#3f35b5]" onClick={() => setEditing(row)}>Edit</button>
-                <button type="button" className="ml-3 text-[#b91c1c]" onClick={() => { if (window.confirm(deleteWarning(row, tab))) void act(`${row.name} deleted`, (token) => peopleDirectoryApi.remove(orgSlug, workspace, tab, row.id, token)); }}>Delete</button>
+                <button type="button" className="ml-3 text-[#b91c1c]" onClick={() => setPendingDelete(row)}>Delete</button>
               </td>
             </tr>
           ))}
@@ -167,6 +169,18 @@ export function PeopleTeamsPage() {
               }
             }).then(() => setEditing(null))
           }
+        />
+      )}
+      {pendingDelete && (
+        <ConfirmDeleteDialog
+          title="Delete"
+          message={deleteWarning(pendingDelete, tab)}
+          onConfirm={() => {
+            const row = pendingDelete;
+            setPendingDelete(null);
+            void act(row.name + " deleted", (token) => peopleDirectoryApi.remove(orgSlug, workspace, tab, row.id, token));
+          }}
+          onCancel={() => setPendingDelete(null)}
         />
       )}
     </main>

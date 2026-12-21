@@ -52,3 +52,35 @@ test("Hosting & location lists cloud apps by provider instead of an empty box", 
   assert.match(src, /hostingGroups\(/);
   assert.match(src, /data-testid="cloud-provider"/);
 });
+
+test("Impact Analysis leaves out the 'Cloud provider not known' placeholder; real providers and People's computers stay", () => {
+  const list = [
+    { id: "u1", name: "In-house tracker", properties: { hosting_model: "saas" } as Record<string, unknown> },
+    { id: "u2", name: "Site survey tool", properties: { hosting_model: "cloud" } as Record<string, unknown> },
+    { id: "m1", name: "Microsoft Teams", properties: { hosting_model: "saas" } as Record<string, unknown> },
+    { id: "d1", name: "Adobe Photoshop", properties: { hosting_model: "desktop" } as Record<string, unknown> },
+  ];
+  // The Hosting report still shows the gap.
+  assert.ok(providerGroups(list, []).some((group) => group.name === "Cloud provider not known"));
+  const derived = derivedHosting(list, []);
+  const names = derived.items.map((item) => item.name);
+  assert.ok(!names.includes("Cloud provider not known"), names.join(", "));
+  assert.ok(names.includes("Microsoft 365"));
+  assert.ok(names.includes("People's computers"));
+  assert.ok(!derived.edges.some((edge) => edge.fromId === "u1" || edge.fromId === "u2"));
+  const items: ChainItem[] = [
+    ...list.map((app) => ({ id: app.id, name: app.name, kind: "application" as const, ownerTeam: "", criticality: "", description: "", properties: app.properties })),
+    ...derived.items,
+  ];
+  const candidates = impactCandidates(items, [...list.map((app) => ({ id: app.id, name: app.name })), ...derived.nodes], derived.edges);
+  assert.ok(!candidates.some((candidate) => candidate.name === "Cloud provider not known"));
+  assert.deepEqual(candidates.map((candidate) => candidate.name).sort(), ["Microsoft 365", "People's computers"]);
+});
+
+test("Impact Analysis leaves out tenants whose provider is 'Other'", () => {
+  const tenants = [{ id: "t1", name: "Misc account", type: "cloud_service", properties: { cloud_provider: "other" } }];
+  const derived = derivedHosting([], [], { tenants });
+  assert.ok(!derived.items.some((item) => item.name === "Other"));
+  const azure = derivedHosting([], [], { tenants: [{ id: "t2", name: "Azure prod", type: "cloud_service", properties: { cloud_provider: "azure", platform_kind: "cloud_account" } }] });
+  assert.ok(azure.items.some((item) => item.name === "Azure"));
+});

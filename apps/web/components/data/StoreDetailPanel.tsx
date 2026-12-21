@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Database } from "lucide-react";
+import { Database, Trash2 } from "lucide-react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTenancy } from "@/lib/tenancy";
@@ -73,7 +74,8 @@ export function StoreDetailPanel({ storeId, onClose, onUpdate }: Props) {
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug, basePath } = useTenancy();
   const queryClient = useQueryClient();
-  const { canEdit } = usePermissions();
+  const { canEdit, canDelete } = usePermissions();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const enabled = useAuthQueryEnabled(storeId);
 
   const [activeTab, setActiveTab] = useState<ObjectDrawerTabId>("details");
@@ -175,6 +177,22 @@ export function StoreDetailPanel({ storeId, onClose, onUpdate }: Props) {
     },
     onSuccess: () => {
       refreshStore();
+      onClose();
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      const token = await getToken();
+      return objectsApi.delete(orgSlug, workspaceSlug, storeId, token!);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug] });
+      queryClient.invalidateQueries({ queryKey: ["data-store"] });
+      queryClient.invalidateQueries({ queryKey: ["data-domain"] });
+      queryClient.invalidateQueries({ queryKey: ["relationships"] });
+      setConfirmDelete(false);
+      onUpdate();
       onClose();
     },
   });
@@ -285,6 +303,18 @@ export function StoreDetailPanel({ storeId, onClose, onUpdate }: Props) {
                 <span className={cn("rounded-full px-2.5 py-0.5 text-[10px] font-semibold capitalize", healthStyle)}>
                   {health.replace(/_/g, " ")}
                 </span>
+                {canDelete && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="rounded-md p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors"
+                    title="Delete"
+                    aria-label="Delete data store"
+                    data-testid="delete-data-store"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
                 <DetailPanelCloseButton onClose={onClose} />
               </div>
             </div>
@@ -479,6 +509,16 @@ export function StoreDetailPanel({ storeId, onClose, onUpdate }: Props) {
           />
         )}
       </DetailPanel>
+
+      {canDelete && confirmDelete && (
+        <ConfirmDeleteDialog
+          title="Delete data store"
+          message={<>Are you sure you want to delete &quot;{store.name}&quot;? Its data links and relationships will be removed. This cannot be undone.</>}
+          onConfirm={() => deleteMutation.mutate()}
+          onCancel={() => setConfirmDelete(false)}
+          isPending={deleteMutation.isPending}
+        />
+      )}
 
       {assignTarget && (
         <AssignDataLinkDialog

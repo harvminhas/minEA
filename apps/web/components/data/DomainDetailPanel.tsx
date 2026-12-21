@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Flag } from "lucide-react";
+import { Flag, Trash2 } from "lucide-react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTenancy } from "@/lib/tenancy";
@@ -64,11 +65,22 @@ function RollupList({
   );
 }
 
+/** " N entities and M data stores will become Unassigned." (only the non-zero parts), or "". */
+export function domainImpactText(rollup: { entities: unknown[]; stores: unknown[] }): string {
+  const parts: string[] = [];
+  const e = rollup.entities.length;
+  const st = rollup.stores.length;
+  if (e) parts.push(`${e} ${e === 1 ? "entity" : "entities"}`);
+  if (st) parts.push(`${st} data ${st === 1 ? "store" : "stores"}`);
+  return parts.length ? ` ${parts.join(" and ")} will become Unassigned.` : "";
+}
+
 export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug } = useTenancy();
   const queryClient = useQueryClient();
-  const { canEdit } = usePermissions();
+  const { canEdit, canDelete } = usePermissions();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const enabled = useAuthQueryEnabled(domainId);
 
   const [activeTab, setActiveTab] = useState<ObjectDrawerTabId>("details");
@@ -217,6 +229,21 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      const token = await getToken();
+      return objectsApi.delete(orgSlug, workspaceSlug, domainId, token!);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug] });
+      queryClient.invalidateQueries({ queryKey: ["data-domain"] });
+      queryClient.invalidateQueries({ queryKey: ["relationships"] });
+      setConfirmDelete(false);
+      onUpdate();
+      onClose();
+    },
+  });
+
   const deleteRelMutation = useMutation({
     mutationFn: async (id: string) => {
       const token = await getToken();
@@ -298,7 +325,21 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
                   </p>
                 </div>
               </div>
-              <DetailPanelCloseButton onClose={onClose} />
+              <div className="flex items-center gap-1 flex-shrink-0">
+                {canDelete && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="rounded-md p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors"
+                    title="Delete"
+                    aria-label="Delete data domain"
+                    data-testid="delete-data-domain"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+                <DetailPanelCloseButton onClose={onClose} />
+              </div>
             </div>
             <ObjectDrawerTabs
               activeTab={activeTab}
@@ -463,6 +504,16 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
           />
         )}
       </DetailPanel>
+
+      {canDelete && confirmDelete && (
+        <ConfirmDeleteDialog
+          title="Delete data domain"
+          message={<>Are you sure you want to delete &quot;{domain.name}&quot;?{domainImpactText(rollup)} This cannot be undone.</>}
+          onConfirm={() => deleteMutation.mutate()}
+          onCancel={() => setConfirmDelete(false)}
+          isPending={deleteMutation.isPending}
+        />
+      )}
 
       {showRelForm && (
         <RelationshipForm

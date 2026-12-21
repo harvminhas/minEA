@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
+
 import { useAuth } from "@/lib/auth-context";
 import { useQueries } from "@tanstack/react-query";
 import { Link2, Plus, X } from "lucide-react";
@@ -79,8 +81,10 @@ export function ObjectRelationshipsTab({
   }, [nameQueries]);
 
   const namesLoading = nameQueries.some((q) => q.isLoading);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
   return (
+    <>
     <div>
       <div className="flex items-center justify-between mb-4">
         <p className="text-sm text-gray-500">
@@ -155,7 +159,7 @@ export function ObjectRelationshipsTab({
                 {!hideRemove && onRemove && (
                   <button
                     type="button"
-                    onClick={() => { if (window.confirm("Remove this relationship?")) onRemove(rel.id); }}
+                    onClick={() => setConfirmRemoveId(rel.id)}
                     disabled={isRemoving}
                     className={cn(
                       "text-gray-300 hover:text-red-400 transition-colors flex-shrink-0",
@@ -172,5 +176,19 @@ export function ObjectRelationshipsTab({
         </div>
       )}
     </div>
+      {confirmRemoveId && onRemove && (
+        <ConfirmDeleteDialog
+          title="Remove relationship"
+          message="Remove this relationship?"
+          confirmLabel="Remove"
+          onConfirm={() => {
+            onRemove(confirmRemoveId);
+            setConfirmRemoveId(null);
+          }}
+          onCancel={() => setConfirmRemoveId(null)}
+          isPending={isRemoving}
+        />
+      )}
+    </>
   );
 }

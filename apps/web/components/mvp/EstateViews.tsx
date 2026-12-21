@@ -1,6 +1,7 @@
 "use client";
 
 import { ViewsNav } from "@/components/views/BackToViews";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -1054,6 +1055,9 @@ function HostingView() {
   const rows = catalog.data?.rows ?? [];
   const locations = catalog.data?.locations ?? [];
   const [error, setError] = useState("");
+  // In-app confirm for dropping an app on a host (was window.confirm).
+  const [placeAsk, setPlaceAsk] = useState<{ message: string; resolve: (ok: boolean) => void } | null>(null);
+  const confirmPlace = (message: string) => new Promise<boolean>((resolve) => setPlaceAsk({ message, resolve }));
 
   const place = useMutation({
     mutationFn: async ({ appId, hostId }: { appId: string; hostId: string }) => {
@@ -1061,7 +1065,7 @@ function HostingView() {
       const app = rows.find((row) => row.id === appId);
       const host = rows.find((row) => row.id === hostId);
       if (!token || !orgSlug || !workspaceSlug || !app || !host) throw new Error("Could not link those");
-      if (!window.confirm(`${app.name} runs on ${host.name}?`)) return;
+      if (!await confirmPlace(`${app.name} runs on ${host.name}?`)) return;
       return relationshipsApi.create(orgSlug, workspaceSlug, {
         type: host.kind === "platform" ? "built_on" : "runs_on",
         from_object_id: app.id,
@@ -1110,6 +1114,7 @@ function HostingView() {
   const placed = rows.filter((row) => row.kind === "runtime" && impact.relationships.some((rel) => rel.type === "located_at" && rel.from_object_id === row.id)).length;
 
   return (
+    <>
     <div>
       <p className="mb-4 text-[13px] text-[#4b5163]">
         <span className="font-semibold">{countLabel(locations.length, "location", "locations")}</span>
@@ -1212,6 +1217,16 @@ function HostingView() {
         </aside>
       </div>
     </div>
+      {placeAsk && (
+        <ConfirmDeleteDialog
+          title="Link app"
+          message={placeAsk.message}
+          confirmLabel="Link"
+          onConfirm={() => { placeAsk.resolve(true); setPlaceAsk(null); }}
+          onCancel={() => { placeAsk.resolve(false); setPlaceAsk(null); }}
+        />
+      )}
+    </>
   );
 }
 

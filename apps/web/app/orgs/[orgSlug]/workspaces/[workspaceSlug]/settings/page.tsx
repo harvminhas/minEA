@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -30,6 +31,7 @@ export default function WorkspaceSettingsPage() {
   const emailVerified = user ? !user.requiresEmailVerification : false;
   const router = useRouter();
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [confirmLeave, setConfirmLeave] = useState(false);
 
   const { data: workspace } = useQuery({
     queryKey: ["workspace", orgSlug, workspaceSlug],
@@ -152,9 +154,7 @@ export default function WorkspaceSettingsPage() {
             type="button"
             data-testid="ws-leave-standalone"
             onClick={() => {
-              if (window.confirm("Leave this workspace? You stay in the org and everything you created stays.")) {
-                memberMutation.mutate({ kind: "leave" });
-              }
+              setConfirmLeave(true);
             }}
             className="text-sm text-gray-600 hover:text-gray-900"
           >
@@ -270,6 +270,16 @@ export default function WorkspaceSettingsPage() {
           </div>
           {deleteError && <p className="text-sm text-red-600 mt-2">{deleteError}</p>}
         </section>
+      )}
+      {confirmLeave && (
+        <ConfirmDeleteDialog
+          title="Leave workspace"
+          message="Leave this workspace? You stay in the org and everything you created stays."
+          confirmLabel="Leave"
+          onConfirm={() => { setConfirmLeave(false); memberMutation.mutate({ kind: "leave" }); }}
+          onCancel={() => setConfirmLeave(false)}
+          isPending={memberMutation.isPending}
+        />
       )}
     </div>
   );

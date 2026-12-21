@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { LayoutGrid, Plus, Table2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTenancy } from "@/lib/tenancy";
-import { modelItemId, modelItemPath, modelPath, type ModelSection } from "@/lib/mvp-paths";
+import { modelItemId, modelItemPath, modelPath, viewsImpactPath, type ModelSection } from "@/lib/mvp-paths";
 import { capabilityDetailPath } from "@/lib/capability-detail";
 import { isActivity } from "@/lib/capability-tree";
 import { ServersTable } from "@/components/mvp/InfraTables";
@@ -96,6 +97,8 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
     if (new URLSearchParams(window.location.search).get(RESTORE_PARAM) === RESTORE_VALUE) setAppAdd(true);
   }, [section]);
   const [addPulse, setAddPulse] = useState(0);
+  // Setup just finished (?ready=1): show the dismissible "Your map is ready" banner.
+  const [readyOpen, setReadyOpen] = useState(true);
   const anywhere = addAnywhereEnabled();
   const applicationsTab = section === "agents" || section === "ai-models" || searchParams.get("tab") === "ai" ? "ai" : "applications";
   const isApplicationsHub = section === "applications" || ((section === "agents" || section === "ai-models") && Boolean(selectedId));
@@ -222,6 +225,21 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
         )}
         {((section === "applications" && applicationsTab === "applications") || section === "infrastructure") && (
           <div className="px-6 py-5">
+            {section === "applications" && searchParams.get("ready") === "1" && readyOpen && (
+              <MapReadyBanner
+                apps={source.length}
+                servers={rows.filter((row) => row.kind === "runtime").length}
+                links={setup.state.located}
+                impactHref={viewsImpactPath(basePath)}
+                onDismiss={() => {
+                  setReadyOpen(false);
+                  const next = new URLSearchParams(searchParams.toString());
+                  next.delete("ready");
+                  const q = next.toString();
+                  router.replace(`${modelPath(basePath, "applications")}${q ? `?${q}` : ""}`, { scroll: false });
+                }}
+              />
+            )}
             {section === "applications" && (
               <ApplicationsTabs applicationsCount={source.length} active="applications" />
             )}
@@ -501,6 +519,35 @@ function AddMenu({ onPick }: { onPick: (kind: "runtime" | "platform") => void })
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Dismissible "Your map is ready" banner shown on Model > Applications after the setup wizard finishes (?ready=1). */
+function MapReadyBanner({
+  apps,
+  servers,
+  links,
+  impactHref,
+  onDismiss,
+}: {
+  apps: number;
+  servers: number;
+  links: number;
+  impactHref: string;
+  onDismiss: () => void;
+}) {
+  return (
+    <div data-testid="map-ready-banner" className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[#a7f3d0] bg-[#ecfdf3] px-4 py-3">
+      <p className="text-[14px] text-[#1c2230]">
+        <span className="mr-1 text-[#047857]">✓</span>
+        <span className="font-semibold">Your map is ready.</span>{" "}
+        {apps} app{apps === 1 ? "" : "s"}, {servers} server{servers === 1 ? "" : "s"}, {links} hosting link{links === 1 ? "" : "s"}.{" "}
+        <Link href={impactHref} className="font-medium text-[#047857] underline-offset-2 hover:underline">
+          See what breaks if a key system goes down →
+        </Link>
+      </p>
+      <button type="button" aria-label="Dismiss" onClick={onDismiss} className="shrink-0 text-[16px] leading-none text-[#6b7289]">×</button>
     </div>
   );
 }

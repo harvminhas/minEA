@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import Link from "next/link";
 import { toolCatalogApi, type CatalogEntry, type CatalogMiss } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
@@ -26,6 +27,7 @@ export function bodyFromForm(form: Form) {
 }
 
 export function CatalogAdmin() {
+  const [pendingDelete, setPendingDelete] = useState<CatalogEntry | null>(null);
   const { getToken } = useAuth();
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [q, setQ] = useState("");
@@ -94,8 +96,9 @@ export function CatalogAdmin() {
     }
   };
 
-  const remove = async (entry: CatalogEntry) => {
-    if (!window.confirm(`Delete ${entry.name} from the catalogue? Existing apps in workspaces are not changed.`)) return;
+  const remove = (entry: CatalogEntry) => setPendingDelete(entry);
+
+  const removeNow = async (entry: CatalogEntry) => {
     setBusy(true);
     try {
       await toolCatalogApi.remove(entry.id, await token());
@@ -240,6 +243,14 @@ export function CatalogAdmin() {
           {misses.length === 0 && <p className="mt-2 text-[13px] text-[#6b7289]">Nothing yet.</p>}
         </aside>
       </div>
+      {pendingDelete && (
+        <ConfirmDeleteDialog
+          title="Delete from catalogue"
+          message={"Delete " + pendingDelete.name + " from the catalogue? Existing apps in workspaces are not changed."}
+          onConfirm={() => { const entry = pendingDelete; setPendingDelete(null); void removeNow(entry); }}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
     </main>
   );
 }
