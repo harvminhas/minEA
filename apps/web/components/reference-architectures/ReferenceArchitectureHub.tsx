@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -77,6 +77,11 @@ export function ReferenceArchitectureHub() {
   const [prompt, setPrompt] = useState("");
   const [aiPreview, setAiPreview] = useState<SuggestedRefArchPattern | null>(null);
   const [aiWarning, setAiWarning] = useState<string | null>(null);
+
+  // Sidebar "Draw with AI" opens the hub with ?draw=1: focus the prompt once it is known to be usable.
+  const pathname = usePathname();
+  const wantsDraw = useSearchParams()?.get("draw") === "1";
+  const drawInputRef = useRef<HTMLInputElement>(null);
   const [showUnalignedDrawer, setShowUnalignedDrawer] = useState(false);
 
   const patternsQueryKey = ["objects", orgSlug, workspaceSlug, "reference_architecture"] as const;
@@ -121,6 +126,7 @@ export function ReferenceArchitectureHub() {
   });
 
   const patterns = patternsData?.items ?? [];
+  const patternsLoaded = !patternsLoading && patternsData !== undefined;
   const { data: org } = useQuery({
     queryKey: ["org", orgSlug],
     queryFn: async () => {
@@ -129,13 +135,19 @@ export function ReferenceArchitectureHub() {
     },
     enabled: enabled && !!orgSlug,
   });
-  // Free plan includes 1 reference architecture. Existing cards stay fully usable.
+  // Free plan includes 1 blueprint. Existing cards stay fully usable.
   const freeCapReached =
     org !== undefined &&
-    !patternsLoading &&
-    patternsData !== undefined &&
+    patternsLoaded &&
     isFreeRefArchCapReached(org.plan, patterns.length);
   const canCreateNew = canCreate && !freeCapReached;
+  const drawStateKnown = org !== undefined && patternsLoaded;
+  useEffect(() => {
+    if (!wantsDraw || !drawStateKnown) return;
+    if (!freeCapReached) drawInputRef.current?.focus();
+    // Drop ?draw=1 so a later reload or back navigation doesn't refocus.
+    router.replace(pathname, { scroll: false });
+  }, [wantsDraw, drawStateKnown, freeCapReached, pathname, router]);
   const roadmaps = roadmapsData?.items ?? [];
   const validObjectIds = useMemo(
     () => new Set((allObjectsData?.items ?? []).map((o) => o.id)),
@@ -186,7 +198,7 @@ export function ReferenceArchitectureHub() {
       setAiPreview(res.pattern ?? null);
     },
     onError: (err: Error) => {
-      setAiWarning(err.message || "Could not generate pattern right now.");
+      setAiWarning(err.message || "Could not generate blueprint right now.");
       setAiPreview(null);
     },
   });
@@ -245,7 +257,7 @@ export function ReferenceArchitectureHub() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Reference architectures
+              Blueprints
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
               Define what good looks like for each part of your architecture.
@@ -265,7 +277,7 @@ export function ReferenceArchitectureHub() {
               ) : (
                 <Plus className="w-4 h-4" />
               )}
-              New pattern
+              New blueprint
             </button>
           )}
         </div>
@@ -301,6 +313,7 @@ export function ReferenceArchitectureHub() {
             <div className="flex-1 flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50/80 border border-slate-200 focus-within:border-indigo-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100 transition-all">
               <Sparkles className="w-4 h-4 text-indigo-500 shrink-0" />
               <input
+                ref={drawInputRef}
                 type="text"
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
@@ -324,7 +337,7 @@ export function ReferenceArchitectureHub() {
                 </>
               ) : (
                 <>
-                  Draw pattern
+                  Draw blueprint
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -405,7 +418,7 @@ export function ReferenceArchitectureHub() {
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      Save &amp; open pattern
+                      Save &amp; open blueprint
                     </button>
                   )}
                 </div>
@@ -451,16 +464,16 @@ export function ReferenceArchitectureHub() {
           )}
         </div>
 
-        {/* Your reference architectures */}
+        {/* Your blueprints */}
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900">
-              Your reference architectures{" "}
+              Your blueprints{" "}
               <span className="text-slate-400 font-normal">· {patterns.length}</span>
             </h2>
             {patterns.length > 0 && (
               <div className="text-xs text-slate-500">
-                {patterns.length} {patterns.length === 1 ? "pattern" : "patterns"}
+                {patterns.length} {patterns.length === 1 ? "blueprint" : "blueprints"}
               </div>
             )}
           </div>
@@ -576,7 +589,7 @@ export function ReferenceArchitectureHub() {
                   </div>
                   <div>
                     <div className="text-sm font-semibold text-indigo-700">
-                      Add another reference architecture
+                      Add another blueprint
                     </div>
                     <p className="text-xs text-slate-500 mt-1">
                       Describe it above and AI draws the layers and roles, or start from a template below.
@@ -602,7 +615,7 @@ export function ReferenceArchitectureHub() {
                 <div>
                   <div className="text-sm font-semibold text-slate-900">
                     {unalignedRoadmaps.length} roadmap{" "}
-                    {unalignedRoadmaps.length === 1 ? "item isn't" : "items aren't"} aligned to a reference architecture
+                    {unalignedRoadmaps.length === 1 ? "item isn't" : "items aren't"} aligned to a blueprint
                   </div>
                   <p className="text-xs text-slate-600">
                     Links are optional — routine upgrades and renewals can stay unaligned.

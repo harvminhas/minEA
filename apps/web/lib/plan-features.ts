@@ -55,7 +55,7 @@ export const PLAN_LABELS: Record<OrgPlan, string> = {
 
 export const PLAN_OWN_WORKSPACE_LIMITS: Record<OrgPlan, number | null> = perPlan<number | null>(1, null);
 
-export const PLAN_OBJECT_LIMITS: Record<OrgPlan, number | null> = perPlan<number | null>(50, null);
+export const PLAN_OBJECT_LIMITS: Record<OrgPlan, number | null> = perPlan<number | null>(25, null);
 
 export const PLAN_SHARE_LINK_LIMITS: Record<OrgPlan, number | null> = perPlan<number | null>(1, 50);
 
@@ -64,7 +64,7 @@ const PACK_DESCRIPTION =
 
 export const PLAN_DESCRIPTIONS: Record<OrgPlan, string> = {
   free:
-    "One user, one workspace, up to 50 apps & AI agents (servers, platforms, data and everything else unlimited), all views. Join unlimited workspaces others share with you.",
+    "One user, one workspace, up to 25 apps & AI agents (servers, platforms, data and everything else unlimited), all views. Join unlimited workspaces others share with you.",
   starter: `1 licence. ${PACK_DESCRIPTION}`,
   team: `5 licences. ${PACK_DESCRIPTION}`,
   business:

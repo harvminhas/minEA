@@ -1,8 +1,11 @@
+/** Hub path for Blueprints (stored as reference architectures; route kept for compatibility). */
+export const BLUEPRINTS_HUB_PATH = "/strategy/reference-architectures";
+
 /** Model sidebar groups. Only Processes sits behind Show advanced. */
 
 import { modelPath } from "@/lib/mvp-paths";
 
-export type NavGroupId = "overview" | "business" | "technology" | "organisation" | "plan";
+export type NavGroupId = "overview" | "business" | "technology" | "blueprints" | "plan" | "organisation";
 
 export type ModelNavItem = {
   key: string;
@@ -74,20 +77,27 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
       ],
     },
     {
-      id: "organisation",
-      label: "Organisation",
+      id: "blueprints",
+      label: "Blueprints",
       items: [
-        { key: "vendors", label: "Vendors & contracts", href: modelPath(basePath, "vendors"), match: ["/model/vendors"] },
-        { key: "people", label: "People & teams", href: modelPath(basePath, "owners"), match: ["/people/", "/model/owners"] },
+        // Blueprint links (first 3) and More… are added from the workspace catalog in ModelSidebar.
+        { key: "blueprints-draw", label: "Draw with AI", href: `${basePath}/strategy/reference-architectures?draw=1`, match: [BLUEPRINTS_HUB_PATH] },
       ],
     },
     {
       id: "plan",
       label: "Plan",
       items: [
-        { key: "reference-architectures", label: "Reference architectures", href: `${basePath}/strategy/reference-architectures`, match: ["/strategy/reference-architectures"] },
         { key: "roadmap", label: "Roadmap & renewals", href: `${basePath}/strategy/roadmaps`, match: ["/strategy/roadmaps"] },
         { key: "investments", label: "Investments", href: `${basePath}/views/investments`, match: ["/views/investments"] },
+      ],
+    },
+    {
+      id: "organisation",
+      label: "Organisation",
+      items: [
+        { key: "vendors", label: "Vendors & contracts", href: modelPath(basePath, "vendors"), match: ["/model/vendors"] },
+        { key: "people", label: "People & teams", href: modelPath(basePath, "owners"), match: ["/people/", "/model/owners"] },
       ],
     },
   ];

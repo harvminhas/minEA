@@ -587,7 +587,7 @@ export async function downloadPatternPng(opts: ExportPatternPngOptions): Promise
   const safeName = opts.name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || "reference-architecture";
+    .replace(/^-|-$/g, "") || "blueprint";
   const downloadUrl = URL.createObjectURL(pngBlob);
   const link = document.createElement("a");
   link.href = downloadUrl;

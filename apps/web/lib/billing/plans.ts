@@ -38,7 +38,7 @@ export const CATALOG: Record<CatalogPlanId, CatalogPlan> = {
     monthlyUsd: 0,
     yearlyUsd: 0,
     aiAnswersPerMonth: 25,
-    appsAgentsPerWorkspace: 50,
+    appsAgentsPerWorkspace: 25,
     onboardingHours: 0,
     highlights: ["All reports and views", "One workspace, one share link"],
   },

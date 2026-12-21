@@ -12,7 +12,7 @@ import { BUSINESS_GET_STARTED_LABEL, BUSINESS_MIN_LICENCES } from "@/lib/billing
 
 const FREE_FEATURES = [
   "All views — heatmap, journeys, investments, tech debt",
-  "Full repository, up to 50 apps & AI agents (everything else unlimited)",
+  "Full repository, up to 25 apps & AI agents (everything else unlimited)",
   "One workspace, one share link",
   "Join unlimited workspaces shared with you",
 ];

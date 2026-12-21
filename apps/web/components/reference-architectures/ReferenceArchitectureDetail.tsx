@@ -431,6 +431,8 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     onSuccess: (updated) => {
       queryClient.setQueryData(patternQueryKey, updated);
       queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "reference_architecture"] });
+      // Keep the sidebar's blueprint list (names, recent order) in step with renames and edits.
+      queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
     },
   });
 
@@ -528,7 +530,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       }
     },
     onError: (err: Error) => {
-      setAiWarning(err.message || "Could not update pattern right now.");
+      setAiWarning(err.message || "Could not update blueprint right now.");
     },
   });
 
@@ -1920,15 +1922,15 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   if (!patternObj) {
     return (
       <div className="p-8 max-w-xl">
-        <h1 className="text-lg font-semibold text-slate-900">Reference architecture not found</h1>
+        <h1 className="text-lg font-semibold text-slate-900">Blueprint not found</h1>
         <p className="text-sm text-slate-500 mt-1">
-          This pattern may have been deleted or moved.
+          This blueprint may have been deleted or moved.
         </p>
         <Link
           href={`${basePath}/strategy/reference-architectures`}
           className="inline-flex items-center gap-1.5 mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-800"
         >
-          Back to Reference architectures
+          Back to Blueprints
         </Link>
       </div>
     );
@@ -1941,13 +1943,11 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       <div className="max-w-[1380px] w-full mx-auto px-4 sm:px-8 py-3 space-y-3">
         {/* Breadcrumb */}
         <nav className="flex items-center gap-1.5 text-xs text-slate-500">
-          <span>Plan</span>
-          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
           <Link
             href={`${basePath}/strategy/reference-architectures`}
             className="hover:text-indigo-600 transition-colors"
           >
-            Reference architectures
+            Blueprints
           </Link>
           <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
           <span className="text-slate-800 font-medium truncate">{patternObj.name}</span>
@@ -1983,7 +1983,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                     setTitleDraft(patternObj.name);
                     setEditingTitle(true);
                   }}
-                  title={canEdit ? "Click to rename pattern" : undefined}
+                  title={canEdit ? "Click to rename blueprint" : undefined}
                   className={cn(
                     "text-2xl font-bold tracking-tight text-slate-900",
                     canEdit && "cursor-pointer hover:text-indigo-700"
@@ -2073,7 +2073,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
               ) : (
                 <button
                   type="button"
-                  title="Delete pattern"
+                  title="Delete blueprint"
                   onClick={() => setConfirmDelete(true)}
                   className="p-2 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-red-600 hover:border-red-200 transition-colors"
                 >
@@ -2091,7 +2091,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             {/* Canvas header bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 border-b border-slate-100">
               <div className="text-xs font-semibold text-slate-700">
-                Target pattern · {stats.layerCount} {stats.layerCount === 1 ? "layer" : "layers"}
+                Target blueprint · {stats.layerCount} {stats.layerCount === 1 ? "layer" : "layers"}
                 {stats.pillarCount > 0 &&
                   ` + ${stats.pillarCount} ${stats.pillarCount === 1 ? "pillar" : "pillars"}`}{" "}
                 · {stats.totalRoles} {stats.totalRoles === 1 ? "role" : "roles"}
@@ -2872,7 +2872,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       </>
                     ) : (
                       <>
-                        Update pattern
+                        Update blueprint
                         <ArrowRight className="w-3.5 h-3.5" />
                       </>
                     )}
@@ -2896,7 +2896,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             {/* Branded footer */}
             <div className="flex items-center justify-between px-5 py-2 border-t border-slate-100 text-[11px] text-slate-400">
               <span>{activeOrg?.name ? `${activeOrg.name} · Target state` : "Target state"}</span>
-              <span className="font-semibold text-slate-500">BuboMap · Reference Architecture</span>
+              <span className="font-semibold text-slate-500">BuboMap · Blueprints</span>
             </div>
           </div>
 

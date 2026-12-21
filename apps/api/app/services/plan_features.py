@@ -52,14 +52,14 @@ PLAN_MAX_OWN_WORKSPACES: dict[str, int | None] = _per_plan(1, None)
 
 PLAN_MAX_ACTIVE_SHARE_LINKS: dict[str, int | None] = _per_plan(1, 50)
 
-# Reference architectures an org may keep. Free includes one; paid packs are unlimited.
+# Blueprints (reference architectures) an org may keep. Free includes one; paid packs are unlimited.
 PLAN_MAX_REFERENCE_ARCHITECTURES: dict[str, int | None] = _per_plan(1, None)
 
 # Free: owner only. max_editor_seats = 1 matters after a paid org cancels (existing editors keep
 # access; nobody new can be added).
 _FREE_LIMITS: dict[str, int | None] = {
     "max_workspaces": 1,
-    "max_objects_per_workspace": 50,
+    "max_objects_per_workspace": 25,
     "max_pending_invites": 0,
     "max_admins": 0,
     "max_members": 0,
@@ -235,11 +235,11 @@ def reference_architecture_limit_message(plan: str) -> str:
     normalized = normalize_plan(plan)
     if normalized == "free":
         return (
-            "Your Free plan includes 1 reference architecture. "
+            "Your Free plan includes 1 blueprint. "
             "Upgrade in Plan & billing to create more, or delete your existing one."
         )
     cap = plan_max_reference_architectures(normalized)
-    return f"Your {normalized} plan allows up to {cap} reference architectures."
+    return f"Your {normalized} plan allows up to {cap} blueprints."
 
 
 async def count_reference_architectures(db, org_id) -> int:

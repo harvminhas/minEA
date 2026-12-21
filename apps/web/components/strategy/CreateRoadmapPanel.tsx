@@ -516,7 +516,7 @@ export function CreateRoadmapPanel({
                 </div>
 
                 <div>
-                  <FieldLabel>Aligns to (reference architectures)</FieldLabel>
+                  <FieldLabel>Aligns to (blueprints)</FieldLabel>
                   <div className="rounded-lg border border-gray-200 min-h-[44px] p-2.5 flex flex-wrap gap-1.5 items-center">
                     {alignsToIds.map((pid) => {
                       const pat = refArchOptions.find((o) => o.id === pid);
@@ -525,12 +525,12 @@ export function CreateRoadmapPanel({
                           key={pid}
                           className="inline-flex items-center gap-1.5 text-xs bg-indigo-50 text-indigo-900 border border-indigo-200 px-2 py-0.5 rounded-full max-w-full"
                         >
-                          <span className="truncate">{pat?.name ?? "Reference architecture"}</span>
+                          <span className="truncate">{pat?.name ?? "Blueprint"}</span>
                           <button
                             type="button"
                             onClick={() => setAlignsToIds((list) => list.filter((id) => id !== pid))}
                             className="opacity-60 hover:opacity-100 flex-shrink-0"
-                            aria-label={"Remove " + (pat?.name ?? "pattern")}
+                            aria-label={"Remove " + (pat?.name ?? "blueprint")}
                           >
                             <X size={12} />
                           </button>
@@ -548,7 +548,7 @@ export function CreateRoadmapPanel({
                         }}
                         className="text-xs text-indigo-600 border border-dashed border-indigo-300 px-2 py-0.5 rounded-full bg-white hover:bg-indigo-50 cursor-pointer focus:outline-none"
                       >
-                        <option value="">+ Align to pattern…</option>
+                        <option value="">+ Align to blueprint…</option>
                         {refArchOptions
                           .filter((o) => !alignsToIds.includes(o.id))
                           .map((pat) => (
@@ -560,7 +560,7 @@ export function CreateRoadmapPanel({
                     )}
                   </div>
                   <p className="text-[11px] text-gray-400 mt-1.5">
-                    Optional — link to target reference architectures this initiative moves toward
+                    Optional — link to target blueprints this initiative moves toward
                   </p>
                 </div>
 

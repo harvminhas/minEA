@@ -438,7 +438,7 @@ function LoadedBillingCentre({
 
       <div className="mt-4 space-y-1 text-xs text-gray-400">
         <p>{VIEWERS_NOTE} Business starts from 5 licences, billed by invoice or card.</p>
-        <p>Free: 1 editor, up to 50 apps &amp; AI agents (everything else unlimited), 25 AI answers a month.</p>
+        <p>Free: 1 editor, up to 25 apps &amp; AI agents (everything else unlimited), 25 AI answers a month.</p>
         <p>{PRICE_NOTE}</p>
         {orgSlug && (
           <p>

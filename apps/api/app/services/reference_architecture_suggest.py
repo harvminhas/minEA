@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 MAX_OUTPUT_TOKENS = 8192
 GENERATE_TIMEOUT_SECONDS = 60
-EMPTY_SUGGESTION = "No pattern came back. Try describing the layers or systems you want, or start from a template."
+EMPTY_SUGGESTION = "No blueprint came back. Try describing the layers or systems you want, or start from a template."
 UNUSABLE_REPLY = "The AI's reply wasn't usable. Try again, or start from a template."
 CUT_SHORT = "The suggestion was cut short. You can edit what came back, or try again."
 
@@ -228,7 +228,7 @@ def sanitize_pattern(
         clean_flows.append(flow_obj)
 
     name = str(raw.get("name") or "").strip()[:120] or (
-        str((current or {}).get("name") or "").strip()[:120] or "Reference Architecture"
+        str((current or {}).get("name") or "").strip()[:120] or "Blueprint"
     )
     summary = str(raw.get("summary") or "").strip()[:240] or None
 

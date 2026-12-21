@@ -24,7 +24,7 @@ afterEach(() => {
   else process.env.NEXT_PUBLIC_BILLING_UI = saved;
 });
 
-const refused: ObjectLimitDetail = { code: "limit_exceeded", limit: "max_objects_per_workspace", current: 0, max: 50, adding: 120, remaining: 50, plan: "free" };
+const refused: ObjectLimitDetail = { code: "limit_exceeded", limit: "max_objects_per_workspace", current: 0, max: 25, adding: 120, remaining: 25, plan: "free" };
 
 test("the 403 detail is recognised from the body, the error, and a raw message", () => {
   assert.deepEqual(objectLimitDetail(refused), refused);
@@ -38,10 +38,10 @@ test("the 403 detail is recognised from the body, the error, and a raw message",
 
 test("the error message is friendly, never raw JSON", () => {
   process.env.NEXT_PUBLIC_BILLING_UI = "1";
-  const err = new ObjectLimitError({ ...refused, current: 50, adding: 1, remaining: 0 });
+  const err = new ObjectLimitError({ ...refused, current: 25, adding: 1, remaining: 0 });
   assert.equal(err.status, 403);
   assert.doesNotMatch(err.message, /limit_exceeded|\{/);
-  assert.match(err.message, /^Free includes up to 50 apps & AI agents in a workspace \(everything else is unlimited\)\. Upgrade in Settings → Plan & billing to add more\.$/);
+  assert.match(err.message, /^Free includes up to 25 apps & AI agents in a workspace \(everything else is unlimited\)\. Upgrade in Settings → Plan & billing to add more\.$/);
 });
 
 test("offer: owner/admin with checkout open, checkout closed, flag off, member or unverified", () => {
@@ -57,12 +57,12 @@ test("offer: owner/admin with checkout open, checkout closed, flag off, member o
   assert.equal(limitLink("ask-admin", "acme"), null);
 });
 
-test("room: 120 pasted on an empty Free workspace fit 50; the server's override wins over the plan default", () => {
+test("room: 120 pasted on an empty Free workspace fit 25; the server's override wins over the plan default", () => {
   const limit = limitState({ plan: "free", catalogCount: 0, adding: 120, offer: "upgrade", orgSlug: "acme" })!;
-  assert.equal(limit.max, 50);
-  assert.equal(limit.room, 50);
+  assert.equal(limit.max, 25);
+  assert.equal(limit.room, 25);
   assert.equal(limit.over, true);
-  assert.equal(roomHintText(limit), "50 left on Free");
+  assert.equal(roomHintText(limit), "25 left on Free");
   const custom = limitState({ plan: "free", room: { limit: "max_objects_per_workspace", current: 12, max: 30, remaining: 18, plan: "free" }, catalogCount: 10, adding: 5, offer: "upgrade", orgSlug: "acme" })!;
   assert.equal(custom.max, 30);
   assert.equal(custom.room, 18);
@@ -72,18 +72,18 @@ test("room: 120 pasted on an empty Free workspace fit 50; the server's override 
 });
 
 test("room: the catalogue count covers a room query that lags a save", () => {
-  const limit = limitState({ plan: "free", room: { limit: "max_objects_per_workspace", current: 0, max: 50, remaining: 50, plan: "free" }, catalogCount: 50, adding: 1, offer: "upgrade", orgSlug: "a" })!;
+  const limit = limitState({ plan: "free", room: { limit: "max_objects_per_workspace", current: 0, max: 25, remaining: 25, plan: "free" }, catalogCount: 25, adding: 1, offer: "upgrade", orgSlug: "a" })!;
   assert.equal(limit.room, 0);
   assert.equal(limit.over, true);
-  assert.equal(roomHintText(limit), "Free is full (50 of 50)");
+  assert.equal(roomHintText(limit), "Free is full (25 of 25)");
 });
 
-test("50 stored: the 51st is over; a workspace already over has no room", () => {
-  const full = limitState({ plan: "free", catalogCount: 50, adding: 1, offer: "upgrade", orgSlug: "a" })!;
+test("25 stored: the 26th is over; a workspace already over has no room", () => {
+  const full = limitState({ plan: "free", catalogCount: 25, adding: 1, offer: "upgrade", orgSlug: "a" })!;
   assert.equal(full.over, true);
   const over = limitState({ plan: "free", catalogCount: 60, adding: 3, offer: "ask-admin", orgSlug: "a" })!;
   assert.equal(over.room, 0);
-  assert.match(overLimitCopy(over, "Next").title, /^Free includes up to 50 apps & AI agents in a workspace\. You have 60, so no more fit\./);
+  assert.match(overLimitCopy(over, "Next").title, /^Free includes up to 25 apps & AI agents in a workspace\. You have 60, so no more fit\./);
 });
 
 test("only apps & AI agents count: a card's new tenant or server is free", () => {
@@ -95,8 +95,8 @@ test("only apps & AI agents count: a card's new tenant or server is free", () =>
 
 test("over the limit: the message says what happened, that nothing was saved, and how many to remove", () => {
   const empty = overLimitCopy(limitState({ plan: "free", catalogCount: 0, adding: 120, offer: "upgrade", orgSlug: "acme" })!, "Next");
-  assert.equal(empty.title, "Free includes up to 50 apps & AI agents in a workspace. Your list has 120.");
-  assert.equal(empty.body, "Nothing has been saved. Shorten the list above to 50 or fewer (remove 70), then press Next.");
+  assert.equal(empty.title, "Free includes up to 25 apps & AI agents in a workspace. Your list has 120.");
+  assert.equal(empty.body, "Nothing has been saved. Shorten the list above to 25 or fewer (remove 95), then press Next.");
   assert.deepEqual(empty.link, { label: "Upgrade to Starter", href: "/orgs/acme/settings?tab=billing&start=starter" });
   assert.equal(empty.after, " for no limit.");
   assert.equal(empty.note, "");
@@ -104,10 +104,10 @@ test("over the limit: the message says what happened, that nothing was saved, an
   assert.match(overLimitCopy(limitState({ plan: "free", catalogCount: 0, adding: 120, offer: "upgrade", orgSlug: "acme" })!, "Add").body, /then press Add\.$/);
   // A workspace that already has apps says how many more fit.
   const some = overLimitCopy(limitState({ plan: "free", catalogCount: 20, adding: 40, offer: "upgrade", orgSlug: "acme" })!, "Add");
-  assert.equal(some.title, "Free includes up to 50 apps & AI agents in a workspace. You have 20, so 30 more fit. Your list adds 40.");
-  assert.equal(some.body, "Nothing has been saved. Shorten the list above to 30 or fewer (remove 10), then press Add.");
+  assert.equal(some.title, "Free includes up to 25 apps & AI agents in a workspace. You have 20, so 5 more fit. Your list adds 40.");
+  assert.equal(some.body, "Nothing has been saved. Shorten the list above to 5 or fewer (remove 35), then press Add.");
   // Full: there is no "fewer" to aim for.
-  const full = overLimitCopy(limitState({ plan: "free", catalogCount: 50, adding: 3, offer: "upgrade", orgSlug: "acme" })!, "Next");
+  const full = overLimitCopy(limitState({ plan: "free", catalogCount: 25, adding: 3, offer: "upgrade", orgSlug: "acme" })!, "Next");
   assert.equal(full.body, "Nothing has been saved. Remove the new apps from the list above, then press Next.");
   // People who can't buy get no link, and are told who can.
   const member = overLimitCopy(limitState({ plan: "free", catalogCount: 0, adding: 60, offer: "ask-admin", orgSlug: "acme" })!, "Next");
@@ -122,19 +122,19 @@ test("over the limit: the message says what happened, that nothing was saved, an
 });
 
 test("toast copy per offer; a 403 fills the same state as the pre-check", () => {
-  const detail = { ...refused, current: 50, adding: 1, remaining: 0 };
+  const detail = { ...refused, current: 25, adding: 1, remaining: 0 };
   assert.deepEqual(objectLimitToastCopy(detail, "upgrade"), {
-    title: "Free is full: 50 of 50 apps & AI agents",
-    description: "Free includes up to 50 apps & AI agents in a workspace; everything else is unlimited. Starter has no limit.",
+    title: "Free is full: 25 of 25 apps & AI agents",
+    description: "Free includes up to 25 apps & AI agents in a workspace; everything else is unlimited. Starter has no limit.",
   });
   assert.match(objectLimitToastCopy(detail, "ask-admin").description, /Ask an owner or admin/);
-  assert.match(objectLimitToastCopy({ ...detail, current: 60 }, "upgrade").title, /over the Free limit of 50/);
+  assert.match(objectLimitToastCopy({ ...detail, current: 60 }, "upgrade").title, /over the Free limit of 25/);
   for (const offer of ["upgrade", "checkout-closed", "business", "ask-admin"] as const) {
     assert.doesNotMatch(Object.values(objectLimitToastCopy(detail, offer)).join(" "), /contact (us|sales)|\{|limit_exceeded/i);
   }
   const room = roomFromDetail(refused);
-  assert.deepEqual(room, { limit: "max_objects_per_workspace", current: 0, max: 50, remaining: 50, plan: "free" });
-  assert.equal(limitState({ plan: "free", room, catalogCount: 0, adding: 120, offer: "upgrade", orgSlug: "a" })!.room, 50);
+  assert.deepEqual(room, { limit: "max_objects_per_workspace", current: 0, max: 25, remaining: 25, plan: "free" });
+  assert.equal(limitState({ plan: "free", room, catalogCount: 0, adding: 120, offer: "upgrade", orgSlug: "a" })!.room, 25);
 });
 
 test("setup pill counts only the new apps the cards will save: none while the list is over the limit", () => {

@@ -10,7 +10,7 @@ Use this when a customer upgrades, you close a Business deal, or you need to che
 
 | Plan | Who it's for | Users | Workspaces | Repository objects | Views | AI chat | Invites | Share links |
 |------|----------------|-------|------------|-------------------|-------|---------|---------|-------------|
-| **Free** | Try BuboMap | 1 | 1 owned | 50 | All | No | No | 1 |
+| **Free** | Try BuboMap | 1 | 1 owned | 25 | All | No | No | 1 |
 | **Business** | Teams & enterprises | Custom | Unlimited | Unlimited | All | Yes | Yes | 50 |
 
 **Guest workspaces** (memberships in other people's orgs) are **unlimited on every plan** — only workspaces you **own** in your org count toward the limit.

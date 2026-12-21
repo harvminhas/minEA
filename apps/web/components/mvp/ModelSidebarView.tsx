@@ -17,6 +17,14 @@ export type SidebarNavItem = {
   count?: number;
   match: string[];
   children?: SidebarNavItem[];
+  /** Full name for truncated labels (blueprint names). */
+  title?: string;
+  /** Indented text row without an icon (blueprint links, More…). */
+  indent?: boolean;
+  /** Only listed when the sidebar is expanded (blueprint links, More…). */
+  hideWhenCollapsed?: boolean;
+  /** Active only on the hub itself, not on a blueprint opened from it. */
+  hubOnly?: boolean;
 };
 
 export type SidebarSection = {
@@ -27,6 +35,13 @@ export type SidebarSection = {
 
 function isActive(pathname: string, match: string[]): boolean {
   return match.some((fragment) => pathname.includes(fragment));
+}
+
+function itemIsActive(pathname: string, item: SidebarNavItem): boolean {
+  if (item.hubOnly) {
+    return item.match.some((fragment) => pathname.endsWith(fragment) || pathname.endsWith(`${fragment}/`));
+  }
+  return isActive(pathname, item.match);
 }
 
 export function ModelSidebarView({
@@ -212,7 +227,7 @@ function Section({
         </p>
       )}
       <div className={cn(collapsed ? "flex flex-col items-center gap-0.5" : "space-y-0.5")}>
-        {items.map((item) => (
+        {items.filter((item) => !(collapsed && item.hideWhenCollapsed)).map((item) => (
           <NavRows
             key={item.label}
             item={item}
@@ -258,7 +273,7 @@ function NavRows({
   }, [pathname]);
   const selected =
     !childActive &&
-    (isActive(pathname, item.match) || (active === "overview" && item.label === "Overview") || (active === "vendors" && item.label === "Vendors & contracts"));
+    (itemIsActive(pathname, item) || (active === "overview" && item.label === "Overview") || (active === "vendors" && item.label === "Vendors & contracts"));
   const Icon = item.icon;
   const tip = showcaseTooltip === item.label;
 
@@ -312,7 +327,7 @@ function NavRows({
           {body}
         </button>
       ) : (
-        <Link href={item.href} className={className}>
+        <Link href={item.href} className={cn(className, item.indent && "pl-9 text-[13px]")} title={item.title}>
           {body}
         </Link>
       )}

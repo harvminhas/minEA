@@ -16,6 +16,7 @@ import {
   Map,
   Server,
   Shield,
+  Sparkles,
   Users,
   Workflow,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import { catalogStats } from "@/lib/model-catalog";
 import { l2Capabilities } from "@/lib/capability-assessment";
 import { useModelCatalog } from "@/lib/use-model-catalog";
 import {
+  BLUEPRINTS_HUB_PATH,
   modelNavGroups,
   platformsCloudCount,
   visibleModelNavGroups,
@@ -34,7 +36,11 @@ import {
 import { useArchitectureAdvanced } from "@/lib/use-architecture-advanced";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { readSidebarCollapsed, writeSidebarCollapsed } from "@/lib/model-sidebar-collapsed";
+import { compareUpdatedAt } from "@/lib/updated-at";
 import { ModelSidebarView, type SidebarIcon, type SidebarNavItem } from "@/components/mvp/ModelSidebarView";
+
+/** Blueprints listed under BLUEPRINTS before "More…" links to the full hub. */
+const SIDEBAR_BLUEPRINT_LIMIT = 3;
 
 const ICONS: Record<string, SidebarIcon> = {
   overview: LayoutGrid,
@@ -49,7 +55,7 @@ const ICONS: Record<string, SidebarIcon> = {
   connections: Cable,
   vendors: Shield,
   people: Users,
-  "reference-architectures": Blocks,
+  "blueprints-draw": Sparkles,
   roadmap: Calendar,
   investments: Landmark,
 };
@@ -140,21 +146,52 @@ export function ModelSidebar({
     "data-stores": countTypes(["data_store"]),
     "data-domains": countTypes(["data_domain"]),
     processes: hidden.processes,
-    "reference-architectures": countTypes(["reference_architecture"]),
     roadmap: countTypes(["roadmap_item"]),
   };
 
-  const sections = visibleModelNavGroups(modelNavGroups(basePath), arch.advanced, pathname).map((group) => ({
-    id: group.id,
-    label: group.label,
-    items: group.items.map((item): SidebarNavItem => ({
+  // Blueprints in this workspace, most recently updated first (same order as the Blueprints hub).
+  const blueprints = (objects ?? [])
+    .filter((object) => object.type === "reference_architecture")
+    .sort((a, b) => {
+      const byUpdated = compareUpdatedAt(b.updated_at, a.updated_at);
+      if (byUpdated != null && byUpdated !== 0) return byUpdated;
+      return (b.updated_at ?? "").localeCompare(a.updated_at ?? "");
+    });
+  const hubHref = `${basePath}${BLUEPRINTS_HUB_PATH}`;
+
+  const sections = visibleModelNavGroups(modelNavGroups(basePath), arch.advanced, pathname).map((group) => {
+    const items = group.items.map((item): SidebarNavItem => ({
       label: item.label,
       href: item.href,
       icon: ICONS[item.key],
       count: counts[item.key],
       match: item.match,
-    })),
-  }));
+      ...(item.key === "blueprints-draw" ? { hubOnly: true } : {}),
+    }));
+    if (group.id === "blueprints") {
+      for (const bp of blueprints.slice(0, SIDEBAR_BLUEPRINT_LIMIT)) {
+        items.push({
+          label: bp.name,
+          title: bp.name,
+          href: `${hubHref}/${bp.id}`,
+          match: [`${BLUEPRINTS_HUB_PATH}/${bp.id}`],
+          indent: true,
+          hideWhenCollapsed: true,
+        });
+      }
+      if (blueprints.length > SIDEBAR_BLUEPRINT_LIMIT) {
+        items.push({
+          label: "More…",
+          title: `All ${blueprints.length} blueprints`,
+          href: hubHref,
+          match: [],
+          indent: true,
+          hideWhenCollapsed: true,
+        });
+      }
+    }
+    return { id: group.id, label: group.label, items };
+  });
 
   const completenessLabel = catalog.data
     ? `Model ${stats.completeness}% complete`

@@ -1,5 +1,5 @@
-"""Free covers 50 apps & AI agents per workspace; every other type is unlimited. The ones being added
-count: 50 stored blocks the 51st, a batch that would pass the cap is refused whole, and the 403 says
+"""Free covers 25 apps & AI agents per workspace; every other type is unlimited. The ones being added
+count: 25 stored blocks the 26th, a batch that would pass the cap is refused whole, and the 403 says
 how many fit. A workspace already over the cap can still edit and delete. Runs against a migrated scratch Postgres when
 ERASE_TEST_DATABASE_URL is set."""
 import asyncio
@@ -21,7 +21,7 @@ def test_plans_json_free_items_match_the_enforced_limit():
     plans = json.loads((pathlib.Path(__file__).parents[1] / "app" / "services" / "plans.json").read_text())["plans"]
     for key, plan in plans.items():
         assert plan["apps_agents_per_workspace"] == PLAN_LIMIT_OVERRIDES[key]["max_objects_per_workspace"], key
-    assert plans["free"]["apps_agents_per_workspace"] == 50
+    assert plans["free"]["apps_agents_per_workspace"] == 25
 
 
 def _creates(n: int, tag: str) -> dict:
@@ -85,11 +85,11 @@ async def _workspace(cap: int | None = 50, stored: int = 0, plan: str = "free", 
 
 
 @pg
-def test_single_add_blocks_the_51st():
+def test_single_add_blocks_the_26th():
     async def go():
-        async with _workspace(stored=49) as (client, base, count):
-            ok = await client.post(f"{base}/objects", json={"type": "application", "name": "Fiftieth"})
-            blocked = await client.post(f"{base}/objects", json={"type": "application", "name": "Fifty-first"})
+        async with _workspace(stored=24) as (client, base, count):
+            ok = await client.post(f"{base}/objects", json={"type": "application", "name": "Twenty-fifth"})
+            blocked = await client.post(f"{base}/objects", json={"type": "application", "name": "Twenty-sixth"})
             return ok, blocked, await count()
 
     ok, blocked, stored = asyncio.run(go())
@@ -97,9 +97,9 @@ def test_single_add_blocks_the_51st():
     assert blocked.status_code == 403
     assert blocked.json()["detail"] == {
         "code": "limit_exceeded", "limit": "max_objects_per_workspace",
-        "current": 50, "max": 50, "adding": 1, "remaining": 0, "plan": "free",
+        "current": 25, "max": 25, "adding": 1, "remaining": 0, "plan": "free",
     }
-    assert stored == 50
+    assert stored == 25
 
 
 @pg
@@ -108,15 +108,15 @@ def test_batch_past_the_cap_is_refused_whole_and_says_how_many_fit():
         async with _workspace(stored=0) as (client, base, count):
             big = await client.post(f"{base}/objects/batch", json=_creates(120, "Big"))
             after_big = await count()
-            exact = await client.post(f"{base}/objects/batch", json=_creates(50, "Fits"))
+            exact = await client.post(f"{base}/objects/batch", json=_creates(25, "Fits"))
             return big, after_big, exact, await count()
 
     big, after_big, exact, stored = asyncio.run(go())
     assert big.status_code == 403
     detail = big.json()["detail"]
-    assert (detail["current"], detail["adding"], detail["remaining"], detail["max"], detail["plan"]) == (0, 120, 50, 50, "free")
+    assert (detail["current"], detail["adding"], detail["remaining"], detail["max"], detail["plan"]) == (0, 120, 25, 25, "free")
     assert after_big == 0
-    assert exact.status_code == 200 and stored == 50
+    assert exact.status_code == 200 and stored == 25
 
 
 @pg
@@ -140,12 +140,34 @@ def test_workspace_already_over_can_edit_and_delete_but_not_create():
 
 
 @pg
-def test_limit_endpoint_reports_the_org_override():
+def test_limit_endpoint_reports_a_lower_org_override():
     async def go():
-        async with _workspace(cap=30, stored=12) as (client, base, _count):
+        async with _workspace(cap=20, stored=12) as (client, base, _count):
             return (await client.get(f"{base}/objects/limit")).json()
 
-    assert asyncio.run(go()) == {"limit": "max_objects_per_workspace", "current": 12, "max": 30, "remaining": 18, "plan": "free"}
+    assert asyncio.run(go()) == {"limit": "max_objects_per_workspace", "current": 12, "max": 20, "remaining": 8, "plan": "free"}
+
+
+@pg
+def test_existing_free_org_with_stored_50_gets_the_new_25_cap():
+    """Existing Free orgs were seeded with a stored 50. They follow the new 25 without a migration;
+    a workspace already holding more keeps everything but can't add apps or AI agents."""
+    async def go():
+        async with _workspace(cap=50, stored=30) as (client, base, count):
+            room = (await client.get(f"{base}/objects/limit")).json()
+            create = await client.post(f"{base}/objects", json={"type": "application", "name": "One more"})
+            return room, create, await count()
+
+    room, create, stored = asyncio.run(go())
+    assert room == {"limit": "max_objects_per_workspace", "current": 30, "max": 25, "remaining": 0, "plan": "free"}
+    assert create.status_code == 403 and create.json()["detail"]["max"] == 25
+    assert stored == 30
+
+
+def test_new_free_org_seeded_by_signup_gets_25():
+    from app.services.plan_features import limits_for_plan
+
+    assert limits_for_plan("free")["max_objects_per_workspace"] == 25
 
 
 @pg
@@ -163,9 +185,9 @@ def test_paid_plan_has_no_cap():
 
 @pg
 def test_only_apps_and_agents_count():
-    """50 apps stored: servers, tenants, data, locations, capabilities still save; another app or AI agent doesn't."""
+    """25 apps stored: servers, tenants, data, locations, capabilities still save; another app or AI agent doesn't."""
     async def go():
-        async with _workspace(stored=50, others=80) as (client, base, count):
+        async with  _workspace(stored=25, others=80) as (client, base, count):
             room = (await client.get(f"{base}/objects/limit")).json()
             others = await client.post(f"{base}/objects/batch", json={"creates": [
                 {"key": "s", "type": "model", "name": "Back-room server", "properties": {}},
@@ -179,34 +201,34 @@ def test_only_apps_and_agents_count():
             return room, others, single_server, entity, agent, app, await count()
 
     room, others, single_server, entity, agent, app, counted = asyncio.run(go())
-    assert room["current"] == 50 and room["remaining"] == 0, room
+    assert room["current"] == 25 and room["remaining"] == 0, room
     assert others.status_code == 200, others.text
     assert single_server.status_code == 201, single_server.text
     assert entity.status_code == 201, entity.text
     assert agent.status_code == 403 and agent.json()["detail"]["adding"] == 1
     assert app.status_code == 403
-    assert counted == 50
+    assert counted == 25
 
 
 @pg
 def test_a_card_with_a_new_tenant_costs_one():
     async def go():
-        async with _workspace(stored=49) as (client, base, count):
+        async with _workspace(stored=24) as (client, base, count):
             res = await client.post(f"{base}/objects/batch", json={"creates": [
-                {"key": "a", "type": "application", "name": "Fiftieth", "properties": {}},
+                {"key": "a", "type": "application", "name": "Twenty-fifth", "properties": {}},
                 {"key": "t", "type": "cloud_service", "name": "Our AWS", "properties": {}},
             ], "updates": [], "relationships": [{"type": "runs_on", "from_key": "a", "to_key": "t", "from_type": "application", "to_type": "cloud_service"}]})
             return res, await count()
 
     res, counted = asyncio.run(go())
     assert res.status_code == 200, res.text
-    assert counted == 50
+    assert counted == 25
 
 
 @pg
 def test_switching_a_server_into_an_app_needs_room():
     async def go():
-        async with _workspace(stored=50, others=1) as (client, base, _count):
+        async with  _workspace(stored=25, others=1) as (client, base, _count):
             server = (await client.get(f"{base}/objects?type=model")).json()["items"][0]
             switch = await client.post(f"{base}/objects/{server['id']}/switch-type", json={"type": "application"})
             return switch

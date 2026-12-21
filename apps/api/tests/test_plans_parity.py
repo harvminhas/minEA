@@ -69,7 +69,7 @@ def test_pack_limits_cap_editors_at_licences():
 def test_free_limits_unchanged_plus_one_editor():
     limits = pf.limits_for_plan("free")
     assert limits["max_workspaces"] == 1
-    assert limits["max_objects_per_workspace"] == 50
+    assert limits["max_objects_per_workspace"] == 25
     assert limits["max_pending_invites"] == 0
     assert limits["max_admins"] == limits["max_members"] == limits["max_viewers"] == 0
     assert limits["max_active_share_links"] == 1

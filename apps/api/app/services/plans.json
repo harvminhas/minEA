@@ -8,7 +8,7 @@
       "monthly_usd": 0,
       "yearly_usd": 0,
       "ai_answers_per_month": 25,
-      "apps_agents_per_workspace": 50,
+      "apps_agents_per_workspace": 25,
       "onboarding_hours": 0
     },
     "starter": {

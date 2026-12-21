@@ -28,7 +28,7 @@ def test_free_caps_every_written_key_so_a_downgrade_overwrites_nulls():
     assert set(LIMIT_KEYS) == set(WRITTEN_KEYS)
     for key in LIMIT_KEYS:
         assert free[key] is not None, key
-    assert free["max_workspaces"] == 1 and free["max_objects_per_workspace"] == 50
+    assert free["max_workspaces"] == 1 and free["max_objects_per_workspace"] == 25
     assert free["max_active_share_links"] == 1 and free["max_editor_seats"] == 1
     assert free["max_admins"] == free["max_members"] == free["max_viewers"] == free["max_pending_invites"] == 0
 
@@ -135,7 +135,7 @@ def test_missing_rows_use_the_plan_default():
     assert free_q == 25
     for key in ALL_KEYS:
         assert free[key] == limits_for_plan("free")[key], key
-    assert free["max_objects_per_workspace"] == 50 and free["max_workspaces"] == 1 and free["max_active_share_links"] == 1
+    assert free["max_objects_per_workspace"] == 25 and free["max_workspaces"] == 1 and free["max_active_share_links"] == 1
     starter, starter_q = out[("starter", "sub_s")]
     assert starter_q == 500
     assert starter["max_workspaces"] is None and starter["max_objects_per_workspace"] is None and starter["max_editor_seats"] == 1
@@ -172,7 +172,7 @@ def test_free_orgs_still_hit_their_caps():
     assert admins[0] is False and invites[0] is False
     assert second[0] is True
     assert third[0] is False and third[1]["max"] == 2  # was allowed one past the cap
-    assert objects == 50
+    assert objects == 25
 
 
 @pg

@@ -532,7 +532,7 @@ export function AskAdd({
   const loaded = Boolean(catalog.data);
   const estate = useMemo(() => estateItems(objects), [objects]);
 
-  // Room on the plan (Free: 50 apps & AI agents per workspace), checked before saving so a long paste gets the
+  // Room on the plan (Free: 25 apps & AI agents per workspace), checked before saving so a long paste gets the
   // upgrade panel instead of a refused batch. The server's count and cap include org overrides.
   const { activeOrg } = useAppStore();
   const roomKey = ["object-room", orgSlug, workspaceSlug] as const;

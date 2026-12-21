@@ -18,6 +18,6 @@ def test_plan_max_reference_architectures():
 def test_reference_architecture_limit_message():
     msg = reference_architecture_limit_message("free")
     assert msg == (
-        "Your Free plan includes 1 reference architecture. "
+        "Your Free plan includes 1 blueprint. "
         "Upgrade in Plan & billing to create more, or delete your existing one."
     )

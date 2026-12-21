@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { overLimitCopy, roomHintText, type LimitState } from "@/lib/object-limit";
 
-/** "50 left on Free" / "Free is full (50 of 50)" next to the cards' title. */
+/** "25 left on Free" / "Free is full (25 of 25)" next to the cards' title. */
 export function RoomHint({ limit }: { limit: LimitState }) {
   const tone = limit.over
     ? "border-[#f5d0a9] bg-[#fff7ed] text-[#9a3412]"

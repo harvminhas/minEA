@@ -199,8 +199,21 @@ async def _count_role_usage(db: AsyncSession, org_id: uuid.UUID, role: str) -> i
 
 
 async def get_object_cap(db: AsyncSession, org_id: uuid.UUID) -> int | None:
-    """max_objects_per_workspace (apps & AI agents) for the org: NULL row = no cap, no row = plan default."""
-    return await get_org_limit(db, org_id, "max_objects_per_workspace")
+    """max_objects_per_workspace (apps & AI agents) for the org: NULL row = no cap, no row = plan default.
+
+    Free orgs created before the Free cap dropped from 50 to 25 still hold a stored 50. On Free a
+    stored cap never exceeds the current plan default, so those orgs get 25 without a migration.
+    A stored cap below the default (a deliberate lower override) is kept."""
+    value = await _stored_limit(db, org_id, "max_objects_per_workspace")
+    if value is _MISSING:
+        return await plan_default_limit(db, org_id, "max_objects_per_workspace")
+    if value is None:
+        return None
+    if await _org_plan(db, org_id) == "free":
+        default = await plan_default_limit(db, org_id, "max_objects_per_workspace")
+        if default is not None:
+            return min(value, default)
+    return value
 
 
 # What max_objects_per_workspace counts: apps and AI agents. Everything else (platforms/tenants,
@@ -264,7 +277,11 @@ async def check_limit(
     pending_delta: int = 0,
 ) -> tuple[bool, dict | None]:
     """Return (ok, error_detail). null limit value means unlimited."""
-    cap = await get_org_limit(db, org_id, limit_key)
+    cap = (
+        await get_object_cap(db, org_id)
+        if limit_key == "max_objects_per_workspace"
+        else await get_org_limit(db, org_id, limit_key)
+    )
     if cap is None:
         return True, None
 

@@ -14,16 +14,18 @@ const labels = (advanced: boolean, path = "") =>
   visibleModelNavGroups(modelNavGroups(B), advanced, path).flatMap((group) => group.items.map((item) => item.label));
 const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("Overview sits alone, then Business, Technology, Organisation, Plan", () => {
+test("Overview sits alone, then Business, Technology, Blueprints, Plan, Organisation", () => {
   const groups = visibleModelNavGroups(modelNavGroups(B), false);
-  assert.deepEqual(groups.map((group) => group.label), [null, "Business", "Technology", "Organisation", "Plan"]);
+  assert.deepEqual(groups.map((group) => group.label), [null, "Business", "Technology", "Blueprints", "Plan", "Organisation"]);
   assert.deepEqual(groups[0]!.items.map((item) => item.label), ["Overview"]);
   assert.deepEqual(groups[1]!.items.map((item) => item.label), ["Capabilities", "Data domains", "Sensitive data"]);
   assert.deepEqual(groups[2]!.items.map((item) => item.label), [
     "Applications", "Platforms & cloud", "Servers & devices", "Data stores", "Connections",
   ]);
-  assert.deepEqual(groups[3]!.items.map((item) => item.label), ["Vendors & contracts", "People & teams"]);
-  assert.deepEqual(groups[4]!.items.map((item) => item.label), ["Reference architectures", "Roadmap & renewals", "Investments"]);
+  assert.deepEqual(groups[3]!.items.map((item) => item.label), ["Draw with AI"]);
+  assert.deepEqual(groups[4]!.items.map((item) => item.label), ["Roadmap & renewals", "Investments"]);
+  assert.deepEqual(groups[5]!.items.map((item) => item.label), ["Vendors & contracts", "People & teams"]);
+  assert.ok(!labels(true).includes("Reference architectures"));
 });
 
 test("Advanced reveals only Processes, at the end of Business", () => {

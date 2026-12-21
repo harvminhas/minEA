@@ -31,7 +31,7 @@ test("pack prices and licences match Harvinder's decisions", () => {
   );
   assert.equal(CATALOG.free.licences, 1);
   assert.equal(CATALOG.free.monthlyUsd, 0);
-  assert.equal(CATALOG.free.appsAgentsPerWorkspace, 50);
+  assert.equal(CATALOG.free.appsAgentsPerWorkspace, 25);
   assert.equal(PRICE_NOTE, "Prices in USD. Taxes may apply.");
 });
 
@@ -161,7 +161,7 @@ test("pricing card lines: licences, free viewers, AI and onboarding hours", () =
   assert.deepEqual(planIncludes(CATALOG.free).slice(0, 5), [
     "1 editor",
     "Unlimited free viewers",
-    "Up to 50 apps & AI agents",
+    "Up to 25 apps & AI agents",
     "Unlimited servers, platforms, data and everything else",
     "25 AI answers / month",
   ]);

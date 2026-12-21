@@ -1,12 +1,12 @@
 /**
- * The plan's limit on apps & AI agents per workspace (stored as max_objects_per_workspace: 50 on
+ * The plan's limit on apps & AI agents per workspace (stored as max_objects_per_workspace: 25 on
  * Free, none on Starter and up). Only applications and AI agents count; servers, platforms/tenants,
  * AI models, capabilities, data, locations, vendors and the rest are unlimited on every plan.
  *
  * The API refuses a create that would pass the cap with
  *   403 {"code":"limit_exceeded","limit":"max_objects_per_workspace","current","max","adding","remaining","plan"}
  * apiFetch turns that into an ObjectLimitError whose message is the friendly line below, so every
- * single-add form that shows err.message reads "Free includes up to 50 apps & AI agents…" instead of raw JSON,
+ * single-add form that shows err.message reads "Free includes up to 25 apps & AI agents…" instead of raw JSON,
  * and a toast with the right upgrade link pops up (see ObjectLimitNotice). The Add cards pre-check
  * with GET …/objects/limit and, when a list is over the limit, save nothing and show the shorten-the-list message instead.
  */

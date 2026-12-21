@@ -10,9 +10,9 @@ test("only Free, Starter and Business, matching the API", () => {
 });
 
 test("plan and change summaries come from the plan catalogue", () => {
-  assert.equal(planSummary("free"), "1 licence · 50 apps & agents · 25 AI answers/mo");
+  assert.equal(planSummary("free"), "1 licence · 25 apps & agents · 25 AI answers/mo");
   assert.equal(planSummary("business"), "10 licences · unlimited · 5,000 AI answers/mo");
-  assert.equal(changeSummary("free", "business"), "Free → Business: licences 1 → 10, AI answers 25 → 5,000, apps & agents 50 → unlimited. Nobody loses access.");
+  assert.equal(changeSummary("free", "business"), "Free → Business: licences 1 → 10, AI answers 25 → 5,000, apps & agents 25 → unlimited. Nobody loses access.");
   assert.match(changeSummary("business", "free"), /People already editing keep access/);
 });
 
