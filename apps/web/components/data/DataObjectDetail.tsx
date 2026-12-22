@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTenancy } from "@/lib/tenancy";
@@ -24,6 +25,10 @@ import {
   DetailPanelCloseButton,
   DetailSection,
 } from "@/components/ui/DetailPanel";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
+import { dataObjectListKey, removeEntitiesFromList } from "@/lib/data-model-cache";
+import { toast } from "@/hooks/use-toast";
+
 import { excludeTechDebtRelationships } from "@/lib/relationship-display";
 import { useObjectTechDebtSummary } from "@/lib/use-object-tech-debt";
 import {
@@ -39,7 +44,7 @@ import {
 import { useDataDomainOptions } from "@/lib/use-data-domains";
 import { useApplicationOptions } from "@/lib/use-application-options";
 import { usePermissions } from "@/lib/use-permissions";
-import type { DataObjectProperties, MinEAObject } from "@minea/types";
+import type { DataObjectProperties, MinEAObject, ObjectListResponse } from "@minea/types";
 import {
   DataQualityAssessmentFields,
   DataQualityBadge,
@@ -84,7 +89,9 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
   const { getToken, user } = useAuth();
   const { orgSlug, workspaceSlug, basePath } = useTenancy();
   const queryClient = useQueryClient();
-  const { canEdit } = usePermissions();
+  const { canEdit, canDelete } = usePermissions();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const enabled = useAuthQueryEnabled(entityId);
 
   const [activeTab, setActiveTab] = useState<ObjectDrawerTabId>(initialTab);
@@ -279,6 +286,36 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
     },
   });
 
+  const handleDeleteEntity = () => {
+    if (deleteBusy || !entity) return;
+    const name = entity.name;
+    setDeleteBusy(true);
+    const listKey = dataObjectListKey(orgSlug, workspaceSlug);
+    const snapshot = queryClient.getQueryData<ObjectListResponse>(listKey);
+    // Remove the entity from the Data model immediately, then delete on the server.
+    removeEntitiesFromList(queryClient, listKey, [entityId]);
+    setConfirmDelete(false);
+    onClose();
+    void (async () => {
+      try {
+        const token = await getToken();
+        await objectsApi.delete(orgSlug, workspaceSlug, entityId, token!);
+        void queryClient.invalidateQueries({ queryKey: ["relationships"], refetchType: "none" });
+        void queryClient.invalidateQueries({ queryKey: ["data-domain"], refetchType: "none" });
+      } catch (err) {
+        if (snapshot) queryClient.setQueryData<ObjectListResponse>(listKey, snapshot);
+        const reason = err instanceof Error ? err.message : "Please try again";
+        toast({
+          title: "Entity not deleted",
+          description: `Couldn't delete ${name}: ${reason}`,
+          variant: "destructive",
+        });
+      } finally {
+        setDeleteBusy(false);
+      }
+    })();
+  };
+
   const refreshEntity = () => {
     queryClient.invalidateQueries({ queryKey: ["data-entity", orgSlug, workspaceSlug, entityId] });
     queryClient.invalidateQueries({ queryKey: ["object", orgSlug, workspaceSlug, entityId] });
@@ -352,6 +389,18 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
                 <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold bg-violet-100 text-violet-700 capitalize">
                   {classification}
                 </span>
+                {canDelete && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="rounded-md p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors"
+                    title="Delete"
+                    aria-label="Delete data entity"
+                    data-testid="delete-data-entity"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
                 <DetailPanelCloseButton onClose={onClose} />
               </div>
             </div>
@@ -557,6 +606,16 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
           />
         )}
       </DetailPanel>
+
+      {canDelete && confirmDelete && (
+        <ConfirmDeleteDialog
+          title={`Delete ${entity.name}?`}
+          message="Its links (System of Record, domain, related entities) and quality assessment will be removed. This cannot be undone."
+          onConfirm={handleDeleteEntity}
+          onCancel={() => setConfirmDelete(false)}
+          isPending={deleteBusy}
+        />
+      )}
 
       {assignTarget && (
         <AssignDataLinkDialog

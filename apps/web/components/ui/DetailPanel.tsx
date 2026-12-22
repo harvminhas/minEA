@@ -8,7 +8,7 @@ interface DetailPanelProps {
   header: React.ReactNode;
   footer?: React.ReactNode;
   children: React.ReactNode;
-  /** default: 480px — wide: up to ~840px / 60vw for rich tabs (system drawer, etc.) */
+  /** default: 640–680px on desktop, full width on phones — wide: up to ~840px / 60vw for rich tabs (system drawer, etc.) */
   size?: "default" | "wide";
 }
 
@@ -19,7 +19,7 @@ export function DetailPanel({ onClose, header, footer, children, size = "default
       <div
         className={cn(
           "fixed right-0 top-0 h-full bg-white shadow-xl z-[90] flex flex-col overflow-hidden",
-          size === "wide" ? "w-[min(840px,60vw)] max-w-[95vw]" : "w-[480px]"
+          size === "wide" ? "w-[min(840px,60vw)] max-w-[95vw]" : "w-full sm:w-[640px] lg:w-[680px]"
         )}
       >
         {header}

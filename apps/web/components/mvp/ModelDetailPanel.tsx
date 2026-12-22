@@ -159,7 +159,7 @@ export function ModelDetailPanel({
 
   return (
     <>
-    <aside className="flex h-full w-[470px] flex-shrink-0 flex-col border-l border-[#e7e8ee] bg-white">
+    <aside className="flex h-full w-full sm:w-[640px] lg:w-[680px] flex-shrink-0 flex-col border-l border-[#e7e8ee] bg-white">
       <div className="flex items-start gap-3 border-b border-[#eef0f4] px-5 py-4">
         <div className="min-w-0 flex-1">
           {nameDef ? (

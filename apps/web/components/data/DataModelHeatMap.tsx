@@ -226,6 +226,11 @@ export function DataModelHeatMap({
   const [openMenuDomainId, setOpenMenuDomainId] = useState<string | null>(null);
   const [deletingDomain, setDeletingDomain] = useState<MinEAObject | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  // Entity delete (card / table row) & "Delete all unassigned entities"
+  const [deletingEntity, setDeletingEntity] = useState<MinEAObject | null>(null);
+  const [confirmDeleteUnassigned, setConfirmDeleteUnassigned] = useState(false);
+  const [unassignedMenuOpen, setUnassignedMenuOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const { data: orgData } = useQuery({
     queryKey: ["org", orgSlug],
@@ -520,10 +525,54 @@ export function DataModelHeatMap({
     }
   };
 
+  /** Optimistically drop entities from the Data model, delete them in parallel, restore any that failed. */
+  const deleteEntities = (targets: MinEAObject[]) => {
+    const real = targets.filter((t) => !isOptimisticId(t.id));
+    if (real.length === 0) return;
+    const listKey = dataObjectListKey(orgSlug, workspaceSlug);
+    setDeleteError(null);
+    removeEntitiesFromList(
+      queryClient,
+      listKey,
+      real.map((t) => t.id)
+    );
+    if (selectedEntity && real.some((t) => t.id === selectedEntity.id)) setSelectedEntity(null);
+
+    void (async () => {
+      let token: string | null = null;
+      try {
+        token = await getToken();
+      } catch {
+        token = null;
+      }
+      const results = await Promise.allSettled(
+        real.map((t) => objectsApi.delete(orgSlug, workspaceSlug, t.id, token!))
+      );
+      const failed = real.filter((_, i) => results[i].status === "rejected");
+      if (failed.length > 0) {
+        // Put back only the entities whose delete failed (keep their original order).
+        insertEntitiesIntoList(queryClient, listKey, failed);
+        const firstErr = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+        const reason = firstErr?.reason instanceof Error ? firstErr.reason.message : "Please try again";
+        const message =
+          failed.length === 1
+            ? `Couldn't delete ${failed[0].name}: ${reason}`
+            : `Couldn't delete ${failed.length} entities (${failed.map((f) => f.name).join(", ")}): ${reason}`;
+        setDeleteError(message);
+        toast({ title: "Delete failed", description: message, variant: "destructive" });
+      }
+      if (failed.length < real.length) {
+        void queryClient.invalidateQueries({ queryKey: ["relationships"], refetchType: "none" });
+        void queryClient.invalidateQueries({ queryKey: ["data-domain"], refetchType: "none" });
+      }
+    })();
+  };
+
   const isLoading = domainsLoading || entitiesLoading;
   const orgPlan = orgData?.plan ?? activeOrg?.plan;
 
   const unassignedEntities = entitiesByDomainKey.get(UNASSIGNED_KEY) ?? [];
+  const allUnassignedEntities = allEntitiesByDomainKey.get(UNASSIGNED_KEY) ?? [];
   const showUnassignedBand =
     unassignedEntities.length > 0 || addingInDomainKey === UNASSIGNED_KEY;
 
@@ -605,6 +654,7 @@ export function DataModelHeatMap({
             <h3 className={cn("text-[13.5px] font-semibold leading-snug", surface.title)}>
               {entity.obj.name}
             </h3>
+            <div className="flex items-start gap-1 shrink-0">
             {entity.sensitivityTags.length > 0 && (
               <div className="flex flex-wrap justify-end gap-1 shrink-0">
                 {entity.sensitivityTags.slice(0, 2).map((tag) => (
@@ -620,6 +670,22 @@ export function DataModelHeatMap({
                 ))}
               </div>
             )}
+            {canDelete && !isOptimisticId(entity.obj.id) && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDeletingEntity(entity.obj);
+                }}
+                title="Delete entity"
+                aria-label={`Delete ${entity.obj.name}`}
+                data-testid={`entity-delete-${entity.obj.id}`}
+                className="-mr-1 -mt-0.5 rounded p-1 text-gray-400 opacity-0 transition-opacity hover:bg-red-50 hover:text-red-500 focus:opacity-100 group-hover:opacity-100"
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+            </div>
           </div>
 
           <div>
@@ -934,12 +1000,17 @@ export function DataModelHeatMap({
                   <th className="px-4 py-3">System of Record</th>
                   <th className="px-4 py-3">Quality</th>
                   <th className="px-4 py-3 text-right">Gaps</th>
+                  {canDelete && (
+                    <th className="w-12 px-2 py-3">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {filteredEntities.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-gray-400">
+                    <td colSpan={canDelete ? 7 : 6} className="px-4 py-8 text-center text-sm text-gray-400">
                       No entities match the current filter.
                     </td>
                   </tr>
@@ -1002,6 +1073,25 @@ export function DataModelHeatMap({
                       <td className="px-4 py-3 text-right text-xs text-gray-500">
                         {entity.gapCount > 0 ? entity.gapCount : "—"}
                       </td>
+                      {canDelete && (
+                        <td className="px-2 py-3 text-right">
+                          {!isOptimisticId(entity.obj.id) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeletingEntity(entity.obj);
+                              }}
+                              title="Delete entity"
+                              aria-label={`Delete ${entity.obj.name}`}
+                              data-testid={`table-delete-${entity.obj.id}`}
+                              className="rounded p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-500"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -1163,9 +1253,41 @@ export function DataModelHeatMap({
                 <div className="relative flex flex-col justify-between gap-3 bg-[#fafaf9] p-4 pl-5 border-b lg:border-b-0 lg:border-r border-stone-200/80">
                   <div className="absolute inset-y-0 left-0 w-[5px] bg-stone-400" />
                   <div className="space-y-1">
+                    <div className="flex items-start justify-between gap-1">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
                       No domain
                     </span>
+                    {canDelete && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setUnassignedMenuOpen((v) => !v)}
+                          aria-label="Unassigned actions"
+                          data-testid="domain-menu-unassigned"
+                          className="-mt-1 rounded p-1 text-stone-400 hover:bg-stone-200/60 hover:text-stone-700"
+                        >
+                          <MoreVertical size={14} />
+                        </button>
+                        {unassignedMenuOpen && (
+                          <div className="absolute right-0 top-7 z-20 w-60 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUnassignedMenuOpen(false);
+                                setConfirmDeleteUnassigned(true);
+                              }}
+                              disabled={allUnassignedEntities.length === 0}
+                              data-testid="delete-all-unassigned"
+                              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-600 hover:bg-rose-50 disabled:opacity-40"
+                            >
+                              <Trash2 size={12} />
+                              Delete all unassigned entities ({allUnassignedEntities.length})
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    </div>
                     <div className="text-[15px] font-bold text-gray-900">Unassigned</div>
                     <p className="text-xs text-stone-500">
                       {unassignedEntities.length}{" "}
@@ -1270,6 +1392,43 @@ export function DataModelHeatMap({
           onClose={() => setShowAiModal(false)}
           onApplied={refreshAll}
         />
+      )}
+
+      {deletingEntity && (
+        <ConfirmDeleteDialog
+          title={`Delete ${deletingEntity.name}?`}
+          message="Its links (System of Record, domain, related entities) and quality assessment will be removed. This cannot be undone."
+          onCancel={() => setDeletingEntity(null)}
+          onConfirm={() => {
+            deleteEntities([deletingEntity]);
+            setDeletingEntity(null);
+          }}
+        />
+      )}
+
+      {confirmDeleteUnassigned && (
+        <ConfirmDeleteDialog
+          title={`Delete ${allUnassignedEntities.length} unassigned ${allUnassignedEntities.length === 1 ? "entity" : "entities"}?`}
+          message="Their links (System of Record, related entities) and quality assessments will be removed. This cannot be undone."
+          onCancel={() => setConfirmDeleteUnassigned(false)}
+          onConfirm={() => {
+            deleteEntities(allUnassignedEntities.map((e) => e.obj));
+            setConfirmDeleteUnassigned(false);
+          }}
+        />
+      )}
+
+      {deleteError && (
+        <div
+          role="alert"
+          data-testid="entity-delete-error"
+          className="fixed bottom-6 left-1/2 z-[120] flex -translate-x-1/2 items-center gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700 shadow-lg"
+        >
+          <span>{deleteError}</span>
+          <button type="button" onClick={() => setDeleteError(null)} className="text-rose-500 hover:text-rose-800" aria-label="Dismiss">
+            ✕
+          </button>
+        </div>
       )}
 
       {deletingDomain && (
