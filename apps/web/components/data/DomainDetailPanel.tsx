@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Flag, Trash2 } from "lucide-react";
+import { Flag, Plus, Trash2 } from "lucide-react";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,6 +33,7 @@ import {
 } from "@/lib/data-domain-assignment";
 import type { MinEAObject } from "@minea/types";
 import { OwnerPicker, usePeopleTeams, type OwnerPick } from "@/components/people/OwnerPicker";
+import { parseEntityInputList } from "@/lib/data-quality-assessment";
 
 interface Props {
   domainId: string;
@@ -81,6 +82,9 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   const queryClient = useQueryClient();
   const { canEdit, canDelete } = usePermissions();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [newEntityInput, setNewEntityInput] = useState("");
+  const [addingEntity, setAddingEntity] = useState(false);
+  const [addEntityError, setAddEntityError] = useState<string | null>(null);
   const enabled = useAuthQueryEnabled(domainId);
 
   const [activeTab, setActiveTab] = useState<ObjectDrawerTabId>("details");
@@ -307,6 +311,34 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   const unassignedEntityCount = countUnassignedEntities(entitiesData?.items ?? []);
   const unassignedStoreCount = countUnassignedStores(storesData?.items ?? []);
 
+  const handleAddEntities = async () => {
+    const names = parseEntityInputList(newEntityInput);
+    if (names.length === 0 || addingEntity) return;
+    setAddingEntity(true);
+    setAddEntityError(null);
+    try {
+      const token = await getToken();
+      for (const name of names) {
+        await dataApi.createEntity(
+          orgSlug,
+          workspaceSlug,
+          { name, data_domain_id: domainId },
+          token!
+        );
+      }
+      setNewEntityInput("");
+      queryClient.invalidateQueries({ queryKey: ["data-domain", orgSlug, workspaceSlug, domainId] });
+      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "data_object"] });
+      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "data_domain"] });
+      queryClient.invalidateQueries({ queryKey: ["relationships"] });
+      onUpdate();
+    } catch (err) {
+      setAddEntityError(err instanceof Error ? err.message : "Could not add entity");
+    } finally {
+      setAddingEntity(false);
+    }
+  };
+
   return (
     <>
       <DetailPanel
@@ -440,12 +472,46 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
 
             <DetailSection
               title="Entities in this domain"
-              hint="Assign from each entity's Details tab. Many entities can belong to one domain."
+              hint="Add entities directly to this domain, or paste a list."
             >
               <RollupList
                 items={rollup.entities}
-                emptyLabel="No entities assigned yet — set domain on each entity record."
+                emptyLabel="No entities assigned yet."
               />
+              {canEdit && (
+                <div className="mt-3 space-y-1.5" data-testid="domain-detail-add-entity">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newEntityInput}
+                      onChange={(e) => setNewEntityInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleAddEntities();
+                        }
+                      }}
+                      placeholder="Enter one or paste a list"
+                      disabled={addingEntity}
+                      data-testid="domain-detail-add-entity-input"
+                      className="flex-1 rounded-md border border-gray-200 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleAddEntities()}
+                      disabled={addingEntity || !newEntityInput.trim()}
+                      data-testid="domain-detail-add-entity-submit"
+                      className="inline-flex items-center gap-1 rounded-md bg-[#5b4ce6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4c3ed4] disabled:opacity-40"
+                    >
+                      <Plus size={13} />
+                      {addingEntity ? "Adding…" : "Add entity"}
+                    </button>
+                  </div>
+                  {addEntityError && (
+                    <p className="text-xs text-red-600">{addEntityError}</p>
+                  )}
+                </div>
+              )}
             </DetailSection>
 
             <DetailSection

@@ -15,6 +15,8 @@ interface Props {
   showHistory?: boolean;
   /** Defaults to "Relationships". Data entities use "Links". */
   relationshipsTabLabel?: string;
+  /** Defaults to "Assessment". Data entities use "Quality assessment". */
+  assessmentTabLabel?: string;
   /** Defaults to the Details tab used by the repository drawer. Record pages pass Overview. */
   firstTab?: { id: "details" | "overview"; label: string };
   historyCount?: number;
@@ -31,6 +33,7 @@ export function ObjectDrawerTabs({
   showTechDebt = true,
   showHistory = true,
   relationshipsTabLabel = "Relationships",
+  assessmentTabLabel = "Assessment",
   firstTab = { id: "details", label: "Details" },
   historyCount = 0,
   className,
@@ -42,7 +45,7 @@ export function ObjectDrawerTabs({
     badgeTone?: "alert" | "neutral";
   }[] = [{ id: firstTab.id, label: firstTab.label }];
   if (showAssessment) {
-    tabs.push({ id: "assessment", label: "Assessment" });
+    tabs.push({ id: "assessment", label: assessmentTabLabel });
   }
   if (showRelationships) {
     tabs.push({

@@ -2,7 +2,7 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -16,6 +16,7 @@ from app.ai.gemini_client import is_configured
 from app.services.ask_quota import take_question
 from app.ai.chat import stream_chat
 from app.ai.ingestion import extract_from_text
+from app.ai.data_model_suggest import suggest_data_model
 from app.ai.insights import generate_insights, insight_to_dict
 from app.database import get_db
 from app.models.insights import AiInsight
@@ -26,7 +27,7 @@ from app.schemas.relationships import triple_allowed
 from app.services.relationship_write import save_relationship
 from app.services.audit import log_audit
 from app.services.authorization import counted_types, require_limit, require_object_room
-from app.services.plan_features import assert_plan_allows_ai_chat
+from app.services.plan_features import assert_plan_allows_ai_chat, assert_plan_allows_ai_data_model
 from app.services.tenancy import TenancyContext, get_workspace_context
 
 logger = logging.getLogger(__name__)
@@ -406,3 +407,25 @@ async def autonomous_risks(
     )
     irreversible_tools = irreversible_tools_result.scalars().all()
     return [{"id": str(t.id), "name": t.name, "properties": t.properties} for t in irreversible_tools]
+
+
+class DataModelSuggestRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=2000)
+
+
+@router.post("/data-model-suggest")
+async def data_model_suggest(
+    body: DataModelSuggestRequest,
+    ctx: TenancyContext = Depends(get_workspace_context),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    await ctx.require_write(db)
+    assert_plan_allows_ai_data_model(ctx.org.plan)
+    assert ctx.workspace
+    try:
+        return await suggest_data_model(db, ctx.workspace.id, ctx.org_id, body.prompt)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc

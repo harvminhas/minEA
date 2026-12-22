@@ -280,3 +280,16 @@ async def require_reference_architecture_room(
             "current": existing,
         },
     )
+
+
+def assert_plan_allows_ai_data_model(plan: str | None) -> None:
+    if not is_paid_plan(plan):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "upgrade_required",
+                "message": "AI Data Model Builder is available on paid plans. Upgrade to Pro or Business to use Build with AI.",
+                "feature": "ai_data_model",
+                "plan": normalize_plan(plan),
+            },
+        )

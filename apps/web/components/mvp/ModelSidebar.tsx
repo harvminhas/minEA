@@ -45,6 +45,7 @@ const SIDEBAR_BLUEPRINT_LIMIT = 3;
 const ICONS: Record<string, SidebarIcon> = {
   overview: LayoutGrid,
   capabilities: Map,
+  "data-model": Layers,
   "data-domains": Layers,
   "sensitive-data": Lock,
   processes: Workflow,
@@ -142,6 +143,7 @@ export function ModelSidebar({
     vendors: catalog.data ? stats.vendorCount : undefined,
     people,
     capabilities: catalog.data ? l2Capabilities(catalog.data.objects).length : undefined,
+    "data-model": countTypes(["data_object"]),
     "sensitive-data": countTypes(["data_object"]),
     "data-stores": countTypes(["data_store"]),
     "data-domains": countTypes(["data_domain"]),

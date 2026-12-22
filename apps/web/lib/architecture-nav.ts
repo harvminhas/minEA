@@ -45,8 +45,12 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
       label: "Business",
       items: [
         { key: "capabilities", label: "Capabilities", href: `${basePath}/model/capabilities`, match: ["/model/capabilities", "/business/capabilities"] },
-        { key: "data-domains", label: "Data domains", href: `${basePath}/data/data-domains`, match: ["/data/data-domains"] },
-        { key: "sensitive-data", label: "Sensitive data", href: `${basePath}/data/data-objects`, match: ["/data/data-objects"] },
+        {
+          key: "data-model",
+          label: "Data model",
+          href: `${basePath}/data/data-domains`,
+          match: ["/data/data-domains", "/data/data-objects", "/data/model", "/data/domains", "/data/sensitive-data"],
+        },
         { key: "processes", label: "Processes", href: `${basePath}/views/processes`, match: ["/views/processes"], advanced: true, countKey: "processes" },
       ],
     },

@@ -1,0 +1,1104 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  LayoutGrid,
+  MoreVertical,
+  Plus,
+  Sparkles,
+  Table as TableIcon,
+  Trash2,
+} from "lucide-react";
+import { useAuth } from "@/lib/auth-context";
+import { useTenancy } from "@/lib/tenancy";
+import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
+import { usePermissions } from "@/lib/use-permissions";
+import { useAppStore } from "@/lib/store";
+import { dataApi, objectsApi, orgsApi, relationshipsApi } from "@/lib/api-client";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
+import { CreateDataPanel } from "@/components/data/CreateDataPanel";
+import { DomainDetailPanel } from "@/components/data/DomainDetailPanel";
+import { EntityDetailPanel } from "@/components/data/EntityDetailPanel";
+import { BuildDataModelWithAiModal } from "@/components/data/BuildDataModelWithAiModal";
+import { DataQualityBadge } from "@/components/data/DataQualityAssessmentFields";
+import type { ObjectDrawerTabId } from "@/components/risk/ObjectDrawerTabs";
+import {
+  domainQualityRollup,
+  effectiveDataQuality,
+  isSensitiveEntity,
+  parseEntityInputList,
+  parseEntitySensitivityTags,
+  readDataQualityAssessment,
+  type DqOverallRating,
+} from "@/lib/data-quality-assessment";
+import { isLegacyDefaultDomain } from "@/lib/data-domain-assignment";
+import { cn } from "@/lib/utils";
+import type { MinEAObject, Relationship } from "@minea/types";
+
+export type DataModelLens = "quality" | "sensitivity" | "governance" | "sor";
+export type DataModelFilter = "all" | "sensitive" | "at_risk" | "no_sor";
+export type DataModelViewMode = "heatmap" | "table";
+
+const UNASSIGNED_KEY = "__unassigned__";
+
+interface EnrichedEntity {
+  obj: MinEAObject;
+  domainId: string | null;
+  domainName: string;
+  sensitivityTags: string[];
+  isSensitive: boolean;
+  sorAppId: string | null;
+  sorAppName: string | null;
+  quality: DqOverallRating | null;
+  gapCount: number;
+}
+
+function sensitivityBadgeTone(tag: string): string {
+  const low = tag.toLowerCase();
+  if (low === "pii") return "bg-violet-50 text-violet-700 border-violet-200";
+  if (low === "financial") return "bg-sky-50 text-sky-700 border-sky-200";
+  if (low === "restricted" || low === "regulated") return "bg-rose-50 text-rose-700 border-rose-200";
+  return "bg-stone-100 text-stone-700 border-stone-200";
+}
+
+function entityCardSurface(entity: EnrichedEntity, lens: DataModelLens): {
+  card: string;
+  title: string;
+} {
+  if (lens === "quality") {
+    if (entity.quality === "strong") {
+      return {
+        card: "bg-[#ecfdf5] border-[#a7f3d0] hover:border-[#6ee7b7]",
+        title: "text-[#065f46]",
+      };
+    }
+    if (entity.quality === "adequate") {
+      return {
+        card: "bg-[#fffbeb] border-[#fde68a] hover:border-[#fcd34d]",
+        title: "text-[#92400e]",
+      };
+    }
+    if (entity.quality === "at_risk") {
+      return {
+        card: "bg-[#fff1f2] border-[#fecdd3] hover:border-[#fda4af]",
+        title: "text-[#9f1239]",
+      };
+    }
+    return {
+      card: "bg-[#f8f9fb] border-[#e2e5ec] hover:border-[#cbd2df]",
+      title: "text-[#1e2433]",
+    };
+  }
+
+  if (lens === "sensitivity") {
+    const lowTags = entity.sensitivityTags.map((t) => t.toLowerCase());
+    if (lowTags.includes("pii") || lowTags.includes("restricted") || lowTags.includes("regulated")) {
+      return {
+        card: "bg-[#f5f3ff] border-[#ddd6fe] hover:border-[#c4b5fd]",
+        title: "text-[#4c1d95]",
+      };
+    }
+    if (lowTags.includes("financial") || lowTags.includes("health")) {
+      return {
+        card: "bg-[#f0f9ff] border-[#bae6fd] hover:border-[#7dd3fc]",
+        title: "text-[#0c4a6e]",
+      };
+    }
+    if (entity.sensitivityTags.length > 0) {
+      return {
+        card: "bg-[#fffbeb] border-[#fde68a] hover:border-[#fcd34d]",
+        title: "text-[#92400e]",
+      };
+    }
+    return {
+      card: "bg-[#f8f9fb] border-[#e2e5ec] hover:border-[#cbd2df]",
+      title: "text-[#1e2433]",
+    };
+  }
+
+  if (lens === "governance") {
+    const hasDomain = Boolean(entity.domainId);
+    const hasSor = Boolean(entity.sorAppName);
+    const hasQuality = entity.quality !== null;
+    if (hasDomain && hasSor && hasQuality) {
+      return {
+        card: "bg-[#ecfdf5] border-[#a7f3d0] hover:border-[#6ee7b7]",
+        title: "text-[#065f46]",
+      };
+    }
+    if (hasDomain && (hasSor || hasQuality)) {
+      return {
+        card: "bg-[#fffbeb] border-[#fde68a] hover:border-[#fcd34d]",
+        title: "text-[#92400e]",
+      };
+    }
+    return {
+      card: "bg-[#fff1f2] border-[#fecdd3] hover:border-[#fda4af]",
+      title: "text-[#9f1239]",
+    };
+  }
+
+  // System of Record lens
+  if (entity.sorAppName) {
+    return {
+      card: "bg-[#ecfdf5] border-[#a7f3d0] hover:border-[#6ee7b7]",
+      title: "text-[#065f46]",
+    };
+  }
+  return {
+    card: "bg-[#fffbeb] border-[#fde68a] hover:border-[#fcd34d]",
+    title: "text-[#92400e]",
+  };
+}
+
+export function DataModelHeatMap({
+  initialFilter = "all",
+}: {
+  initialFilter?: DataModelFilter;
+}) {
+  const searchParams = useSearchParams();
+  const { getToken } = useAuth();
+  const { orgSlug, workspaceSlug } = useTenancy();
+  const { activeOrg } = useAppStore();
+  const { canCreate, canEdit, canDelete } = usePermissions();
+  const queryClient = useQueryClient();
+  const enabled = useAuthQueryEnabled();
+
+  const urlFilter = searchParams.get("filter");
+  const resolvedInitialFilter: DataModelFilter =
+    urlFilter === "sensitive"
+      ? "sensitive"
+      : urlFilter === "at_risk"
+        ? "at_risk"
+        : urlFilter === "no_sor"
+          ? "no_sor"
+          : initialFilter;
+
+  const [lens, setLens] = useState<DataModelLens>("quality");
+  const [filter, setFilter] = useState<DataModelFilter>(resolvedInitialFilter);
+  const [viewMode, setViewMode] = useState<DataModelViewMode>("heatmap");
+
+  const [selectedEntity, setSelectedEntity] = useState<{
+    id: string;
+    initialTab?: ObjectDrawerTabId;
+  } | null>(null);
+  const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
+  const [showCreateDomain, setShowCreateDomain] = useState(false);
+  const [showAiModal, setShowAiModal] = useState(false);
+
+  // Inline + Entity creation state per domain rail
+  const [addingInDomainKey, setAddingInDomainKey] = useState<string | null>(null);
+  const [inlineInput, setInlineInput] = useState("");
+  const [inlineSubmitting, setInlineSubmitting] = useState(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const inlineInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Domain ⋮ menu & delete confirmation
+  const [openMenuDomainId, setOpenMenuDomainId] = useState<string | null>(null);
+  const [deletingDomain, setDeletingDomain] = useState<MinEAObject | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  const { data: orgData } = useQuery({
+    queryKey: ["org", orgSlug],
+    queryFn: async () => {
+      const token = await getToken();
+      return orgsApi.get(orgSlug, token!);
+    },
+    enabled: enabled && Boolean(orgSlug),
+  });
+
+  const { data: domainsData, isLoading: domainsLoading } = useQuery({
+    queryKey: ["objects", orgSlug, workspaceSlug, "data_domain"],
+    queryFn: async () => {
+      const token = await getToken();
+      return objectsApi.list(orgSlug, workspaceSlug, { type: "data_domain" }, token!);
+    },
+    enabled,
+  });
+
+  const { data: entitiesData, isLoading: entitiesLoading } = useQuery({
+    queryKey: ["objects", orgSlug, workspaceSlug, "data_object"],
+    queryFn: async () => {
+      const token = await getToken();
+      return objectsApi.list(orgSlug, workspaceSlug, { type: "data_object" }, token!);
+    },
+    enabled,
+  });
+
+  const { data: appsData } = useQuery({
+    queryKey: ["objects", orgSlug, workspaceSlug, "application"],
+    queryFn: async () => {
+      const token = await getToken();
+      return objectsApi.list(orgSlug, workspaceSlug, { type: "application" }, token!);
+    },
+    enabled,
+  });
+
+  const { data: relsData } = useQuery({
+    queryKey: ["relationships", orgSlug, workspaceSlug, "data-model"],
+    queryFn: async () => {
+      const token = await getToken();
+      return relationshipsApi.list(orgSlug, workspaceSlug, {}, token!);
+    },
+    enabled,
+  });
+
+  const refreshAll = () => {
+    queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "data_domain"] });
+    queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "data_object"] });
+    queryClient.invalidateQueries({ queryKey: ["relationships"] });
+  };
+
+  const domains = useMemo(() => {
+    return (domainsData?.items ?? [])
+      .filter((d) => !isLegacyDefaultDomain(d))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  }, [domainsData]);
+
+  const enrichedEntities = useMemo<EnrichedEntity[]>(() => {
+    const domainById = new Map(domains.map((d) => [d.id, d]));
+    const appById = new Map((appsData?.items ?? []).map((a) => [a.id, a]));
+    const rels: Relationship[] = relsData ?? [];
+
+    const relDomainByEntity = new Map<string, string>();
+    const relSorByEntity = new Map<string, string>();
+
+    for (const rel of rels) {
+      if (rel.type === "belongs_to" && rel.from_type === "data_object" && rel.to_type === "data_domain") {
+        if (domainById.has(rel.to_object_id)) {
+          relDomainByEntity.set(rel.from_object_id, rel.to_object_id);
+        }
+      } else if (rel.from_type === "application" && rel.to_type === "data_object") {
+        const rType = String(rel.type);
+        if (rType === "owns" || rType === "system_of_record" || rType === "managed_by" || rType === "creates") {
+          if (appById.has(rel.from_object_id)) {
+            if (!relSorByEntity.has(rel.to_object_id) || rType === "owns" || rType === "system_of_record") {
+              relSorByEntity.set(rel.to_object_id, rel.from_object_id);
+            }
+          }
+        }
+      }
+    }
+
+    return (entitiesData?.items ?? [])
+      .map((obj): EnrichedEntity => {
+        const props = (obj.properties ?? {}) as Record<string, unknown>;
+        const rawDomainId = typeof props.data_domain_id === "string" ? props.data_domain_id : "";
+        const domainId =
+          (rawDomainId && domainById.has(rawDomainId) ? rawDomainId : null) ??
+          relDomainByEntity.get(obj.id) ??
+          null;
+        const domainName = domainId ? domainById.get(domainId)?.name ?? "Unassigned" : "Unassigned";
+
+        const rawSorId = typeof props.owner_system_id === "string" ? props.owner_system_id : "";
+        const sorAppId =
+          (rawSorId && appById.has(rawSorId) ? rawSorId : null) ??
+          relSorByEntity.get(obj.id) ??
+          null;
+        const sorAppName = sorAppId ? appById.get(sorAppId)?.name ?? null : null;
+
+        const dq = readDataQualityAssessment(props);
+        const quality = effectiveDataQuality(dq);
+        const sensitivityTags = parseEntitySensitivityTags(props);
+
+        return {
+          obj,
+          domainId,
+          domainName,
+          sensitivityTags,
+          isSensitive: isSensitiveEntity(props),
+          sorAppId,
+          sorAppName,
+          quality,
+          gapCount: dq.dq_gaps.length,
+        };
+      })
+      .sort((a, b) => a.obj.name.localeCompare(b.obj.name, undefined, { sensitivity: "base" }));
+  }, [domains, entitiesData, appsData, relsData]);
+
+  // Overall KPI metrics across all entities
+  const kpi = useMemo(() => {
+    const totalEntities = enrichedEntities.length;
+    const sensitiveCount = enrichedEntities.filter((e) => e.isSensitive).length;
+    const atRiskCount = enrichedEntities.filter((e) => e.quality === "at_risk").length;
+    const noSorCount = enrichedEntities.filter((e) => !e.sorAppName).length;
+    const unassignedCount = enrichedEntities.filter((e) => !e.domainId).length;
+    const rollup = domainQualityRollup(enrichedEntities.map((e) => e.obj));
+    return {
+      domainCount: domains.length,
+      totalEntities,
+      sensitiveCount,
+      atRiskCount,
+      noSorCount,
+      unassignedCount,
+      strongPct: rollup.strongPct,
+    };
+  }, [domains, enrichedEntities]);
+
+  const filteredEntities = useMemo(() => {
+    if (filter === "sensitive") return enrichedEntities.filter((e) => e.isSensitive);
+    if (filter === "at_risk") return enrichedEntities.filter((e) => e.quality === "at_risk");
+    if (filter === "no_sor") return enrichedEntities.filter((e) => !e.sorAppName);
+    return enrichedEntities;
+  }, [enrichedEntities, filter]);
+
+  const entitiesByDomainKey = useMemo(() => {
+    const map = new Map<string, EnrichedEntity[]>();
+    for (const d of domains) map.set(d.id, []);
+    map.set(UNASSIGNED_KEY, []);
+    for (const e of filteredEntities) {
+      const key = e.domainId ?? UNASSIGNED_KEY;
+      const list = map.get(key) ?? [];
+      list.push(e);
+      map.set(key, list);
+    }
+    return map;
+  }, [domains, filteredEntities]);
+
+  // Unfiltered per-domain rollup so domain quality bars stay truthful even when filtering
+  const allEntitiesByDomainKey = useMemo(() => {
+    const map = new Map<string, EnrichedEntity[]>();
+    for (const d of domains) map.set(d.id, []);
+    map.set(UNASSIGNED_KEY, []);
+    for (const e of enrichedEntities) {
+      const key = e.domainId ?? UNASSIGNED_KEY;
+      const list = map.get(key) ?? [];
+      list.push(e);
+      map.set(key, list);
+    }
+    return map;
+  }, [domains, enrichedEntities]);
+
+  const openInlineAdd = (domainKey: string) => {
+    setAddingInDomainKey(domainKey);
+    setInlineInput("");
+    setInlineError(null);
+    setTimeout(() => inlineInputRef.current?.focus(), 20);
+  };
+
+  const handleInlineCreate = async (domainKey: string) => {
+    const names = parseEntityInputList(inlineInput);
+    if (names.length === 0 || inlineSubmitting) return;
+    setInlineSubmitting(true);
+    setInlineError(null);
+    try {
+      const token = await getToken();
+      const targetDomainId = domainKey === UNASSIGNED_KEY ? null : domainKey;
+      for (const name of names) {
+        await dataApi.createEntity(
+          orgSlug,
+          workspaceSlug,
+          { name, data_domain_id: targetDomainId },
+          token!
+        );
+      }
+      setInlineInput("");
+      setAddingInDomainKey(null);
+      refreshAll();
+    } catch (err) {
+      setInlineError(err instanceof Error ? err.message : "Could not create entity");
+    } finally {
+      setInlineSubmitting(false);
+    }
+  };
+
+  const handleDeleteDomain = async () => {
+    if (!deletingDomain || deleteBusy) return;
+    setDeleteBusy(true);
+    try {
+      const token = await getToken();
+      await objectsApi.delete(orgSlug, workspaceSlug, deletingDomain.id, token!);
+      setDeletingDomain(null);
+      refreshAll();
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const isLoading = domainsLoading || entitiesLoading;
+  const orgPlan = orgData?.plan ?? activeOrg?.plan;
+
+  const unassignedEntities = entitiesByDomainKey.get(UNASSIGNED_KEY) ?? [];
+  const showUnassignedBand =
+    unassignedEntities.length > 0 || addingInDomainKey === UNASSIGNED_KEY;
+
+  const renderInlineAddCard = (domainKey: string) => (
+    <div
+      className="rounded-xl border-2 border-[#5b4ce6] bg-white p-3.5 shadow-sm flex flex-col justify-between gap-2.5"
+      data-testid={`inline-add-entity-card-${domainKey}`}
+    >
+      <div>
+        <div className="text-xs font-semibold text-gray-900 mb-1.5">Add entity</div>
+        <input
+          ref={inlineInputRef}
+          type="text"
+          value={inlineInput}
+          onChange={(e) => setInlineInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void handleInlineCreate(domainKey);
+            } else if (e.key === "Escape") {
+              setAddingInDomainKey(null);
+              setInlineInput("");
+              setInlineError(null);
+            }
+          }}
+          placeholder="Subscription Plan"
+          disabled={inlineSubmitting}
+          data-testid="inline-add-entity-input"
+          className="w-full rounded-md border border-indigo-200 px-2.5 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#5b4ce6]"
+        />
+        <p className="mt-1 text-[11px] text-gray-400">Enter one or paste a list</p>
+        {inlineError && <p className="mt-1 text-[11px] text-rose-600">{inlineError}</p>}
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setAddingInDomainKey(null);
+            setInlineInput("");
+            setInlineError(null);
+          }}
+          disabled={inlineSubmitting}
+          className="rounded-md px-2.5 py-1 text-xs font-medium text-gray-500 hover:bg-gray-100"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleInlineCreate(domainKey)}
+          disabled={inlineSubmitting || !inlineInput.trim()}
+          data-testid="inline-add-entity-submit"
+          className="rounded-md bg-[#5b4ce6] px-3 py-1 text-xs font-semibold text-white hover:bg-[#4c3ed4] disabled:opacity-40"
+        >
+          {inlineSubmitting ? "Adding…" : "Add entity"}
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderEntityCard = (entity: EnrichedEntity) => {
+    const surface = entityCardSurface(entity, lens);
+    return (
+      <div
+        key={entity.obj.id}
+        data-testid={`data-entity-card-${entity.obj.id}`}
+        onClick={() => setSelectedEntity({ id: entity.obj.id, initialTab: "details" })}
+        className={cn(
+          "group cursor-pointer rounded-xl border p-3.5 transition-all flex flex-col justify-between gap-3 min-h-[112px]",
+          surface.card
+        )}
+      >
+        <div className="space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className={cn("text-[13.5px] font-semibold leading-snug", surface.title)}>
+              {entity.obj.name}
+            </h3>
+            {entity.sensitivityTags.length > 0 && (
+              <div className="flex flex-wrap justify-end gap-1 shrink-0">
+                {entity.sensitivityTags.slice(0, 2).map((tag) => (
+                  <span
+                    key={tag}
+                    className={cn(
+                      "rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+                      sensitivityBadgeTone(tag)
+                    )}
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            {entity.sorAppName ? (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-black/5 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-gray-700">
+                <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                {entity.sorAppName}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedEntity({ id: entity.obj.id, initialTab: "details" });
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100/70"
+              >
+                + System of Record
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/[0.04]">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+            Quality
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedEntity({ id: entity.obj.id, initialTab: "assessment" });
+            }}
+            data-testid={`entity-quality-pill-${entity.obj.id}`}
+            title="Open Data quality assessment"
+          >
+            <DataQualityBadge rating={entity.quality} size="xs" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex h-full flex-col bg-white" data-testid="data-model-page">
+      {/* Header */}
+      <div className="border-b border-gray-100 px-8 pt-5 pb-4">
+        <div className="text-xs text-gray-400 mb-1.5">
+          Business <span className="mx-1">›</span>{" "}
+          <span className="font-medium text-gray-600">Data model</span>
+        </div>
+
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-stone-400">
+              What the business knows
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight text-gray-900 mt-0.5">
+              Data model
+            </h1>
+            <p className="text-sm text-gray-500 mt-0.5">
+              Logical data domains, entities, sensitivity, and data quality across your organization.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAiModal(true)}
+              data-testid="build-with-ai-btn"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs font-semibold text-[#5b4ce6] hover:bg-indigo-100/80 transition-colors"
+            >
+              <Sparkles size={14} />
+              Build with AI
+            </button>
+            {canCreate && (
+              <button
+                type="button"
+                onClick={() => setShowCreateDomain(true)}
+                data-testid="add-domain-btn"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#5b4ce6] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#4c3ed4] transition-colors"
+              >
+                <Plus size={14} />
+                Add domain
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Slim warm-stone + owl-amber KPI strip */}
+        <div
+          className="relative mt-4 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-xl border border-stone-200/90 bg-[#fafaf9] px-5 py-2.5 pl-6"
+          data-testid="data-model-kpi-strip"
+        >
+          <div
+            className="absolute inset-y-0 left-0 w-[4px]"
+            style={{ background: "linear-gradient(180deg, #b45309 0%, #d97706 100%)" }}
+          />
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-xs text-stone-600">
+            <span>
+              <strong className="text-sm font-bold text-gray-900">{kpi.domainCount}</strong> Domains
+            </span>
+            <span className="text-stone-300">|</span>
+            <span>
+              <strong className="text-sm font-bold text-gray-900">{kpi.totalEntities}</strong> Entities
+            </span>
+            <span className="text-stone-300">|</span>
+            <span>
+              <strong className="text-sm font-bold text-gray-900">{kpi.sensitiveCount}</strong> Sensitive
+            </span>
+            <span className="text-stone-300">|</span>
+            <span>
+              <strong className="text-sm font-bold text-gray-900">{kpi.strongPct}%</strong> Strong quality
+            </span>
+            <span className="text-stone-300">|</span>
+            <span>
+              <strong className={cn("text-sm font-bold", kpi.unassignedCount > 0 ? "text-rose-700" : "text-gray-900")}>
+                {kpi.unassignedCount}
+              </strong>{" "}
+              Unassigned
+            </span>
+          </div>
+
+          {kpi.atRiskCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setFilter(filter === "at_risk" ? "all" : "at_risk")}
+              className="text-xs font-semibold text-[#5b4ce6] hover:underline"
+            >
+              Review at-risk entities →
+            </button>
+          )}
+        </div>
+
+        {/* Control bar: Colour by + View switcher + Filter chips + Legend */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-gray-500">Colour by</span>
+            <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50/80 p-0.5">
+              {(
+                [
+                  { id: "quality", label: "Quality" },
+                  { id: "sensitivity", label: "Sensitivity" },
+                  { id: "governance", label: "Governance" },
+                  { id: "sor", label: "System of Record" },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setLens(item.id)}
+                  data-testid={`lens-${item.id}`}
+                  className={cn(
+                    "rounded-md px-3 py-1 text-xs font-medium transition-colors",
+                    lens === item.id
+                      ? "bg-white text-gray-900 shadow-xs ring-1 ring-gray-200/80"
+                      : "text-gray-500 hover:text-gray-800"
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50/80 p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode("heatmap")}
+              data-testid="view-heatmap"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors",
+                viewMode === "heatmap"
+                  ? "bg-white text-gray-900 shadow-xs ring-1 ring-gray-200/80"
+                  : "text-gray-500 hover:text-gray-800"
+              )}
+            >
+              <LayoutGrid size={13} />
+              Heatmap
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              data-testid="view-table"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors",
+                viewMode === "table"
+                  ? "bg-white text-gray-900 shadow-xs ring-1 ring-gray-200/80"
+                  : "text-gray-500 hover:text-gray-800"
+              )}
+            >
+              <TableIcon size={13} />
+              Table
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "all", label: `All (${kpi.totalEntities})` },
+                { id: "sensitive", label: `Sensitive only (${kpi.sensitiveCount})` },
+                { id: "at_risk", label: `At risk (${kpi.atRiskCount})` },
+                { id: "no_sor", label: `No System of Record (${kpi.noSorCount})` },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setFilter(chip.id)}
+                data-testid={`filter-${chip.id}`}
+                className={cn(
+                  "rounded-full px-3 py-1 text-xs font-medium transition-colors border",
+                  filter === chip.id
+                    ? "bg-[#1c2230] text-white border-[#1c2230]"
+                    : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                )}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          {lens === "quality" && (
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-500">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs border border-emerald-300 bg-emerald-50" />
+                Strong
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs border border-amber-300 bg-amber-50" />
+                Adequate
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs border border-rose-300 bg-rose-50" />
+                At risk
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs border border-gray-300 bg-gray-100" />
+                Not assessed
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        {isLoading ? (
+          <div className="space-y-3">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="h-32 rounded-xl border border-gray-100 bg-gray-50 animate-pulse" />
+            ))}
+          </div>
+        ) : domains.length === 0 && enrichedEntities.length === 0 ? (
+          <div className="mx-auto max-w-lg rounded-2xl border border-dashed border-gray-200 bg-[#fafaf9] p-10 text-center">
+            <h2 className="text-base font-semibold text-gray-900">Start your Data model</h2>
+            <p className="mt-1.5 text-sm text-gray-500">
+              Organize logical data domains, track sensitive entities, and assess data quality across your organization.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowAiModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-[#5b4ce6] hover:bg-indigo-100"
+              >
+                <Sparkles size={14} />
+                Build with AI
+              </button>
+              {canCreate && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateDomain(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#5b4ce6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4c3ed4]"
+                >
+                  <Plus size={14} />
+                  Add domain
+                </button>
+              )}
+            </div>
+          </div>
+        ) : viewMode === "table" ? (
+          <div className="overflow-hidden rounded-xl border border-gray-200 bg-white" data-testid="data-model-table">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-gray-200 bg-[#fafaf9] text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                <tr>
+                  <th className="px-4 py-3">Entity</th>
+                  <th className="px-4 py-3">Data domain</th>
+                  <th className="px-4 py-3">Sensitivity</th>
+                  <th className="px-4 py-3">System of Record</th>
+                  <th className="px-4 py-3">Quality</th>
+                  <th className="px-4 py-3 text-right">Gaps</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {filteredEntities.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-sm text-gray-400">
+                      No entities match the current filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEntities.map((entity) => (
+                    <tr
+                      key={entity.obj.id}
+                      onClick={() => setSelectedEntity({ id: entity.obj.id, initialTab: "details" })}
+                      className="cursor-pointer hover:bg-gray-50/80 transition-colors"
+                    >
+                      <td className="px-4 py-3 font-medium text-gray-900">{entity.obj.name}</td>
+                      <td className="px-4 py-3 text-gray-600">{entity.domainName}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {entity.sensitivityTags.length > 0 ? (
+                            entity.sensitivityTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className={cn(
+                                  "rounded border px-1.5 py-0.5 text-[10px] font-semibold",
+                                  sensitivityBadgeTone(tag)
+                                )}
+                              >
+                                {tag}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-xs text-gray-400">—</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-gray-700">
+                        {entity.sorAppName ?? <span className="text-amber-700 text-xs">Not set</span>}
+                      </td>
+                      <td className="px-4 py-3">
+                        <DataQualityBadge rating={entity.quality} size="xs" />
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs text-gray-500">
+                        {entity.gapCount > 0 ? entity.gapCount : "—"}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div
+            className="overflow-hidden rounded-2xl border border-stone-200/90 bg-white divide-y divide-stone-200/80"
+            data-testid="data-model-heatmap"
+          >
+            {domains.map((domain) => {
+              const visibleInDomain = entitiesByDomainKey.get(domain.id) ?? [];
+              const allInDomain = allEntitiesByDomainKey.get(domain.id) ?? [];
+              const rollup = domainQualityRollup(allInDomain.map((e) => e.obj));
+              const props = (domain.properties ?? {}) as Record<string, unknown>;
+              const ownerTeam =
+                typeof props.owning_team === "string" && props.owning_team.trim()
+                  ? props.owning_team.trim()
+                  : null;
+              const barColor =
+                rollup.strongPct >= 70
+                  ? "bg-emerald-600"
+                  : rollup.strongPct >= 40
+                    ? "bg-amber-500"
+                    : "bg-rose-500";
+              const isAddingHere = addingInDomainKey === domain.id;
+
+              return (
+                <div
+                  key={domain.id}
+                  data-testid={`domain-band-${domain.id}`}
+                  className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)]"
+                >
+                  {/* Domain rail */}
+                  <div className="relative flex flex-col justify-between gap-3 bg-[#fafaf9] p-4 pl-5 border-b lg:border-b-0 lg:border-r border-stone-200/80">
+                    <div
+                      className="absolute inset-y-0 left-0 w-[5px]"
+                      style={{ background: "linear-gradient(180deg, #b45309 0%, #d97706 100%)" }}
+                    />
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                          Data domain
+                        </span>
+                        <div className="relative">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenMenuDomainId(openMenuDomainId === domain.id ? null : domain.id)
+                            }
+                            aria-label="Domain actions"
+                            data-testid={`domain-menu-${domain.id}`}
+                            className="rounded p-1 text-stone-400 hover:bg-stone-200/60 hover:text-stone-700"
+                          >
+                            <MoreVertical size={14} />
+                          </button>
+                          {openMenuDomainId === domain.id && (
+                            <div className="absolute right-0 top-7 z-20 w-40 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuDomainId(null);
+                                  setSelectedDomainId(domain.id);
+                                }}
+                                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-gray-700 hover:bg-gray-50"
+                              >
+                                Open details
+                              </button>
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuDomainId(null);
+                                    setDeletingDomain(domain);
+                                  }}
+                                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-600 hover:bg-rose-50"
+                                >
+                                  <Trash2 size={12} />
+                                  Delete domain
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDomainId(domain.id)}
+                        className="block text-left text-[15px] font-bold text-gray-900 hover:text-[#5b4ce6] transition-colors"
+                      >
+                        {domain.name}
+                      </button>
+
+                      <p className="text-xs text-stone-500">
+                        {ownerTeam ? `Owner: ${ownerTeam} · ` : ""}
+                        {allInDomain.length} {allInDomain.length === 1 ? "entity" : "entities"}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-lg font-bold text-gray-900">{rollup.strongPct}%</span>
+                          <span className="text-[11px] text-stone-500">strong quality</span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                          <div
+                            className={cn("h-full rounded-full transition-all", barColor)}
+                            style={{ width: `${rollup.strongPct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {canCreate && (
+                        <button
+                          type="button"
+                          onClick={() => openInlineAdd(domain.id)}
+                          data-testid={`add-entity-btn-${domain.id}`}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                            isAddingHere
+                              ? "border-[#5b4ce6] bg-indigo-50 text-[#5b4ce6]"
+                              : "border-stone-300 bg-white text-stone-700 hover:border-[#5b4ce6] hover:text-[#5b4ce6]"
+                          )}
+                        >
+                          <Plus size={12} />
+                          Entity
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Entity Grid */}
+                  <div className="p-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                      {visibleInDomain.map((entity) => renderEntityCard(entity))}
+                      {isAddingHere && renderInlineAddCard(domain.id)}
+                    </div>
+                    {visibleInDomain.length === 0 && !isAddingHere && (
+                      <p className="py-4 text-xs text-gray-400">
+                        {filter === "all"
+                          ? "No entities in this domain yet. Click + Entity to add one."
+                          : "No entities in this domain match the active filter."}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Unassigned band */}
+            {showUnassignedBand && (
+              <div
+                data-testid="domain-band-unassigned"
+                className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)]"
+              >
+                <div className="relative flex flex-col justify-between gap-3 bg-[#fafaf9] p-4 pl-5 border-b lg:border-b-0 lg:border-r border-stone-200/80">
+                  <div className="absolute inset-y-0 left-0 w-[5px] bg-stone-400" />
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                      No domain
+                    </span>
+                    <div className="text-[15px] font-bold text-gray-900">Unassigned</div>
+                    <p className="text-xs text-stone-500">
+                      {unassignedEntities.length}{" "}
+                      {unassignedEntities.length === 1 ? "entity" : "entities"} · not in a domain
+                    </p>
+                  </div>
+                  {canCreate && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => openInlineAdd(UNASSIGNED_KEY)}
+                        data-testid="add-entity-btn-unassigned"
+                        className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:border-[#5b4ce6] hover:text-[#5b4ce6]"
+                      >
+                        <Plus size={12} />
+                        Entity
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                    {unassignedEntities.map((entity) => renderEntityCard(entity))}
+                    {addingInDomainKey === UNASSIGNED_KEY && renderInlineAddCard(UNASSIGNED_KEY)}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <p className="mt-4 text-xs text-gray-400">
+          Each block is a data entity, coloured by the active lens. Click an entity to open its details or quality assessment, or use + Entity on any domain to add one in place.
+        </p>
+      </div>
+
+      {/* Drawers & Modals */}
+      {selectedEntity && (
+        <EntityDetailPanel
+          entityId={selectedEntity.id}
+          initialTab={selectedEntity.initialTab}
+          onClose={() => setSelectedEntity(null)}
+          onUpdate={refreshAll}
+        />
+      )}
+
+      {selectedDomainId && (
+        <DomainDetailPanel
+          domainId={selectedDomainId}
+          onClose={() => setSelectedDomainId(null)}
+          onUpdate={refreshAll}
+        />
+      )}
+
+      {showCreateDomain && (
+        <CreateDataPanel
+          kind="domain"
+          onClose={() => setShowCreateDomain(false)}
+          onSuccess={() => {
+            setShowCreateDomain(false);
+            refreshAll();
+          }}
+        />
+      )}
+
+      {showAiModal && (
+        <BuildDataModelWithAiModal
+          orgPlan={orgPlan}
+          existingDomains={domains.map((d) => ({ id: d.id, name: d.name }))}
+          onClose={() => setShowAiModal(false)}
+          onApplied={refreshAll}
+        />
+      )}
+
+      {deletingDomain && (
+        <ConfirmDeleteDialog
+          title={`Delete ${deletingDomain.name}?`}
+          message="Entities assigned to this domain will move to Unassigned. This cannot be undone."
+          isPending={deleteBusy}
+          onCancel={() => setDeletingDomain(null)}
+          onConfirm={() => void handleDeleteDomain()}
+        />
+      )}
+    </div>
+  );
+}

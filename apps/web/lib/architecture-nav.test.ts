@@ -18,7 +18,7 @@ test("Overview sits alone, then Business, Technology, Blueprints, Plan, Organisa
   const groups = visibleModelNavGroups(modelNavGroups(B), false);
   assert.deepEqual(groups.map((group) => group.label), [null, "Business", "Technology", "Blueprints", "Plan", "Organisation"]);
   assert.deepEqual(groups[0]!.items.map((item) => item.label), ["Overview"]);
-  assert.deepEqual(groups[1]!.items.map((item) => item.label), ["Capabilities", "Data domains", "Sensitive data"]);
+  assert.deepEqual(groups[1]!.items.map((item) => item.label), ["Capabilities", "Data model"]);
   assert.deepEqual(groups[2]!.items.map((item) => item.label), [
     "Applications", "Platforms & cloud", "Servers & devices", "Data stores", "Connections",
   ]);
@@ -31,7 +31,7 @@ test("Overview sits alone, then Business, Technology, Blueprints, Plan, Organisa
 test("Advanced reveals only Processes, at the end of Business", () => {
   const business = visibleModelNavGroups(modelNavGroups(B), true).find((group) => group.id === "business")!;
   assert.deepEqual(business.items.map((item) => item.label), [
-    "Capabilities", "Data domains", "Sensitive data", "Processes",
+    "Capabilities", "Data model", "Processes",
   ]);
   assert.ok(!labels(false).includes("Processes"));
   assert.ok(labels(true).includes("Processes"));

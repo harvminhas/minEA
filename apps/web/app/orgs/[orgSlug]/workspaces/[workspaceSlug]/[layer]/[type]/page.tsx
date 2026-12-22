@@ -13,7 +13,7 @@ import { ObjectForm } from "@/components/objects/ObjectForm";
 import { CapabilityMapRedirect } from "@/components/capability-map/CapabilityMapRedirect";
 import { LegacyListRedirect } from "@/components/mvp/LegacyListRedirect";
 import { DataLayerList } from "@/components/data/DataLayerList";
-import { SensitiveDataRoute } from "@/components/data/SensitiveDataPage";
+import { DataModelHeatMap } from "@/components/data/DataModelHeatMap";
 import { ComponentList } from "@/components/application/ComponentList";
 import { SystemList } from "@/components/application/SystemList";
 import { PlatformList } from "@/components/infrastructure/PlatformList";
@@ -61,12 +61,16 @@ export default function ObjectListPage({ params }: { params: Promise<{ layer: st
     return <CapabilityMapRedirect />;
   }
 
-  if (
-    layer === "data" &&
-    (typePath === "data-objects" || typePath === "data-stores" || typePath === "data-domains")
-  ) {
-    if (typePath === "data-objects") return <SensitiveDataRoute fallback={<DataLayerList typePath={typePath} />} />;
-    return <DataLayerList typePath={typePath} />;
+  if (layer === "data") {
+    if (typePath === "data-domains" || typePath === "domains" || typePath === "model" || typePath === "data-model") {
+      return <DataModelHeatMap />;
+    }
+    if (typePath === "data-objects" || typePath === "sensitive-data") {
+      return <DataModelHeatMap initialFilter="sensitive" />;
+    }
+    if (typePath === "data-stores") {
+      return <DataLayerList typePath={typePath} />;
+    }
   }
 
   if (layer === "integration" && (typePath === "flows" || typePath === "apis" || typePath === "events" || typePath === "tools")) {

@@ -40,9 +40,19 @@ import { useDataDomainOptions } from "@/lib/use-data-domains";
 import { useApplicationOptions } from "@/lib/use-application-options";
 import { usePermissions } from "@/lib/use-permissions";
 import type { DataObjectProperties, MinEAObject } from "@minea/types";
+import {
+  DataQualityAssessmentFields,
+  DataQualityBadge,
+  type DataQualityPatch,
+} from "@/components/data/DataQualityAssessmentFields";
+import {
+  effectiveDataQuality,
+  readDataQualityAssessment,
+} from "@/lib/data-quality-assessment";
 
 interface Props {
   entityId: string;
+  initialTab?: ObjectDrawerTabId;
   onClose: () => void;
   onUpdate: () => void;
 }
@@ -70,14 +80,15 @@ function assignDialogProps(
   };
 }
 
-export function DataObjectDetail({ entityId, onClose, onUpdate }: Props) {
-  const { getToken } = useAuth();
+export function DataObjectDetail({ entityId, initialTab = "details", onClose, onUpdate }: Props) {
+  const { getToken, user } = useAuth();
   const { orgSlug, workspaceSlug, basePath } = useTenancy();
   const queryClient = useQueryClient();
   const { canEdit } = usePermissions();
   const enabled = useAuthQueryEnabled(entityId);
 
-  const [activeTab, setActiveTab] = useState<ObjectDrawerTabId>("details");
+  const [activeTab, setActiveTab] = useState<ObjectDrawerTabId>(initialTab);
+  const [dqSavedLabel, setDqSavedLabel] = useState<string | null>(null);
   const [classification, setClassification] = useState("core");
   const [sensitivity, setSensitivity] = useState("");
   const [description, setDescription] = useState("");
@@ -227,6 +238,47 @@ export function DataObjectDetail({ entityId, onClose, onUpdate }: Props) {
     setOwnerSystemId(entity.owner_system_id ?? "");
   }, [entity]);
 
+  const dqMutation = useMutation({
+    mutationFn: async (patch: DataQualityPatch) => {
+      const token = await getToken();
+      const baseProps = ((liveObjectRef.current ?? centerObject)?.properties ?? {}) as Record<string, unknown>;
+      const nextProps: Record<string, unknown> = { ...baseProps };
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === null || v === undefined || v === "") {
+          delete nextProps[k];
+        } else {
+          nextProps[k] = v;
+        }
+      }
+      return objectsApi.update(orgSlug, workspaceSlug, entityId, { properties: nextProps }, token!);
+    },
+    onMutate: (patch) => {
+      setDqSavedLabel(null);
+      const current = liveObjectRef.current ?? centerObject;
+      if (!current) return;
+      const nextProps: Record<string, unknown> = { ...(current.properties ?? {}) };
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === null || v === undefined || v === "") {
+          delete nextProps[k];
+        } else {
+          nextProps[k] = v;
+        }
+      }
+      const optimistic = { ...current, properties: nextProps } as MinEAObject;
+      liveObjectRef.current = optimistic;
+      setLiveObject(optimistic);
+    },
+    onSuccess: (updated) => {
+      liveObjectRef.current = updated;
+      setLiveObject(updated);
+      setDqSavedLabel("Saved");
+      queryClient.invalidateQueries({ queryKey: ["object", orgSlug, workspaceSlug, entityId] });
+      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "data_object"] });
+      queryClient.invalidateQueries({ queryKey: ["data-entity", orgSlug, workspaceSlug, entityId] });
+      onUpdate();
+    },
+  });
+
   const refreshEntity = () => {
     queryClient.invalidateQueries({ queryKey: ["data-entity", orgSlug, workspaceSlug, entityId] });
     queryClient.invalidateQueries({ queryKey: ["object", orgSlug, workspaceSlug, entityId] });
@@ -291,6 +343,12 @@ export function DataObjectDetail({ entityId, onClose, onUpdate }: Props) {
                 </div>
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
+                <DataQualityBadge
+                  rating={effectiveDataQuality(
+                    readDataQualityAssessment((liveObject ?? centerObject).properties as Record<string, unknown> | undefined)
+                  )}
+                  size="xs"
+                />
                 <span className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold bg-violet-100 text-violet-700 capitalize">
                   {classification}
                 </span>
@@ -300,6 +358,8 @@ export function DataObjectDetail({ entityId, onClose, onUpdate }: Props) {
             <ObjectDrawerTabs
               activeTab={activeTab}
               onTabChange={setActiveTab}
+              showAssessment
+              assessmentTabLabel="Quality assessment"
               showRelationships
               relationshipCount={relationshipCount}
               openDebtCount={techDebtSummary?.open_count ?? 0}
@@ -398,6 +458,7 @@ export function DataObjectDetail({ entityId, onClose, onUpdate }: Props) {
                 options={[
                   { value: "none", label: "None" },
                   { value: "pii", label: "PII" },
+                  { value: "financial", label: "Financial" },
                   { value: "confidential", label: "Confidential" },
                   { value: "restricted", label: "Restricted" },
                 ]}
@@ -450,6 +511,20 @@ export function DataObjectDetail({ entityId, onClose, onUpdate }: Props) {
               )}
             </DetailSection>
           </>
+        )}
+
+        {activeTab === "assessment" && (
+          <DataQualityAssessmentFields
+            assessment={readDataQualityAssessment(
+              (liveObject ?? centerObject).properties as Record<string, unknown> | undefined
+            )}
+            domainName={selectedDomainName}
+            canEdit={canEdit}
+            saving={dqMutation.isPending}
+            savedLabel={dqSavedLabel}
+            addedBy={user?.displayName ?? user?.email ?? null}
+            onChange={(patch) => dqMutation.mutate(patch)}
+          />
         )}
 
         {activeTab === "relationships" && (

@@ -1639,12 +1639,41 @@ export type AskStep = {
   tool?: string;
 };
 
+export type DataModelSuggestionKind = "new_domain" | "new_entity" | "update_entity";
+
+export interface DataModelSuggestion {
+  id: string;
+  kind: DataModelSuggestionKind;
+  domain_name: string;
+  existing_domain_id: string | null;
+  entity_name: string | null;
+  existing_entity_id: string | null;
+  sensitivity: string[];
+  system_of_record_app_id: string | null;
+  system_of_record_name: string | null;
+  previous_domain_name: string | null;
+  previous_sensitivity: string[];
+  previous_system_of_record_name: string | null;
+  reason: string | null;
+}
+
+export interface DataModelSuggestResponse {
+  suggestions: DataModelSuggestion[];
+}
+
 export const aiApi = {
   /** context: earlier turns of the conversation on the answer page (last 4; the server re-checks ids). */
   ask: (orgSlug: string, workspaceSlug: string, question: string, token: string, context: AskContextTurn[] = []) =>
     apiFetch<AskModelPayload>(`${wsBase(orgSlug, workspaceSlug)}/ai/ask`, {
       method: "POST",
       body: JSON.stringify(context.length ? { question, context } : { question }),
+      token,
+    }),
+
+  suggestDataModel: (orgSlug: string, workspaceSlug: string, prompt: string, token: string) =>
+    apiFetch<DataModelSuggestResponse>(`${wsBase(orgSlug, workspaceSlug)}/ai/data-model-suggest`, {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
       token,
     }),
 
