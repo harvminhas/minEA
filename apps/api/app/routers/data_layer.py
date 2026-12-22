@@ -224,7 +224,76 @@ async def create_entity(
     obj.properties = _props(obj)
     await db.flush()
     await notify_workspace_data_changed(db, ctx.workspace.id, ctx.org_id)
-    return await get_entity(obj.id, ctx, db)
+    return await _new_entity_detail(db, ctx, obj, body.data_domain_id)
+
+
+async def _new_entity_detail(
+    db: AsyncSession,
+    ctx: TenancyContext,
+    obj: MinEAObject,
+    requested_domain_id: UUID | None,
+) -> DataObjectDetail:
+    """Build the DataObjectDetail for a just-created entity without re-running get_entity.
+
+    A brand-new entity has no owner system, related entities, managed_by / stored_in /
+    moved_by links, or explicit capabilities / processes, so those lookups in get_entity
+    are redundant. The only links it can have are the domain assignment written by
+    _assign_entity_data_domain (belongs_to + governed_by), which are loaded the same way
+    get_entity loads them so the response stays identical.
+    """
+    assert ctx.workspace
+    # created_at / updated_at are server defaults; make sure they are loaded.
+    await db.refresh(obj, attribute_names=["created_at", "updated_at"])
+    props = _props(obj)
+
+    domain_uuid: UUID | None = None
+    links: list = []
+    if requested_domain_id is not None:
+        domain_uuid = await load_assigned_domain_id(
+            db,
+            workspace_id=ctx.workspace.id,
+            org_id=ctx.org_id,
+            subject_id=obj.id,
+            subject_type="data_object",
+        )
+        if domain_uuid is None:
+            domain_id = props.get("data_domain_id")
+            domain_uuid = UUID(str(domain_id)) if domain_id else None
+        links = await load_data_links(
+            db,
+            ctx.workspace.id,
+            ctx.org_id,
+            "data_entity",
+            obj.id,
+            ["governed_by", "stored_in", "managed_by", "moved_by"],
+        )
+        links = await enrich_entity_domain_links(
+            db,
+            workspace_id=ctx.workspace.id,
+            org_id=ctx.org_id,
+            entity_id=obj.id,
+            links=links,
+        )
+
+    return DataObjectDetail(
+        id=obj.id,
+        workspace_id=obj.workspace_id,
+        org_id=obj.org_id,
+        name=obj.name,
+        description=obj.description,
+        classification=props.get("classification"),
+        sensitivity=props.get("sensitivity"),
+        data_domain_id=domain_uuid,
+        data_domain_name=await get_domain_name(db, ctx.workspace.id, ctx.org_id, domain_uuid),
+        owner_system_id=None,
+        owner_system_name=None,
+        related_entities=[],
+        links=links,
+        inferred_capabilities=[],
+        inferred_processes=[],
+        created_at=obj.created_at,
+        updated_at=obj.updated_at,
+    )
 
 
 @router.get("/entities/{entity_id}", response_model=DataObjectDetail)

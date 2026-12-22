@@ -7,6 +7,17 @@ import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTenancy } from "@/lib/tenancy";
 import { dataApi, objectsApi, relationshipsApi } from "@/lib/api-client";
+import {
+  addEntitiesToDomainRollup,
+  dataObjectListKey,
+  entityDetailToObject,
+  insertEntitiesIntoList,
+  makeOptimisticEntity,
+  removeDomainRollupEntities,
+  removeEntitiesFromList,
+  replaceDomainRollupEntity,
+  replaceEntityInList,
+} from "@/lib/data-model-cache";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { DataFormFooter, DataSelect } from "@/components/data/DataDetailShell";
 import { DataGovernanceGapBanner } from "@/components/data/DataGovernanceGapBanner";
@@ -83,7 +94,6 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   const { canEdit, canDelete } = usePermissions();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [newEntityInput, setNewEntityInput] = useState("");
-  const [addingEntity, setAddingEntity] = useState(false);
   const [addEntityError, setAddEntityError] = useState<string | null>(null);
   const enabled = useAuthQueryEnabled(domainId);
 
@@ -311,32 +321,57 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   const unassignedEntityCount = countUnassignedEntities(entitiesData?.items ?? []);
   const unassignedStoreCount = countUnassignedStores(storesData?.items ?? []);
 
-  const handleAddEntities = async () => {
+  const handleAddEntities = () => {
     const names = parseEntityInputList(newEntityInput);
-    if (names.length === 0 || addingEntity) return;
-    setAddingEntity(true);
+    if (names.length === 0) return;
+    const rawInput = newEntityInput;
     setAddEntityError(null);
-    try {
-      const token = await getToken();
-      for (const name of names) {
-        await dataApi.createEntity(
-          orgSlug,
-          workspaceSlug,
-          { name, data_domain_id: domainId },
-          token!
-        );
+    setNewEntityInput("");
+
+    const listKey = dataObjectListKey(orgSlug, workspaceSlug);
+    const domainKey = ["data-domain", orgSlug, workspaceSlug, domainId];
+    const template = entitiesData?.items[0];
+
+    // Show the new entities immediately in this panel and on the Data model heatmap.
+    const temps = names.map((name) => makeOptimisticEntity(name, domainId, template));
+    insertEntitiesIntoList(queryClient, listKey, temps);
+    addEntitiesToDomainRollup(
+      queryClient,
+      domainKey,
+      temps.map((t) => ({ id: t.id, name: t.name }))
+    );
+
+    void (async () => {
+      let token: string | null = null;
+      try {
+        token = await getToken();
+      } catch {
+        token = null;
       }
-      setNewEntityInput("");
-      queryClient.invalidateQueries({ queryKey: ["data-domain", orgSlug, workspaceSlug, domainId] });
-      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "data_object"] });
-      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "data_domain"] });
-      queryClient.invalidateQueries({ queryKey: ["relationships"] });
-      onUpdate();
-    } catch (err) {
-      setAddEntityError(err instanceof Error ? err.message : "Could not add entity");
-    } finally {
-      setAddingEntity(false);
-    }
+      const results = await Promise.allSettled(
+        names.map((name) =>
+          dataApi.createEntity(orgSlug, workspaceSlug, { name, data_domain_id: domainId }, token!)
+        )
+      );
+      const failed: string[] = [];
+      results.forEach((res, i) => {
+        if (res.status === "fulfilled") {
+          const real = entityDetailToObject(res.value, domainId);
+          replaceEntityInList(queryClient, listKey, temps[i].id, real);
+          replaceDomainRollupEntity(queryClient, domainKey, temps[i].id, { id: real.id, name: real.name });
+        } else {
+          failed.push(names[i]);
+          removeEntitiesFromList(queryClient, listKey, [temps[i].id]);
+          removeDomainRollupEntities(queryClient, domainKey, [temps[i].id]);
+        }
+      });
+      if (failed.length > 0) {
+        const firstErr = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+        const reason = firstErr?.reason instanceof Error ? firstErr.reason.message : "Could not add entity";
+        setAddEntityError("Couldn't add " + failed.join(", ") + ": " + reason);
+        setNewEntityInput(failed.length === names.length ? rawInput : failed.join(", "));
+      }
+    })();
   };
 
   return (
@@ -488,23 +523,22 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          void handleAddEntities();
+                          handleAddEntities();
                         }
                       }}
                       placeholder="Enter one or paste a list"
-                      disabled={addingEntity}
                       data-testid="domain-detail-add-entity-input"
                       className="flex-1 rounded-md border border-gray-200 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     <button
                       type="button"
-                      onClick={() => void handleAddEntities()}
-                      disabled={addingEntity || !newEntityInput.trim()}
+                      onClick={() => handleAddEntities()}
+                      disabled={!newEntityInput.trim()}
                       data-testid="domain-detail-add-entity-submit"
                       className="inline-flex items-center gap-1 rounded-md bg-[#5b4ce6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4c3ed4] disabled:opacity-40"
                     >
                       <Plus size={13} />
-                      {addingEntity ? "Adding…" : "Add entity"}
+                      Add entity
                     </button>
                   </div>
                   {addEntityError && (

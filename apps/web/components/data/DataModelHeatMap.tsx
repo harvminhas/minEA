@@ -17,6 +17,25 @@ import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { useAppStore } from "@/lib/store";
 import { dataApi, objectsApi, orgsApi, relationshipsApi } from "@/lib/api-client";
+import { toast } from "@/hooks/use-toast";
+import {
+  SystemOfRecordPicker,
+  type PickerAnchor,
+} from "@/components/data/SystemOfRecordPicker";
+import {
+  applySorToCache,
+  dataModelRelationshipsKey,
+  dataObjectListKey,
+  entityDetailToObject,
+  insertEntitiesIntoList,
+  isOptimisticId,
+  makeOptimisticEntity,
+  reconcileSorFromDetail,
+  removeEntitiesFromList,
+  replaceEntityInList,
+  restoreSorSnapshot,
+  snapshotSor,
+} from "@/lib/data-model-cache";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { CreateDataPanel } from "@/components/data/CreateDataPanel";
 import { DomainDetailPanel } from "@/components/data/DomainDetailPanel";
@@ -191,8 +210,16 @@ export function DataModelHeatMap({
   // Inline + Entity creation state per domain rail
   const [addingInDomainKey, setAddingInDomainKey] = useState<string | null>(null);
   const [inlineInput, setInlineInput] = useState("");
-  const [inlineSubmitting, setInlineSubmitting] = useState(false);
-  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<{ domainKey: string; message: string } | null>(null);
+
+  // Inline System of Record quick-picker
+  const [sorPicker, setSorPicker] = useState<{
+    entityId: string;
+    entityName: string;
+    currentAppId: string | null;
+    anchor: PickerAnchor;
+  } | null>(null);
+  const [sorError, setSorError] = useState<string | null>(null);
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
 
   // Domain ⋮ menu & delete confirmation
@@ -378,30 +405,106 @@ export function DataModelHeatMap({
     setTimeout(() => inlineInputRef.current?.focus(), 20);
   };
 
-  const handleInlineCreate = async (domainKey: string) => {
+  const handleInlineCreate = (domainKey: string) => {
     const names = parseEntityInputList(inlineInput);
-    if (names.length === 0 || inlineSubmitting) return;
-    setInlineSubmitting(true);
+    if (names.length === 0) return;
+    const rawInput = inlineInput;
+    setInlineInput("");
+    setAddingInDomainKey(null);
     setInlineError(null);
-    try {
-      const token = await getToken();
-      const targetDomainId = domainKey === UNASSIGNED_KEY ? null : domainKey;
-      for (const name of names) {
-        await dataApi.createEntity(
+
+    const targetDomainId = domainKey === UNASSIGNED_KEY ? null : domainKey;
+    const listKey = dataObjectListKey(orgSlug, workspaceSlug);
+    const template = entitiesData?.items[0] ?? domainsData?.items[0];
+
+    // Show the new card(s) immediately (0ms), then save in the background.
+    const temps = names.map((name) => makeOptimisticEntity(name, targetDomainId, template));
+    insertEntitiesIntoList(queryClient, listKey, temps);
+
+    void (async () => {
+      let token: string | null = null;
+      try {
+        token = await getToken();
+      } catch {
+        token = null;
+      }
+      const results = await Promise.allSettled(
+        names.map((name) =>
+          dataApi.createEntity(orgSlug, workspaceSlug, { name, data_domain_id: targetDomainId }, token!)
+        )
+      );
+      const failed: string[] = [];
+      results.forEach((res, i) => {
+        if (res.status === "fulfilled") {
+          replaceEntityInList(queryClient, listKey, temps[i].id, entityDetailToObject(res.value, targetDomainId));
+        } else {
+          failed.push(names[i]);
+          removeEntitiesFromList(queryClient, listKey, [temps[i].id]);
+        }
+      });
+      if (targetDomainId && results.some((r) => r.status === "fulfilled")) {
+        // Domain detail rollup is only loaded when that panel opens; mark stale without refetching now.
+        void queryClient.invalidateQueries({
+          queryKey: ["data-domain", orgSlug, workspaceSlug, targetDomainId],
+          refetchType: "none",
+        });
+      }
+      if (failed.length > 0) {
+        const firstErr = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+        const reason = firstErr?.reason instanceof Error ? firstErr.reason.message : "Could not create entity";
+        setInlineError({
+          domainKey,
+          message: `Couldn't add ${failed.join(", ")}: ${reason}`,
+        });
+        setAddingInDomainKey(domainKey);
+        setInlineInput(failed.length === names.length ? rawInput : failed.join(", "));
+      }
+    })();
+  };
+
+  const openSorPicker = (entity: EnrichedEntity, el: HTMLElement) => {
+    if (isOptimisticId(entity.obj.id)) return;
+    const r = el.getBoundingClientRect();
+    setSorPicker({
+      entityId: entity.obj.id,
+      entityName: entity.obj.name,
+      currentAppId: entity.sorAppId,
+      anchor: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+    });
+  };
+
+  const handleSorChange = (entityId: string, app: MinEAObject | null) => {
+    setSorPicker(null);
+    setSorError(null);
+    const relKey = dataModelRelationshipsKey(orgSlug, workspaceSlug);
+    const listKey = dataObjectListKey(orgSlug, workspaceSlug);
+    const snap = snapshotSor(queryClient, relKey, listKey, entityId);
+    // Update chip, System of Record lens tint and KPI counts immediately.
+    applySorToCache(queryClient, relKey, listKey, entityId, app ? { id: app.id, name: app.name } : null);
+
+    void (async () => {
+      try {
+        const token = await getToken();
+        // Same path the entity detail panel uses: replaces any previous owner link
+        // (owns relationship + managed_by link) or clears it when null.
+        const saved = await dataApi.updateEntity(
           orgSlug,
           workspaceSlug,
-          { name, data_domain_id: targetDomainId },
+          entityId,
+          { owner_system_id: app ? app.id : null },
           token!
         );
+        reconcileSorFromDetail(queryClient, listKey, saved);
+      } catch (err) {
+        restoreSorSnapshot(queryClient, relKey, listKey, entityId, snap);
+        const reason = err instanceof Error ? err.message : "Please try again";
+        const message = app
+          ? `Couldn't set System of Record to ${app.name}: ${reason}`
+          : `Couldn't clear System of Record: ${reason}`;
+        setSorError(message);
+        toast({ title: "System of Record not saved", description: message, variant: "destructive" });
       }
-      setInlineInput("");
-      setAddingInDomainKey(null);
-      refreshAll();
-    } catch (err) {
-      setInlineError(err instanceof Error ? err.message : "Could not create entity");
-    } finally {
-      setInlineSubmitting(false);
-    }
+    })();
   };
 
   const handleDeleteDomain = async () => {
@@ -439,7 +542,7 @@ export function DataModelHeatMap({
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
-              void handleInlineCreate(domainKey);
+              handleInlineCreate(domainKey);
             } else if (e.key === "Escape") {
               setAddingInDomainKey(null);
               setInlineInput("");
@@ -447,12 +550,15 @@ export function DataModelHeatMap({
             }
           }}
           placeholder="Subscription Plan"
-          disabled={inlineSubmitting}
           data-testid="inline-add-entity-input"
           className="w-full rounded-md border border-indigo-200 px-2.5 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#5b4ce6]"
         />
         <p className="mt-1 text-[11px] text-gray-400">Enter one or paste a list</p>
-        {inlineError && <p className="mt-1 text-[11px] text-rose-600">{inlineError}</p>}
+        {inlineError && inlineError.domainKey === domainKey && (
+          <p className="mt-1 text-[11px] text-rose-600" role="alert" data-testid="inline-add-entity-error">
+            {inlineError.message}
+          </p>
+        )}
       </div>
       <div className="flex items-center justify-end gap-2">
         <button
@@ -462,19 +568,18 @@ export function DataModelHeatMap({
             setInlineInput("");
             setInlineError(null);
           }}
-          disabled={inlineSubmitting}
           className="rounded-md px-2.5 py-1 text-xs font-medium text-gray-500 hover:bg-gray-100"
         >
           Cancel
         </button>
         <button
           type="button"
-          onClick={() => void handleInlineCreate(domainKey)}
-          disabled={inlineSubmitting || !inlineInput.trim()}
+          onClick={() => handleInlineCreate(domainKey)}
+          disabled={!inlineInput.trim()}
           data-testid="inline-add-entity-submit"
           className="rounded-md bg-[#5b4ce6] px-3 py-1 text-xs font-semibold text-white hover:bg-[#4c3ed4] disabled:opacity-40"
         >
-          {inlineSubmitting ? "Adding…" : "Add entity"}
+          Add entity
         </button>
       </div>
     </div>
@@ -486,7 +591,10 @@ export function DataModelHeatMap({
       <div
         key={entity.obj.id}
         data-testid={`data-entity-card-${entity.obj.id}`}
-        onClick={() => setSelectedEntity({ id: entity.obj.id, initialTab: "details" })}
+        onClick={() => {
+          if (isOptimisticId(entity.obj.id)) return;
+          setSelectedEntity({ id: entity.obj.id, initialTab: "details" });
+        }}
         className={cn(
           "group cursor-pointer rounded-xl border p-3.5 transition-all flex flex-col justify-between gap-3 min-h-[112px]",
           surface.card
@@ -516,21 +624,42 @@ export function DataModelHeatMap({
 
           <div>
             {entity.sorAppName ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-black/5 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-gray-700">
-                <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
-                {entity.sorAppName}
-              </span>
-            ) : (
+              canEdit ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openSorPicker(entity, e.currentTarget);
+                  }}
+                  title="Change System of Record"
+                  data-testid={`entity-sor-chip-${entity.obj.id}`}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-black/5 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-gray-700 hover:border-indigo-200 hover:bg-white"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                  {entity.sorAppName}
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-black/5 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-gray-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                  {entity.sorAppName}
+                </span>
+              )
+            ) : canEdit ? (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setSelectedEntity({ id: entity.obj.id, initialTab: "details" });
+                  openSorPicker(entity, e.currentTarget);
                 }}
+                data-testid={`entity-add-sor-${entity.obj.id}`}
                 className="inline-flex items-center gap-1 rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100/70"
               >
                 + System of Record
               </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                No System of Record
+              </span>
             )}
           </div>
         </div>
@@ -818,7 +947,10 @@ export function DataModelHeatMap({
                   filteredEntities.map((entity) => (
                     <tr
                       key={entity.obj.id}
-                      onClick={() => setSelectedEntity({ id: entity.obj.id, initialTab: "details" })}
+                      onClick={() => {
+                        if (isOptimisticId(entity.obj.id)) return;
+                        setSelectedEntity({ id: entity.obj.id, initialTab: "details" });
+                      }}
                       className="cursor-pointer hover:bg-gray-50/80 transition-colors"
                     >
                       <td className="px-4 py-3 font-medium text-gray-900">{entity.obj.name}</td>
@@ -843,7 +975,26 @@ export function DataModelHeatMap({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-gray-700">
-                        {entity.sorAppName ?? <span className="text-amber-700 text-xs">Not set</span>}
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openSorPicker(entity, e.currentTarget);
+                            }}
+                            data-testid={`table-sor-${entity.obj.id}`}
+                            title={entity.sorAppName ? "Change System of Record" : "Set System of Record"}
+                            className={
+                              entity.sorAppName
+                                ? "rounded-md px-1.5 py-0.5 -mx-1.5 text-left hover:bg-indigo-50 hover:text-[#5b4ce6]"
+                                : "rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 py-0.5 text-xs font-medium text-amber-800 hover:bg-amber-100/70"
+                            }
+                          >
+                            {entity.sorAppName ?? "+ System of Record"}
+                          </button>
+                        ) : (
+                          entity.sorAppName ?? <span className="text-amber-700 text-xs">Not set</span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <DataQualityBadge rating={entity.quality} size="xs" />
@@ -1051,6 +1202,37 @@ export function DataModelHeatMap({
           Each block is a data entity, coloured by the active lens. Click an entity to open its details or quality assessment, or use + Entity on any domain to add one in place.
         </p>
       </div>
+
+      {sorError && (
+        <div
+          role="alert"
+          data-testid="sor-save-error"
+          className="fixed bottom-5 left-1/2 z-[96] flex -translate-x-1/2 items-center gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-700 shadow-lg"
+        >
+          {sorError}
+          <button type="button" onClick={() => setSorError(null)} className="text-rose-500 hover:text-rose-800" aria-label="Dismiss">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {sorPicker && (
+        <SystemOfRecordPicker
+          entityName={sorPicker.entityName}
+          applications={appsData?.items ?? []}
+          currentAppId={sorPicker.currentAppId}
+          anchor={sorPicker.anchor}
+          onPick={(app) => {
+            if (app.id === sorPicker.currentAppId) {
+              setSorPicker(null);
+              return;
+            }
+            handleSorChange(sorPicker.entityId, app);
+          }}
+          onClear={() => handleSorChange(sorPicker.entityId, null)}
+          onClose={() => setSorPicker(null)}
+        />
+      )}
 
       {/* Drawers & Modals */}
       {selectedEntity && (
