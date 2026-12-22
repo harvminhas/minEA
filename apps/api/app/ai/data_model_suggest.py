@@ -177,12 +177,12 @@ async def load_workspace_data_snapshot(
 
     for link in links:
         if (
-            link.source_type == "data_entity"
-            and link.target_type == "application"
-            and link.link_type in ("system_of_record", "managed_by")
+            link.subject_type == "data_object"
+            and link.entity_kind == "application"
+            and link.link_kind in ("managed_by", "system_of_record")
         ):
-            sid = str(link.source_id)
-            tid = str(link.target_id)
+            sid = str(link.subject_id)
+            tid = str(link.entity_id)
             if tid in apps_by_id:
                 sor_by_entity[sid] = tid
 

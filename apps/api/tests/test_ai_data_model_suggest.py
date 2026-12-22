@@ -203,3 +203,43 @@ def test_router_blocks_free_plan_and_calls_suggest_for_paid():
     assert len(res["suggestions"]) == 1
     assert res["suggestions"][0]["entity_name"] == "Invoice"
     assert res["suggestions"][0]["system_of_record_app_id"] == "a-ns"
+
+
+def test_load_workspace_data_snapshot_reads_real_datalink_columns():
+    """Regression test: DataLink uses subject_type/subject_id/entity_kind/entity_id/link_kind."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from app.ai.data_model_suggest import load_workspace_data_snapshot
+    from app.models.data_layer import DataLink
+    from app.models.objects import MinEAObject
+
+    ws_id = uuid.uuid4()
+    org_id = uuid.uuid4()
+    app_id = uuid.uuid4()
+    ent_id = uuid.uuid4()
+
+    app_obj = MinEAObject(id=app_id, workspace_id=ws_id, org_id=org_id, type="application", name="Salesforce", properties={})
+    ent_obj = MinEAObject(id=ent_id, workspace_id=ws_id, org_id=org_id, type="data_object", name="Customer Profile", properties={})
+    link = DataLink(
+        id=uuid.uuid4(),
+        workspace_id=ws_id,
+        org_id=org_id,
+        subject_type="data_object",
+        subject_id=ent_id,
+        entity_kind="application",
+        entity_id=app_id,
+        link_kind="managed_by",
+    )
+
+    def _result(items):
+        r = MagicMock()
+        r.scalars.return_value.all.return_value = items
+        return r
+
+    db = AsyncMock()
+    db.execute = AsyncMock(side_effect=[_result([app_obj, ent_obj]), _result([]), _result([link])])
+
+    snapshot = asyncio.run(load_workspace_data_snapshot(db, ws_id, org_id))
+    assert len(snapshot.entities) == 1
+    assert snapshot.entities[0]["system_of_record_app_id"] == str(app_id)
+    assert snapshot.entities[0]["system_of_record_name"] == "Salesforce"
