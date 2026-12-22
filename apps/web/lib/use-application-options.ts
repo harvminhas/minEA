@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
 import { useTenancy } from "@/lib/tenancy";
-import { objectsApi } from "@/lib/api-client";
+import { listAllObjects } from "@/lib/list-all-objects-api";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 
 export function useApplicationOptions() {
@@ -16,7 +16,7 @@ export function useApplicationOptions() {
     queryKey: ["objects", orgSlug, workspaceSlug, "application"],
     queryFn: async () => {
       const token = await getToken();
-      return objectsApi.list(orgSlug, workspaceSlug, { type: "application", page_size: 200 }, token!);
+      return listAllObjects(orgSlug, workspaceSlug, { type: "application" }, token!);
     },
     enabled,
   });

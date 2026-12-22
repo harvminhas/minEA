@@ -44,7 +44,13 @@ import {
 import { useDataDomainOptions } from "@/lib/use-data-domains";
 import { useApplicationOptions } from "@/lib/use-application-options";
 import { usePermissions } from "@/lib/use-permissions";
-import type { DataObjectProperties, MinEAObject, ObjectListResponse } from "@minea/types";
+import type {
+  DataObjectDetail as DataObjectDetailRecord,
+  DataObjectProperties,
+  MinEAObject,
+  ObjectListResponse,
+  Relationship,
+} from "@minea/types";
 import {
   DataQualityAssessmentFields,
   DataQualityBadge,
@@ -54,6 +60,68 @@ import {
   effectiveDataQuality,
   readDataQualityAssessment,
 } from "@/lib/data-quality-assessment";
+
+/**
+ * Build an immediate DataObjectDetail placeholder from the data the Data model page already
+ * cached (data_object list + domains + applications + data-model relationships), so the drawer
+ * renders instantly while GET /data/entities/{id} refreshes full details in the background.
+ */
+export function buildCachedEntityDetail(
+  obj: MinEAObject,
+  domains: MinEAObject[],
+  apps: MinEAObject[],
+  rels: Relationship[]
+): DataObjectDetailRecord {
+  const props = (obj.properties ?? {}) as Record<string, unknown>;
+  const domainById = new Map(domains.map((d) => [d.id, d]));
+  const appById = new Map(apps.map((a) => [a.id, a]));
+
+  let relDomainId: string | null = null;
+  let relSorId: string | null = null;
+  for (const rel of rels) {
+    if (
+      rel.type === "belongs_to" &&
+      rel.from_object_id === obj.id &&
+      rel.from_type === "data_object" &&
+      rel.to_type === "data_domain" &&
+      domainById.has(rel.to_object_id)
+    ) {
+      relDomainId = rel.to_object_id;
+    } else if (rel.from_type === "application" && rel.to_type === "data_object" && rel.to_object_id === obj.id) {
+      const rType = String(rel.type);
+      if (rType === "owns" || rType === "system_of_record" || rType === "managed_by" || rType === "creates") {
+        if (appById.has(rel.from_object_id) && (!relSorId || rType === "owns" || rType === "system_of_record")) {
+          relSorId = rel.from_object_id;
+        }
+      }
+    }
+  }
+
+  const rawDomainId = typeof props.data_domain_id === "string" ? props.data_domain_id : "";
+  const domainId = (rawDomainId && domainById.has(rawDomainId) ? rawDomainId : null) ?? relDomainId;
+  const rawSorId = typeof props.owner_system_id === "string" ? props.owner_system_id : "";
+  const sorId = (rawSorId && appById.has(rawSorId) ? rawSorId : null) ?? relSorId ?? (rawSorId || null);
+
+  return {
+    id: obj.id,
+    workspace_id: obj.workspace_id,
+    org_id: obj.org_id,
+    name: obj.name,
+    description: obj.description ?? null,
+    classification: typeof props.classification === "string" ? props.classification : null,
+    sensitivity: typeof props.sensitivity === "string" ? props.sensitivity : null,
+    data_domain_id: domainId,
+    data_domain_name: domainId ? domainById.get(domainId)?.name ?? null : null,
+    owner_system_id: sorId,
+    owner_system_name: sorId ? appById.get(sorId)?.name ?? null : null,
+    related_entities: [],
+    links: [],
+    inferred_capabilities: [],
+    inferred_processes: [],
+    created_at: obj.created_at,
+    updated_at: obj.updated_at,
+  };
+}
 
 interface Props {
   entityId: string;
@@ -111,27 +179,49 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
   const { options: applicationOptions, isLoading: applicationsLoading } = useApplicationOptions();
   const { data: techDebtSummary, isLoading: techDebtLoading } = useObjectTechDebtSummary(entityId);
 
-  const { data: entity, isLoading } = useQuery({
+  const cachedListObject = (): MinEAObject | undefined =>
+    queryClient
+      .getQueryData<ObjectListResponse>(["objects", orgSlug, workspaceSlug, "data_object"])
+      ?.items.find((item) => item.id === entityId);
+
+  const { data: entity, isPlaceholderData: entityIsPlaceholder } = useQuery({
     queryKey: ["data-entity", orgSlug, workspaceSlug, entityId],
     queryFn: async () => {
       const token = await getToken();
       return dataApi.getEntity(orgSlug, workspaceSlug, entityId, token!);
     },
     enabled,
+    // Render instantly from the cached Data model lists; the real detail refreshes in the background.
+    placeholderData: () => {
+      const obj = cachedListObject();
+      if (!obj) return undefined;
+      const domains =
+        queryClient.getQueryData<ObjectListResponse>(["objects", orgSlug, workspaceSlug, "data_domain"])?.items ?? [];
+      const apps =
+        queryClient.getQueryData<ObjectListResponse>(["objects", orgSlug, workspaceSlug, "application"])?.items ?? [];
+      const rels =
+        queryClient.getQueryData<Relationship[]>(["relationships", orgSlug, workspaceSlug, "data-model"]) ?? [];
+      return buildCachedEntityDetail(obj, domains, apps, rels);
+    },
   });
 
-  const { data: centerObject, isLoading: objectLoading } = useQuery({
+  const { data: centerObject } = useQuery({
     queryKey: ["object", orgSlug, workspaceSlug, entityId],
     queryFn: async () => {
       const token = await getToken();
       return objectsApi.get(orgSlug, workspaceSlug, entityId, token!);
     },
     enabled,
+    // Seed from the cached data_object list so objectsApi.get never blocks rendering.
+    initialData: () => cachedListObject(),
+    // Mark the seeded value stale so the full object is still refreshed in the background.
+    initialDataUpdatedAt: 0,
   });
 
   const { data: outRels, isFetching: outRelsFetching } = useQuery({
     queryKey: ["relationships", "from", entityId],
-    enabled: !!centerObject,
+    // Only needed by the Relationships tab (same pattern as History).
+    enabled: !!centerObject && activeTab === "relationships",
     queryFn: async () => {
       const token = await getToken();
       return relationshipsApi.list(orgSlug, workspaceSlug, { from_object_id: entityId }, token!);
@@ -141,7 +231,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
 
   const { data: inRels, isFetching: inRelsFetching } = useQuery({
     queryKey: ["relationships", "to", entityId],
-    enabled: !!centerObject,
+    enabled: !!centerObject && activeTab === "relationships",
     queryFn: async () => {
       const token = await getToken();
       return relationshipsApi.list(orgSlug, workspaceSlug, { to_object_id: entityId }, token!);
@@ -236,8 +326,20 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
     },
   });
 
+  // Don't let the background detail refresh overwrite fields the user already started editing.
+  const formEditedRef = useRef(false);
+  const editedEntityIdRef = useRef(entityId);
+  if (editedEntityIdRef.current !== entityId) {
+    editedEntityIdRef.current = entityId;
+    formEditedRef.current = false;
+  }
+  const markFormEdited = () => {
+    formEditedRef.current = true;
+  };
+
   useEffect(() => {
     if (!entity) return;
+    if (formEditedRef.current) return;
     setClassification(entity.classification ?? "core");
     setSensitivity(entity.sensitivity ?? "");
     setDescription(entity.description ?? "");
@@ -342,7 +444,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
 
   const relationshipCount = drawerRels.length;
 
-  if (isLoading || objectLoading || !entity || !centerObject) {
+  if (!entity || !centerObject) {
     return (
       <DetailPanel
         onClose={onClose}
@@ -441,7 +543,10 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
             >
               <DataDomainSelect
                 value={domainId}
-                onChange={setDomainId}
+                onChange={(v) => {
+                  markFormEdited();
+                  setDomainId(v);
+                }}
                 options={domainOptions}
                 loading={domainsLoading}
                 disabled={!canEdit}
@@ -457,7 +562,10 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
               ) : (
                 <DataSelect
                   value={ownerSystemId}
-                  onChange={setOwnerSystemId}
+                  onChange={(v) => {
+                    markFormEdited();
+                    setOwnerSystemId(v);
+                  }}
                   options={[
                     { value: "", label: "None" },
                     ...applicationOptions,
@@ -491,7 +599,10 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
             <DetailSection title="Classification">
               <DataSelect
                 value={classification}
-                onChange={setClassification}
+                onChange={(v) => {
+                  markFormEdited();
+                  setClassification(v);
+                }}
                 options={[
                   { value: "core", label: "Core" },
                   { value: "reference", label: "Reference" },
@@ -503,7 +614,10 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
             <DetailSection title="Sensitivity">
               <DataSelect
                 value={sensitivity || "none"}
-                onChange={(v) => setSensitivity(v === "none" ? "" : v)}
+                onChange={(v) => {
+                  markFormEdited();
+                  setSensitivity(v === "none" ? "" : v);
+                }}
                 options={[
                   { value: "none", label: "None" },
                   { value: "pii", label: "PII" },
@@ -517,7 +631,10 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
             <DetailSection title="Description">
               <textarea
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  markFormEdited();
+                  setDescription(e.target.value);
+                }}
                 rows={4}
                 disabled={!canEdit}
                 className="w-full rounded-md border border-gray-200 px-3 py-2.5 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-gray-300 disabled:bg-gray-50"

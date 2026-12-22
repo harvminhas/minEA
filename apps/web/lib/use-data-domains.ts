@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useQuery } from "@tanstack/react-query";
 import { useTenancy } from "@/lib/tenancy";
-import { objectsApi } from "@/lib/api-client";
+import { listAllObjects } from "@/lib/list-all-objects-api";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { buildDomainSelectOptions } from "@/lib/data-domain-assignment";
 
@@ -20,7 +20,7 @@ export function useDataDomainOptions() {
     queryKey: ["objects", orgSlug, workspaceSlug, "data_domain"],
     queryFn: async () => {
       const token = await getToken();
-      return objectsApi.list(orgSlug, workspaceSlug, { type: "data_domain" }, token!);
+      return listAllObjects(orgSlug, workspaceSlug, { type: "data_domain" }, token!);
     },
     enabled,
   });

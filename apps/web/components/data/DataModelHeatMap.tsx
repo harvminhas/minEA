@@ -17,6 +17,7 @@ import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { useAppStore } from "@/lib/store";
 import { dataApi, objectsApi, orgsApi, relationshipsApi } from "@/lib/api-client";
+import { listAllObjects } from "@/lib/list-all-objects-api";
 import { toast } from "@/hooks/use-toast";
 import {
   SystemOfRecordPicker,
@@ -54,7 +55,7 @@ import {
 } from "@/lib/data-quality-assessment";
 import { isLegacyDefaultDomain } from "@/lib/data-domain-assignment";
 import { cn } from "@/lib/utils";
-import type { MinEAObject, Relationship } from "@minea/types";
+import type { MinEAObject, ObjectListResponse, Relationship } from "@minea/types";
 
 export type DataModelLens = "quality" | "sensitivity" | "governance" | "sor";
 export type DataModelFilter = "all" | "sensitive" | "at_risk" | "no_sor";
@@ -245,7 +246,7 @@ export function DataModelHeatMap({
     queryKey: ["objects", orgSlug, workspaceSlug, "data_domain"],
     queryFn: async () => {
       const token = await getToken();
-      return objectsApi.list(orgSlug, workspaceSlug, { type: "data_domain" }, token!);
+      return listAllObjects(orgSlug, workspaceSlug, { type: "data_domain" }, token!);
     },
     enabled,
   });
@@ -254,7 +255,7 @@ export function DataModelHeatMap({
     queryKey: ["objects", orgSlug, workspaceSlug, "data_object"],
     queryFn: async () => {
       const token = await getToken();
-      return objectsApi.list(orgSlug, workspaceSlug, { type: "data_object" }, token!);
+      return listAllObjects(orgSlug, workspaceSlug, { type: "data_object" }, token!);
     },
     enabled,
   });
@@ -263,7 +264,7 @@ export function DataModelHeatMap({
     queryKey: ["objects", orgSlug, workspaceSlug, "application"],
     queryFn: async () => {
       const token = await getToken();
-      return objectsApi.list(orgSlug, workspaceSlug, { type: "application" }, token!);
+      return listAllObjects(orgSlug, workspaceSlug, { type: "application" }, token!);
     },
     enabled,
   });
@@ -1345,6 +1346,15 @@ export function DataModelHeatMap({
           currentAppId={sorPicker.currentAppId}
           anchor={sorPicker.anchor}
           onPick={(app) => {
+            // An app found only via the picker's server search may not be in the loaded
+            // applications cache; add it so the System of Record chip can resolve its name.
+            queryClient.setQueryData<ObjectListResponse>(
+              ["objects", orgSlug, workspaceSlug, "application"],
+              (old) =>
+                old && !old.items.some((a) => a.id === app.id)
+                  ? { ...old, items: [...old.items, app], total: old.total + 1 }
+                  : old
+            );
             if (app.id === sorPicker.currentAppId) {
               setSorPicker(null);
               return;

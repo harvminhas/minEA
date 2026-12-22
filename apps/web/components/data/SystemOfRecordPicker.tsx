@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/lib/auth-context";
+import { useTenancy } from "@/lib/tenancy";
+import { objectsApi } from "@/lib/api-client";
 import { createPortal } from "react-dom";
 import { Check, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -33,16 +36,70 @@ export function SystemOfRecordPicker({
   const inputRef = useRef<HTMLInputElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [query, setQuery] = useState("");
+  const { getToken } = useAuth();
+  const { orgSlug, workspaceSlug } = useTenancy();
+  // Live server-side search fallback: finds apps that are not in the already-loaded
+  // list (e.g. on a later page, or while the full list is still loading).
+  const [serverMatches, setServerMatches] = useState<{ q: string; items: MinEAObject[] } | null>(null);
+  const [serverSearching, setServerSearching] = useState(false);
+  const trimmed = query.trim();
+
+  useEffect(() => {
+    if (!trimmed) {
+      setServerSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setServerSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const token = await getToken();
+        const res = await objectsApi.list(
+          orgSlug,
+          workspaceSlug,
+          { type: "application", search: trimmed, page_size: 50 },
+          token!
+        );
+        if (!cancelled) setServerMatches({ q: trimmed.toLowerCase(), items: res.items ?? [] });
+      } catch {
+        // Local filtering still applies if the server search fails.
+      } finally {
+        if (!cancelled) setServerSearching(false);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [trimmed, getToken, orgSlug, workspaceSlug]);
 
   const sorted = useMemo(
     () =>
       [...applications].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
     [applications]
   );
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
+  const localMatches = useMemo(() => {
+    const q = trimmed.toLowerCase();
     return q ? sorted.filter((a) => a.name.toLowerCase().includes(q)) : sorted;
-  }, [sorted, query]);
+  }, [sorted, trimmed]);
+
+  const shown = useMemo(() => {
+    const q = trimmed.toLowerCase();
+    if (!q || !serverMatches) return localMatches;
+    // Only merge results that still match what is typed (ignore stale responses).
+    const extra = serverMatches.items.filter(
+      (a) =>
+        (!a.type || a.type === "application") &&
+        a.name.toLowerCase().includes(q) &&
+        !localMatches.some((l) => l.id === a.id)
+    );
+    if (extra.length === 0) return localMatches;
+    return [...localMatches, ...extra].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+    );
+  }, [localMatches, serverMatches, trimmed]);
+
+  const showSearchingHint = Boolean(trimmed) && serverSearching && localMatches.length === 0;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -108,12 +165,12 @@ export function SystemOfRecordPicker({
         </button>
       </div>
 
-      {applications.length === 0 ? (
-        <p className="px-1 py-1.5 text-[12px] text-[#8b90a0]" data-testid="sor-picker-empty">
-          No applications mapped yet
-        </p>
-      ) : (
-        <>
+      <>
+          {applications.length === 0 && !trimmed && shown.length === 0 && (
+            <p className="px-1 py-1.5 text-[12px] text-[#8b90a0]" data-testid="sor-picker-empty">
+              No applications mapped yet
+            </p>
+          )}
           <div className="relative mb-1.5">
             <Search size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[#8b90a0]" />
             <input
@@ -157,12 +214,16 @@ export function SystemOfRecordPicker({
                 </li>
               );
             })}
-            {shown.length === 0 && (
-              <li className="px-2 py-1.5 text-[12px] text-[#8b90a0]">No applications match</li>
+            {shown.length === 0 && (trimmed || applications.length > 0) && (
+              <li
+                className="px-2 py-1.5 text-[12px] text-[#8b90a0]"
+                data-testid={showSearchingHint ? "sor-picker-searching" : "sor-picker-no-match"}
+              >
+                {showSearchingHint ? "Searching…" : "No applications match"}
+              </li>
             )}
           </ul>
-        </>
-      )}
+      </>
 
       {currentAppId && (
         <button
