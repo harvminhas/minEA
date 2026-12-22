@@ -1,6 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { HeatCellPopover, type CellAnchor } from "@/components/mvp/HeatCellPopover";
+import type { QuickAttr } from "@/lib/quick-assign";
 import type { CatalogRow } from "@/lib/model-catalog";
 import { APPLICATION_HOSTING_OPTIONS } from "@/lib/fields/registry";
 
@@ -142,7 +145,6 @@ export function ApplicationsHeatMap({
   selectedId,
   total,
   onOpen,
-  onOpenField,
 }: {
   rows: CatalogRow[];
   caps: Map<string, string[]>;
@@ -150,9 +152,13 @@ export function ApplicationsHeatMap({
   selectedId?: string;
   total: number;
   onOpen: (row: CatalogRow) => void;
-  /** Opens the app's detail panel straight at the missing field. */
-  onOpenField: (row: CatalogRow, cell: { gap?: HeatGap; focus?: string }) => void;
+  onOpenField?: (row: CatalogRow, cell: { gap?: HeatGap; focus?: string }) => void;
 }) {
+  const [editing, setEditing] = useState<{ row: CatalogRow; attr: QuickAttr; anchor: CellAnchor; hasValue: boolean } | null>(null);
+  const openCell = (event: React.MouseEvent<HTMLElement>, row: CatalogRow, attr: QuickAttr, hasValue: boolean) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setEditing({ row, attr, anchor: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }, hasValue });
+  };
   return (
     <div data-testid="apps-heatmap">
       <div className="overflow-x-auto rounded-xl border border-stone-200">
@@ -182,22 +188,38 @@ export function ApplicationsHeatMap({
                     return (
                       <td key={col.key} className="border-b border-stone-100 px-2 py-2 align-middle">
                         {cell.value ? (
-                          <span
-                            data-testid="apps-heatmap-filled"
-                            title={cell.value}
-                            className={cn(
-                              "inline-block max-w-[150px] truncate rounded-md border px-2 py-0.5 align-middle font-medium",
-                              cell.soon ? "border-[#fed7aa] bg-[#fff7ed] text-[#c2410c]" : "border-[#a7f3d0] bg-[#ecfdf5] text-[#047857]"
-                            )}
-                          >
-                            {cell.value}
-                          </span>
+                          canEdit ? (
+                            <button
+                              type="button"
+                              data-testid="apps-heatmap-filled"
+                              data-field={col.key}
+                              title={cell.value}
+                              onClick={(event) => openCell(event, row, col.key as QuickAttr, true)}
+                              className={cn(
+                                "inline-block max-w-[150px] truncate rounded-md border px-2 py-0.5 align-middle font-medium hover:ring-2 hover:ring-[#c9c6f5]",
+                                cell.soon ? "border-[#fed7aa] bg-[#fff7ed] text-[#c2410c]" : "border-[#a7f3d0] bg-[#ecfdf5] text-[#047857]"
+                              )}
+                            >
+                              {cell.value}
+                            </button>
+                          ) : (
+                            <span
+                              data-testid="apps-heatmap-filled"
+                              title={cell.value}
+                              className={cn(
+                                "inline-block max-w-[150px] truncate rounded-md border px-2 py-0.5 align-middle font-medium",
+                                cell.soon ? "border-[#fed7aa] bg-[#fff7ed] text-[#c2410c]" : "border-[#a7f3d0] bg-[#ecfdf5] text-[#047857]"
+                              )}
+                            >
+                              {cell.value}
+                            </span>
+                          )
                         ) : canEdit ? (
                           <button
                             type="button"
                             data-testid="apps-heatmap-add"
                             data-field={cell.gap ?? cell.focus}
-                            onClick={() => onOpenField(row, cell)}
+                            onClick={(event) => openCell(event, row, col.key as QuickAttr, false)}
                             className="inline-block rounded-md border border-dashed border-[#fcd34d] bg-[#fffbeb] px-2 py-0.5 font-semibold text-[#b45309] hover:bg-[#fef3c7]"
                           >
                             + Add
@@ -225,6 +247,16 @@ export function ApplicationsHeatMap({
           </tbody>
         </table>
       </div>
+      {editing && canEdit && (
+        <HeatCellPopover
+          key={editing.row.id + editing.attr}
+          row={rows.find((item) => item.id === editing.row.id) ?? editing.row}
+          attr={editing.attr}
+          anchor={editing.anchor}
+          hasValue={editing.hasValue}
+          onClose={() => setEditing(null)}
+        />
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-4 text-[11.5px] text-[#78716c]">
         <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-4 rounded border border-[#a7f3d0] bg-[#ecfdf5]" />Filled</span>
         <span className="flex items-center gap-1.5"><i className="inline-block h-3 w-4 rounded border border-[#fed7aa] bg-[#fff7ed]" />Renews within 90 days</span>

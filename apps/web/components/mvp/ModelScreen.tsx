@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -48,6 +48,8 @@ import {
   matchesHeatFilter,
   type HeatFilter,
 } from "@/components/mvp/ApplicationsHeatMap";
+import { QUICK_ASSIGN_ATTRS, QuickAssignModal } from "@/components/mvp/QuickAssignModal";
+import { QUICK_ATTR_LABEL, type QuickAttr } from "@/lib/quick-assign";
 import { ANY_CAPABILITY, appCapabilityIndex, capabilityFilterOptions, matchesCapabilityFilter } from "@/lib/capabilities";
 
 const SECTION_TITLE: Record<ModelSection, string> = {
@@ -110,6 +112,24 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
   const setView = (next: "table" | "cards" | "heatmap") => setViewChoice(next);
   const [heatFilter, setHeatFilter] = useState<HeatFilter>("all");
   const { canEdit } = usePermissions();
+  const [quickAttr, setQuickAttr] = useState<QuickAttr | null>(null);
+  const [quickMenu, setQuickMenu] = useState(false);
+  const quickMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!quickMenu) return;
+    const close = (event: MouseEvent) => {
+      if (quickMenuRef.current && !quickMenuRef.current.contains(event.target as Node)) setQuickMenu(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setQuickMenu(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", key);
+    };
+  }, [quickMenu]);
   // Add Apps review / setup hosting step on screen: hide the list underneath.
   const [addFocus, setAddFocus] = useState(false);
   const addScreen = useMemo(() => ({ onApplicationsPage: section === "applications", setFocus: setAddFocus }), [section]);
@@ -297,6 +317,40 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
                 >
                   Fill missing ({missingTotal})
                 </button>
+                {section === "applications" && canEdit && (
+                  <div ref={quickMenuRef} className="relative">
+                    <button
+                      type="button"
+                      data-testid="quick-assign-button"
+                      aria-haspopup="menu"
+                      aria-expanded={quickMenu}
+                      onClick={() => setQuickMenu((value) => !value)}
+                      className="rounded-lg border border-[#c9c6f5] bg-white px-3 py-1.5 text-[13px] font-medium text-[#3f35b5] hover:bg-[#f4f3ff]"
+                    >
+                      Quickly assign ▾
+                    </button>
+                    {quickMenu && (
+                      <div role="menu" data-testid="quick-assign-menu" className="absolute right-0 z-40 mt-1 w-44 rounded-xl border border-[#e6e8ee] bg-white py-1 shadow-lg">
+                        <p className="px-3 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#8b90a0]">Assign</p>
+                        {QUICK_ASSIGN_ATTRS.map((attr) => (
+                          <button
+                            key={attr}
+                            type="button"
+                            role="menuitem"
+                            data-testid={"quick-assign-menu-" + attr}
+                            onClick={() => {
+                              setQuickMenu(false);
+                              setQuickAttr(attr);
+                            }}
+                            className="block w-full px-3 py-1.5 text-left text-[13px] text-[#1c2230] hover:bg-[#f4f3ff]"
+                          >
+                            {QUICK_ATTR_LABEL[attr]}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {section === "infrastructure" ? (
                   <AddMenu onPick={setCreating} />
                 ) : (
@@ -327,6 +381,9 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
                   setHeatFilter("incomplete");
                 }}
               />
+            )}
+            {quickAttr && section === "applications" && canEdit && (
+              <QuickAssignModal initialAttr={quickAttr} rows={source} caps={appCaps} onClose={() => setQuickAttr(null)} />
             )}
             {anywhere && appAdd && section === "applications" && (
               <AppAddPanel origin="model" pulse={addPulse} onClose={() => setAppAdd(false)} onFullDetails={() => setCreating("application")} />
