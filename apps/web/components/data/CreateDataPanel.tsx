@@ -14,6 +14,8 @@ import { dataApi, objectsApi } from "@/lib/api-client";
 
 import { DataDomainSelect } from "@/components/data/DataDomainSelect";
 
+import { SensitivityTagPicker } from "@/components/data/SensitivityTagPicker";
+
 import { FormDrawer, FormField, FormSection, formFieldClass } from "@/components/ui/FormDrawer";
 
 import { useDataDomainOptions } from "@/lib/use-data-domains";
@@ -292,25 +294,7 @@ export function CreateDataPanel({ kind, onClose, onSuccess }: Props) {
 
             <FormField label="Sensitivity">
 
-              <select
-
-                value={sensitivity || "none"}
-
-                onChange={(e) => setSensitivity(e.target.value === "none" ? "" : e.target.value)}
-
-                className={`${formFieldClass} mb-3`}
-
-              >
-
-                <option value="none">None</option>
-
-                <option value="pii">PII</option>
-
-                <option value="confidential">Confidential</option>
-
-                <option value="restricted">Restricted</option>
-
-              </select>
+              <SensitivityTagPicker value={sensitivity} onChange={setSensitivity} />
 
             </FormField>
 

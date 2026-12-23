@@ -1,3 +1,4 @@
+import { parseEntitySensitivityTags, sensitivityHasPii } from "@/lib/data-quality-assessment";
 import type { DataLink, DataDomainProperties, DataObjectProperties, DataStoreProperties, MinEAObject } from "@minea/types";
 
 export const DATA_LAYER_COLOR = "#f59e0b";
@@ -67,7 +68,7 @@ export function formatDomainSubtitle(item: MinEAObject): string {
 
 export function entityTopBadge(item: MinEAObject): { label: string; className: string } | null {
   const props = (item.properties ?? {}) as DataObjectProperties;
-  if (props.sensitivity === "pii" || props.classification === "pii") {
+  if (sensitivityHasPii(props.sensitivity, props.classification)) {
     return { label: "PII", className: PII_BADGE_STYLE };
   }
   return null;
@@ -95,7 +96,9 @@ export function domainTopBadge(item: MinEAObject): { label: string; className: s
 
 export function formatSensitivityLabel(item: MinEAObject): string {
   const props = (item.properties ?? {}) as DataObjectProperties;
-  const value = props.sensitivity ?? props.classification;
+  const tags = parseEntitySensitivityTags({ sensitivity: props.sensitivity });
+  if (tags.length > 0) return tags.join(", ");
+  const value = props.classification;
   if (!value) return "—";
   return CLASSIFICATION_LABEL[value] ?? value.charAt(0).toUpperCase() + value.slice(1);
 }

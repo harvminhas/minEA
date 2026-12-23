@@ -13,6 +13,11 @@ import {
 } from "@/lib/api-client";
 import { isPaidPlan } from "@/lib/plan-features";
 import { cn } from "@/lib/utils";
+import {
+  SystemOfRecordPicker,
+  type PickerAnchor,
+} from "@/components/data/SystemOfRecordPicker";
+import type { MinEAObject } from "@minea/types";
 
 const STARTER_CHIPS: { label: string; prompt: string; primary?: boolean }[] = [
   {
@@ -49,6 +54,8 @@ function sensitivityChipClass(tag: string): string {
 interface Props {
   orgPlan: string | undefined | null;
   existingDomains: { id: string; name: string }[];
+  /** Full workspace applications list for the inline System of Record picker. */
+  applications?: MinEAObject[];
   onClose: () => void;
   onApplied: () => void;
 }
@@ -56,6 +63,7 @@ interface Props {
 export function BuildDataModelWithAiModal({
   orgPlan,
   existingDomains,
+  applications = [],
   onClose,
   onApplied,
 }: Props) {
@@ -71,6 +79,23 @@ export function BuildDataModelWithAiModal({
   const [suggestions, setSuggestions] = useState<DataModelSuggestion[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [hasSearched, setHasSearched] = useState(false);
+  // Per-suggestion System of Record overrides (keyed by suggestion id). Absent = AI suggestion as-is;
+  // { id: null } = user cleared it, so applying leaves the System of Record untouched.
+  const [sorOverrides, setSorOverrides] = useState<Record<string, { id: string | null; name: string | null }>>({});
+  const [sorPicker, setSorPicker] = useState<{
+    suggestionId: string;
+    entityName: string;
+    currentAppId: string | null;
+    anchor: PickerAnchor;
+  } | null>(null);
+  // Apps picked via the picker's live server search may not be in the loaded list; keep them for name display.
+  const [extraApps, setExtraApps] = useState<MinEAObject[]>([]);
+
+  const effectiveSor = (s: DataModelSuggestion): { id: string | null; name: string | null } => {
+    const override = sorOverrides[s.id];
+    if (override) return override;
+    return { id: s.system_of_record_app_id, name: s.system_of_record_name };
+  };
 
   const runPrompt = async (textToRun: string) => {
     const cleaned = textToRun.trim();
@@ -85,6 +110,8 @@ export function BuildDataModelWithAiModal({
       const list = res.suggestions ?? [];
       setSuggestions(list);
       setSelectedIds(new Set(list.map((s) => s.id)));
+      setSorOverrides({});
+      setSorPicker(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not generate suggestions.");
       setSuggestions([]);
@@ -188,6 +215,7 @@ export function BuildDataModelWithAiModal({
           s.existing_domain_id ??
           (s.domain_name ? domainIdByName.get(s.domain_name.trim().toLowerCase()) : undefined) ??
           null;
+        const sor = effectiveSor(s);
         const created = await dataApi.createEntity(
           orgSlug,
           workspaceSlug,
@@ -198,12 +226,12 @@ export function BuildDataModelWithAiModal({
           },
           token!
         );
-        if (s.system_of_record_app_id) {
+        if (sor.id) {
           await dataApi.updateEntity(
             orgSlug,
             workspaceSlug,
             created.id,
-            { owner_system_id: s.system_of_record_app_id },
+            { owner_system_id: sor.id },
             token!
           );
           try {
@@ -213,7 +241,7 @@ export function BuildDataModelWithAiModal({
               created.id,
               {
                 entity_kind: "application",
-                entity_id: s.system_of_record_app_id,
+                entity_id: sor.id,
                 link_kind: "system_of_record",
               },
               token!
@@ -240,7 +268,8 @@ export function BuildDataModelWithAiModal({
         } = {};
         if (targetDomainId) updateBody.data_domain_id = targetDomainId;
         if (s.sensitivity.length > 0) updateBody.sensitivity = s.sensitivity.join(", ");
-        if (s.system_of_record_app_id) updateBody.owner_system_id = s.system_of_record_app_id;
+        const sor = effectiveSor(s);
+        if (sor.id) updateBody.owner_system_id = sor.id;
 
         if (Object.keys(updateBody).length > 0) {
           await dataApi.updateEntity(
@@ -251,7 +280,7 @@ export function BuildDataModelWithAiModal({
             token!
           );
         }
-        if (s.system_of_record_app_id) {
+        if (sor.id) {
           try {
             await dataApi.addEntityLink(
               orgSlug,
@@ -259,7 +288,7 @@ export function BuildDataModelWithAiModal({
               s.existing_entity_id,
               {
                 entity_kind: "application",
-                entity_id: s.system_of_record_app_id,
+                entity_id: sor.id,
                 link_kind: "system_of_record",
               },
               token!
@@ -523,11 +552,6 @@ export function BuildDataModelWithAiModal({
                               isUpdate &&
                               item.previous_domain_name &&
                               item.previous_domain_name.toLowerCase() !== item.domain_name.toLowerCase();
-                            const sorChanged =
-                              isUpdate &&
-                              item.system_of_record_name &&
-                              (item.previous_system_of_record_name ?? "").toLowerCase() !==
-                                item.system_of_record_name.toLowerCase();
 
                             return (
                               <li
@@ -538,7 +562,7 @@ export function BuildDataModelWithAiModal({
                                   !checked && "opacity-60"
                                 )}
                               >
-                                <label className="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
+                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
                                   <input
                                     type="checkbox"
                                     checked={checked}
@@ -546,7 +570,7 @@ export function BuildDataModelWithAiModal({
                                     className="mt-0.5 h-4 w-4 rounded border-gray-300 text-[#5b4ce6] focus:ring-[#5b4ce6]"
                                   />
                                   <div className="min-w-0 flex-1 space-y-1">
-                                    <div className="flex flex-wrap items-center gap-1.5">
+                                    <label className="flex flex-wrap items-center gap-1.5 cursor-pointer">
                                       <span
                                         className={cn(
                                           "inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold",
@@ -604,27 +628,90 @@ export function BuildDataModelWithAiModal({
                                             </span>
                                           ))}
 
-                                      {sorChanged && (
-                                        <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] text-stone-600">
-                                          System of Record:{" "}
-                                          <span className="line-through text-stone-400">
-                                            {item.previous_system_of_record_name ?? "None"}
-                                          </span>{" "}
-                                          → <span className="font-medium text-stone-800">{item.system_of_record_name}</span>
-                                        </span>
-                                      )}
-
-                                      {!isUpdate && item.system_of_record_name && (
-                                        <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] text-stone-600">
-                                          System of Record: <span className="font-medium text-stone-800">{item.system_of_record_name}</span>
-                                        </span>
-                                      )}
-                                    </div>
+                                    </label>
+                                    {item.kind !== "new_domain" && (() => {
+                                      const sor = effectiveSor(item);
+                                      const overridden = Boolean(sorOverrides[item.id]);
+                                      const prevSor = item.previous_system_of_record_name;
+                                      const changedFromPrev =
+                                        isUpdate &&
+                                        Boolean(sor.name) &&
+                                        (prevSor ?? "").toLowerCase() !== (sor.name ?? "").toLowerCase();
+                                      const openPicker = (el: HTMLElement) => {
+                                        const r = el.getBoundingClientRect();
+                                        setSorPicker({
+                                          suggestionId: item.id,
+                                          entityName: item.entity_name ?? item.domain_name,
+                                          currentAppId: sor.id,
+                                          anchor: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+                                        });
+                                      };
+                                      return (
+                                        <div className="flex flex-wrap items-center gap-1.5" data-testid={`ai-sor-row-${item.id}`}>
+                                          <span className="text-[11px] text-stone-500">System of Record:</span>
+                                          {changedFromPrev && (
+                                            <>
+                                              <span className="text-[11px] text-stone-400 line-through">{prevSor ?? "None"}</span>
+                                              <span className="text-[11px] text-stone-400">→</span>
+                                            </>
+                                          )}
+                                          {sor.name || sor.id ? (
+                                            <button
+                                              type="button"
+                                              disabled={applying}
+                                              onClick={(e) => openPicker(e.currentTarget)}
+                                              title="Change System of Record"
+                                              data-testid={`ai-sor-chip-${item.id}`}
+                                              className="inline-flex items-center gap-1.5 rounded-md border border-black/5 bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-800 hover:border-indigo-200 hover:bg-white"
+                                            >
+                                              <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                                              {sor.name ?? "Selected application"}
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              disabled={applying}
+                                              onClick={(e) => openPicker(e.currentTarget)}
+                                              data-testid={`ai-add-sor-${item.id}`}
+                                              className="inline-flex items-center gap-1 rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100/70"
+                                            >
+                                              + System of Record
+                                            </button>
+                                          )}
+                                          {(sor.name || sor.id) && (
+                                            <button
+                                              type="button"
+                                              disabled={applying}
+                                              onClick={() =>
+                                                setSorOverrides((prev) => ({ ...prev, [item.id]: { id: null, name: null } }))
+                                              }
+                                              title={
+                                                isUpdate
+                                                  ? "Don't apply a System of Record change"
+                                                  : "Create without a System of Record"
+                                              }
+                                              data-testid={`ai-sor-clear-${item.id}`}
+                                              className="rounded px-1 py-0.5 text-[11px] text-stone-400 hover:bg-rose-50 hover:text-rose-600"
+                                            >
+                                              Clear
+                                            </button>
+                                          )}
+                                          {overridden && !sor.id && (
+                                            <span className="text-[11px] italic text-stone-400" data-testid={`ai-sor-cleared-${item.id}`}>
+                                              {isUpdate && prevSor ? `cleared · keeps ${prevSor}` : "cleared"}
+                                            </span>
+                                          )}
+                                          {overridden && sor.id && sor.id !== item.system_of_record_app_id && (
+                                            <span className="text-[11px] italic text-stone-400">changed by you</span>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
                                     {item.reason && (
                                       <p className="text-[11px] text-gray-500">{item.reason}</p>
                                     )}
                                   </div>
-                                </label>
+                                </div>
 
                                 <button
                                   type="button"
@@ -683,6 +770,24 @@ export function BuildDataModelWithAiModal({
           </>
         )}
       </div>
-    </div>
+          {sorPicker && (
+        <SystemOfRecordPicker
+          entityName={sorPicker.entityName}
+          applications={[...applications, ...extraApps.filter((a) => !applications.some((x) => x.id === a.id))]}
+          currentAppId={sorPicker.currentAppId}
+          anchor={sorPicker.anchor}
+          onPick={(app) => {
+            setExtraApps((prev) => (prev.some((a) => a.id === app.id) ? prev : [...prev, app]));
+            setSorOverrides((prev) => ({ ...prev, [sorPicker.suggestionId]: { id: app.id, name: app.name } }));
+            setSorPicker(null);
+          }}
+          onClear={() => {
+            setSorOverrides((prev) => ({ ...prev, [sorPicker.suggestionId]: { id: null, name: null } }));
+            setSorPicker(null);
+          }}
+          onClose={() => setSorPicker(null)}
+        />
+      )}
+</div>
   );
 }

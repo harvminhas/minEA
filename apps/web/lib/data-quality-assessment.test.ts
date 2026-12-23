@@ -7,6 +7,8 @@ import {
   isSensitiveEntity,
   parseEntityInputList,
   parseEntitySensitivityTags,
+  sensitivityHasPii,
+  serializeEntitySensitivityTags,
   readDataQualityAssessment,
   removeDataQualityGap,
   suggestOverallDataQuality,
@@ -92,4 +94,42 @@ test("sensitivity tag parsing and bulk entity paste parsing", () => {
     parseEntityInputList("Subscription Plan\n- Usage Metric, Billing Tier\nSubscription Plan"),
     ["Subscription Plan", "Usage Metric", "Billing Tier"],
   );
+});
+
+test("multi-tag sensitivity parsing loads legacy, title-cased and comma-separated values", () => {
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: "pii" }), ["PII"]);
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: "PII" }), ["PII"]);
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: "PII, Confidential" }), ["PII", "Confidential"]);
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: "Financial, Restricted" }), ["Financial", "Restricted"]);
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: ["PII", "Health"] }), ["PII", "Health"]);
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: "Confidential, Legal Hold" }), ["Confidential", "Legal Hold"]);
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: "" }), []);
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: null }), []);
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: "none" }), []);
+});
+
+test("sensitivity serialization writes canonical comma-separated tags", () => {
+  assert.equal(serializeEntitySensitivityTags(["Confidential", "pii"]), "PII, Confidential");
+  assert.equal(serializeEntitySensitivityTags(["PII"]), "PII");
+  assert.equal(serializeEntitySensitivityTags(["Health", "Financial", "Restricted"]), "Financial, Restricted, Health");
+  assert.equal(serializeEntitySensitivityTags(["Legal Hold", "Confidential"]), "Confidential, Legal Hold");
+  assert.equal(serializeEntitySensitivityTags([]), "");
+  // Round trip: what the picker saves parses back to the same tags.
+  const saved = serializeEntitySensitivityTags(parseEntitySensitivityTags({ sensitivity: "pii, confidential" }));
+  assert.equal(saved, "PII, Confidential");
+  assert.deepEqual(parseEntitySensitivityTags({ sensitivity: saved }), ["PII", "Confidential"]);
+});
+
+test("PII detection is case- and multi-tag-aware", () => {
+  assert.equal(sensitivityHasPii("pii"), true);
+  assert.equal(sensitivityHasPii("PII"), true);
+  assert.equal(sensitivityHasPii("PII, Confidential"), true);
+  assert.equal(sensitivityHasPii("Confidential, pii"), true);
+  assert.equal(sensitivityHasPii("Personal data"), true);
+  assert.equal(sensitivityHasPii(["Financial", "PII"]), true);
+  assert.equal(sensitivityHasPii("Financial, Restricted"), false);
+  assert.equal(sensitivityHasPii(""), false);
+  assert.equal(sensitivityHasPii(null), false);
+  assert.equal(sensitivityHasPii(undefined, "pii"), true);
+  assert.equal(sensitivityHasPii("Financial", "core"), false);
 });

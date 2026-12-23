@@ -9,6 +9,7 @@ import { dataApi, objectsApi, relationshipsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { AssignDataLinkDialog } from "@/components/data/AssignDataLinkDialog";
 import { DataFormFooter, DataSelect } from "@/components/data/DataDetailShell";
+import { SensitivityTagPicker } from "@/components/data/SensitivityTagPicker";
 import { type AssignTarget } from "@/components/data/DataLinksPanel";
 import { OperationalLinkList } from "@/components/data/OperationalLinkList";
 import {
@@ -58,7 +59,9 @@ import {
 } from "@/components/data/DataQualityAssessmentFields";
 import {
   effectiveDataQuality,
+  parseEntitySensitivityTags,
   readDataQualityAssessment,
+  serializeEntitySensitivityTags,
 } from "@/lib/data-quality-assessment";
 
 /**
@@ -109,7 +112,12 @@ export function buildCachedEntityDetail(
     name: obj.name,
     description: obj.description ?? null,
     classification: typeof props.classification === "string" ? props.classification : null,
-    sensitivity: typeof props.sensitivity === "string" ? props.sensitivity : null,
+    sensitivity:
+      typeof props.sensitivity === "string"
+        ? props.sensitivity
+        : Array.isArray(props.sensitivity)
+          ? props.sensitivity.filter((t): t is string => typeof t === "string").join(", ")
+          : null,
     data_domain_id: domainId,
     data_domain_name: domainId ? domainById.get(domainId)?.name ?? null : null,
     owner_system_id: sorId,
@@ -308,11 +316,33 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
       const token = await getToken();
       return dataApi.updateEntity(orgSlug, workspaceSlug, entityId, {
         classification,
-        sensitivity: sensitivity || null,
+        // "" (not null) so clearing every tag is persisted: the API ignores null sensitivity.
+        sensitivity,
         description: description || null,
         data_domain_id: domainId || null,
         owner_system_id: ownerSystemId || null,
       }, token!);
+    },
+    onMutate: () => {
+      // Show the new sensitivity on the Data model card right away.
+      const listKey = dataObjectListKey(orgSlug, workspaceSlug);
+      queryClient.setQueryData<ObjectListResponse>(listKey, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          items: old.items.map((o) => {
+            if (o.id !== entityId) return o;
+            const props = { ...((o.properties ?? {}) as Record<string, unknown>) };
+            if (sensitivity) props.sensitivity = sensitivity;
+            else delete props.sensitivity;
+            return { ...o, properties: props };
+          }),
+        };
+      });
+      queryClient.setQueryData<DataObjectDetailRecord>(
+        ["data-entity", orgSlug, workspaceSlug, entityId],
+        (old) => (old ? { ...old, sensitivity: sensitivity || null } : old)
+      );
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["data-entity", orgSlug, workspaceSlug, entityId] });
@@ -341,7 +371,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
     if (!entity) return;
     if (formEditedRef.current) return;
     setClassification(entity.classification ?? "core");
-    setSensitivity(entity.sensitivity ?? "");
+    setSensitivity(serializeEntitySensitivityTags(parseEntitySensitivityTags({ sensitivity: entity.sensitivity })));
     setDescription(entity.description ?? "");
     setDomainId(normalizeDomainFormValue(entity.data_domain_id, entity.data_domain_name));
     setOwnerSystemId(entity.owner_system_id ?? "");
@@ -611,20 +641,14 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
               />
             </DetailSection>
 
-            <DetailSection title="Sensitivity">
-              <DataSelect
-                value={sensitivity || "none"}
+            <DetailSection title="Sensitivity" hint="Select all that apply.">
+              <SensitivityTagPicker
+                value={sensitivity}
+                disabled={!canEdit}
                 onChange={(v) => {
                   markFormEdited();
-                  setSensitivity(v === "none" ? "" : v);
+                  setSensitivity(v);
                 }}
-                options={[
-                  { value: "none", label: "None" },
-                  { value: "pii", label: "PII" },
-                  { value: "financial", label: "Financial" },
-                  { value: "confidential", label: "Confidential" },
-                  { value: "restricted", label: "Restricted" },
-                ]}
               />
             </DetailSection>
 

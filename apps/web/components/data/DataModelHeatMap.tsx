@@ -1399,6 +1399,7 @@ export function DataModelHeatMap({
         <BuildDataModelWithAiModal
           orgPlan={orgPlan}
           existingDomains={domains.map((d) => ({ id: d.id, name: d.name }))}
+          applications={appsData?.items ?? []}
           onClose={() => setShowAiModal(false)}
           onApplied={refreshAll}
         />

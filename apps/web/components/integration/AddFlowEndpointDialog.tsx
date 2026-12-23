@@ -20,6 +20,7 @@ import type {
   FlowSystemSelection,
 } from "@minea/types";
 import { cn } from "@/lib/utils";
+import { sensitivityHasPii } from "@/lib/data-quality-assessment";
 
 type FilterMode = "all" | "systems" | "entities";
 
@@ -95,7 +96,7 @@ export function AddFlowEndpointDialog({ side, current, onClose, onApply }: Props
   const wildcardHasPii = useMemo(() => {
     if (!catalog || !hasWildcard) return false;
     return catalog.entities.some(
-      (e) => e.system_id && selectedSystemIds.has(e.system_id) && (e.sensitivity === "pii" || e.classification === "pii")
+      (e) => e.system_id && selectedSystemIds.has(e.system_id) && sensitivityHasPii(e.sensitivity, e.classification)
     );
   }, [catalog, hasWildcard, selectedSystemIds]);
 
@@ -269,7 +270,7 @@ export function AddFlowEndpointDialog({ side, current, onClose, onApply }: Props
                       const covered = isEntityCoveredByWildcard(entity, selectedSystems);
                       const checked = covered || selectedEntityIds.has(entity.id);
                       const hasPii =
-                        entity.sensitivity === "pii" || entity.classification === "pii";
+                        sensitivityHasPii(entity.sensitivity, entity.classification);
 
                       return (
                         <li key={entity.id}>

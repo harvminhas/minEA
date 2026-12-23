@@ -293,6 +293,45 @@ export function parseEntitySensitivityTags(
   return out;
 }
 
+/** Sensitivity tags offered by the multi-select picker (matches Build with AI's tag set). */
+export const SENSITIVITY_TAG_OPTIONS = ["PII", "Financial", "Confidential", "Restricted", "Health"] as const;
+
+const SENSITIVITY_TAG_ORDER: Record<string, number> = {
+  pii: 0,
+  financial: 1,
+  confidential: 2,
+  restricted: 3,
+  regulated: 4,
+  health: 5,
+};
+
+/**
+ * Serialize sensitivity tags to the canonical stored form ("PII, Confidential"), or "" when empty.
+ * Known tags come first in a fixed order; custom tags keep their relative order after them.
+ */
+export function serializeEntitySensitivityTags(tags: readonly string[]): string {
+  const parsed = parseEntitySensitivityTags({ sensitivity: [...tags] });
+  const ordered = parsed
+    .map((tag, index) => ({ tag, index }))
+    .sort((a, b) => {
+      const ra = SENSITIVITY_TAG_ORDER[a.tag.toLowerCase()] ?? 100;
+      const rb = SENSITIVITY_TAG_ORDER[b.tag.toLowerCase()] ?? 100;
+      return ra !== rb ? ra - rb : a.index - b.index;
+    })
+    .map((x) => x.tag);
+  return ordered.join(", ");
+}
+
+/** Case- and multi-tag-aware PII check: "pii", "PII", "PII, Confidential", ["PII"] all count. */
+export function sensitivityHasPii(
+  sensitivity?: unknown,
+  classification?: unknown,
+): boolean {
+  return parseEntitySensitivityTags({ sensitivity, classification }).some(
+    (tag) => tag.toLowerCase() === "pii",
+  );
+}
+
 const HIGH_SENSITIVITY_KEYS = new Set(["pii", "financial", "restricted", "regulated", "health", "confidential"]);
 
 export function isSensitiveEntity(properties?: Record<string, unknown> | null): boolean {

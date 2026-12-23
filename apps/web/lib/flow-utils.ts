@@ -1,3 +1,4 @@
+import { sensitivityHasPii } from "@/lib/data-quality-assessment";
 import type {
   FlowCarrierRef,
   FlowEndpointCatalog,
@@ -287,11 +288,11 @@ export function emptyEndpointSide(): FlowEndpointSide {
 }
 
 export function entityHasPii(entity: FlowEndpointEntity): boolean {
-  return entity.sensitivity === "pii" || entity.classification === "pii";
+  return sensitivityHasPii(entity.sensitivity, entity.classification);
 }
 
 export function entityClassification(entity: FlowEndpointEntity): string | null {
-  if (entity.sensitivity === "pii") return "pii";
+  if (sensitivityHasPii(entity.sensitivity)) return "pii";
   return entity.classification ?? null;
 }
 
