@@ -22,24 +22,24 @@ import type { MinEAObject } from "@minea/types";
 const STARTER_CHIPS: { label: string; prompt: string; primary?: boolean }[] = [
   {
     label: "Draft from my current map",
-    prompt: "Draft a logical data model of data domains, core data entities, sensitivity classifications, and likely Systems of Record based on my current mapped applications and capabilities.",
+    prompt: "Draft a logical data model of data domains, core business objects, sensitivity classifications, and likely Systems of Record based on my current mapped applications and capabilities.",
     primary: true,
   },
   {
-    label: "Find missing entities",
-    prompt: "Review my current data domains, entities, and applications and suggest important missing data entities we should track.",
+    label: "Find missing business objects",
+    prompt: "Review my current data domains, business objects, and applications and suggest important missing business objects we should track.",
   },
   {
     label: "Classify sensitivity (PII / Financial)",
-    prompt: "Review my existing data entities and classify their sensitivity tags (PII, Financial, Confidential, Restricted, Health) where missing.",
+    prompt: "Review my existing business objects and classify their sensitivity tags (PII, Financial, Confidential, Restricted, Health) where missing.",
   },
   {
     label: "Suggest Systems of Record",
-    prompt: "Match my existing data entities to their most likely System of Record from my mapped applications.",
+    prompt: "Match my existing business objects to their most likely System of Record from my mapped applications.",
   },
   {
-    label: "Organize unassigned entities",
-    prompt: "Assign my unassigned data entities into the best-fitting existing data domains (or propose new domains if needed).",
+    label: "Organize unassigned business objects",
+    prompt: "Assign my unassigned business objects into the best-fitting existing data domains (or propose new domains if needed).",
   },
 ];
 

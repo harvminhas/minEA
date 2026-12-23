@@ -135,7 +135,7 @@ export function DataLinksPanel({
           <div className="rounded-lg border border-violet-200/60 bg-violet-50/40 px-4 py-3">
             <p className="text-xs font-medium text-violet-700 flex items-center gap-1.5 mb-2">
               <Sparkles size={12} />
-              Inferred from governed entities
+              Inferred from governed business objects
             </p>
             <ul className="space-y-1">
               {inferredSummary.map((line) => (

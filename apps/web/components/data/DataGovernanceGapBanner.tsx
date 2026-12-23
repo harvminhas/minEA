@@ -18,7 +18,7 @@ export function DataGovernanceGapBanner({
   const parts: string[] = [];
 
   if ((focus === "entities" || focus === "all") && unassignedEntityCount > 0) {
-    parts.push(formatCount(unassignedEntityCount, "entity", "entities"));
+    parts.push(formatCount(unassignedEntityCount, "business object", "business objects"));
   }
   if ((focus === "stores" || focus === "all") && unassignedStoreCount > 0) {
     parts.push(formatCount(unassignedStoreCount, "store", "stores"));

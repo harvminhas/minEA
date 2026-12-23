@@ -408,7 +408,7 @@ export function StoreDetailPanel({ storeId, onClose, onUpdate }: Props) {
             </DetailSection>
 
             <DetailSection
-              title="Data entities"
+              title="Business objects"
               hint={entityAssignSection.footnote}
               action={
                 canEdit ? (
@@ -425,7 +425,7 @@ export function StoreDetailPanel({ storeId, onClose, onUpdate }: Props) {
               <OperationalLinkList
                 links={entityLinks}
                 basePath={basePath}
-                emptyLabel="No entities assigned"
+                emptyLabel="No business objects assigned"
               />
             </DetailSection>
 
@@ -482,7 +482,7 @@ export function StoreDetailPanel({ storeId, onClose, onUpdate }: Props) {
             objectType="data_store"
             accentColor={DATA_STORE_ACCENT}
             chipClassName="text-xs bg-emerald-50 text-emerald-700 border border-emerald-100 px-2 py-0.5 rounded-full"
-            detailsTabHint="Domain, entities, hosting system, and integrations are edited on the Details tab. Use Add or expand the map for other repository relationships."
+            detailsTabHint="Domain, business objects, hosting system, and integrations are edited on the Details tab. Use Add or expand the map for other repository relationships."
             diagramRefreshing={diagramRefreshing}
             onExpandDiagram={() => setShowChart(true)}
             onAddRepositoryRel={canEdit ? () => setShowRelForm(true) : undefined}
@@ -546,7 +546,7 @@ export function StoreDetailPanel({ storeId, onClose, onUpdate }: Props) {
           relationships={drawerRels}
           accentColor={DATA_STORE_ACCENT}
           heading="Data store relationships"
-          footerHint="Drag nodes to rearrange — positions save automatically. Use Add connection to link systems, domains, entities, and other architecture objects."
+          footerHint="Drag nodes to rearrange — positions save automatically. Use Add connection to link systems, domains, business objects, and other architecture objects."
           onClose={() => setShowChart(false)}
           onLayoutSave={handleLayoutSave}
           onResetLayout={handleResetLayout}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -27,28 +27,24 @@ import {
   applySorToCache,
   dataModelRelationshipsKey,
   dataObjectListKey,
-  entityDetailToObject,
   insertEntitiesIntoList,
   isOptimisticId,
-  makeOptimisticEntity,
   reconcileSorFromDetail,
   removeEntitiesFromList,
-  replaceEntityInList,
   restoreSorSnapshot,
   snapshotSor,
 } from "@/lib/data-model-cache";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
-import { CreateDataPanel } from "@/components/data/CreateDataPanel";
 import { DomainDetailPanel } from "@/components/data/DomainDetailPanel";
 import { EntityDetailPanel } from "@/components/data/EntityDetailPanel";
 import { BuildDataModelWithAiModal } from "@/components/data/BuildDataModelWithAiModal";
+import { AddDataModelModal, type AddDataModelStep } from "@/components/data/AddDataModelModal";
 import { DataQualityBadge } from "@/components/data/DataQualityAssessmentFields";
 import type { ObjectDrawerTabId } from "@/components/risk/ObjectDrawerTabs";
 import {
   domainQualityRollup,
   effectiveDataQuality,
   isSensitiveEntity,
-  parseEntityInputList,
   parseEntitySensitivityTags,
   readDataQualityAssessment,
   type DqOverallRating,
@@ -205,13 +201,9 @@ export function DataModelHeatMap({
     initialTab?: ObjectDrawerTabId;
   } | null>(null);
   const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
-  const [showCreateDomain, setShowCreateDomain] = useState(false);
+  const [addModal, setAddModal] = useState<{ step: AddDataModelStep; domainId: string | null } | null>(null);
   const [showAiModal, setShowAiModal] = useState(false);
 
-  // Inline + Entity creation state per domain rail
-  const [addingInDomainKey, setAddingInDomainKey] = useState<string | null>(null);
-  const [inlineInput, setInlineInput] = useState("");
-  const [inlineError, setInlineError] = useState<{ domainKey: string; message: string } | null>(null);
 
   // Inline System of Record quick-picker
   const [sorPicker, setSorPicker] = useState<{
@@ -221,7 +213,6 @@ export function DataModelHeatMap({
     anchor: PickerAnchor;
   } | null>(null);
   const [sorError, setSorError] = useState<string | null>(null);
-  const inlineInputRef = useRef<HTMLInputElement | null>(null);
 
   // Domain ⋮ menu & delete confirmation
   const [openMenuDomainId, setOpenMenuDomainId] = useState<string | null>(null);
@@ -404,70 +395,6 @@ export function DataModelHeatMap({
     return map;
   }, [domains, enrichedEntities]);
 
-  const openInlineAdd = (domainKey: string) => {
-    setAddingInDomainKey(domainKey);
-    setInlineInput("");
-    setInlineError(null);
-    setTimeout(() => inlineInputRef.current?.focus(), 20);
-  };
-
-  const handleInlineCreate = (domainKey: string) => {
-    const names = parseEntityInputList(inlineInput);
-    if (names.length === 0) return;
-    const rawInput = inlineInput;
-    setInlineInput("");
-    setAddingInDomainKey(null);
-    setInlineError(null);
-
-    const targetDomainId = domainKey === UNASSIGNED_KEY ? null : domainKey;
-    const listKey = dataObjectListKey(orgSlug, workspaceSlug);
-    const template = entitiesData?.items[0] ?? domainsData?.items[0];
-
-    // Show the new card(s) immediately (0ms), then save in the background.
-    const temps = names.map((name) => makeOptimisticEntity(name, targetDomainId, template));
-    insertEntitiesIntoList(queryClient, listKey, temps);
-
-    void (async () => {
-      let token: string | null = null;
-      try {
-        token = await getToken();
-      } catch {
-        token = null;
-      }
-      const results = await Promise.allSettled(
-        names.map((name) =>
-          dataApi.createEntity(orgSlug, workspaceSlug, { name, data_domain_id: targetDomainId }, token!)
-        )
-      );
-      const failed: string[] = [];
-      results.forEach((res, i) => {
-        if (res.status === "fulfilled") {
-          replaceEntityInList(queryClient, listKey, temps[i].id, entityDetailToObject(res.value, targetDomainId));
-        } else {
-          failed.push(names[i]);
-          removeEntitiesFromList(queryClient, listKey, [temps[i].id]);
-        }
-      });
-      if (targetDomainId && results.some((r) => r.status === "fulfilled")) {
-        // Domain detail rollup is only loaded when that panel opens; mark stale without refetching now.
-        void queryClient.invalidateQueries({
-          queryKey: ["data-domain", orgSlug, workspaceSlug, targetDomainId],
-          refetchType: "none",
-        });
-      }
-      if (failed.length > 0) {
-        const firstErr = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
-        const reason = firstErr?.reason instanceof Error ? firstErr.reason.message : "Could not create entity";
-        setInlineError({
-          domainKey,
-          message: `Couldn't add ${failed.join(", ")}: ${reason}`,
-        });
-        setAddingInDomainKey(domainKey);
-        setInlineInput(failed.length === names.length ? rawInput : failed.join(", "));
-      }
-    })();
-  };
-
   const openSorPicker = (entity: EnrichedEntity, el: HTMLElement) => {
     if (isOptimisticId(entity.obj.id)) return;
     const r = el.getBoundingClientRect();
@@ -558,7 +485,7 @@ export function DataModelHeatMap({
         const message =
           failed.length === 1
             ? `Couldn't delete ${failed[0].name}: ${reason}`
-            : `Couldn't delete ${failed.length} entities (${failed.map((f) => f.name).join(", ")}): ${reason}`;
+            : `Couldn't delete ${failed.length} business objects (${failed.map((f) => f.name).join(", ")}): ${reason}`;
         setDeleteError(message);
         toast({ title: "Delete failed", description: message, variant: "destructive" });
       }
@@ -575,68 +502,12 @@ export function DataModelHeatMap({
   const unassignedEntities = entitiesByDomainKey.get(UNASSIGNED_KEY) ?? [];
   const allUnassignedEntities = allEntitiesByDomainKey.get(UNASSIGNED_KEY) ?? [];
   const showUnassignedBand =
-    unassignedEntities.length > 0 || addingInDomainKey === UNASSIGNED_KEY;
-
-  const renderInlineAddCard = (domainKey: string) => (
-    <div
-      className="rounded-xl border-2 border-[#5b4ce6] bg-white p-3.5 shadow-sm flex flex-col justify-between gap-2.5"
-      data-testid={`inline-add-entity-card-${domainKey}`}
-    >
-      <div>
-        <div className="text-xs font-semibold text-gray-900 mb-1.5">Add entity</div>
-        <input
-          ref={inlineInputRef}
-          type="text"
-          value={inlineInput}
-          onChange={(e) => setInlineInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              handleInlineCreate(domainKey);
-            } else if (e.key === "Escape") {
-              setAddingInDomainKey(null);
-              setInlineInput("");
-              setInlineError(null);
-            }
-          }}
-          placeholder="Subscription Plan"
-          data-testid="inline-add-entity-input"
-          className="w-full rounded-md border border-indigo-200 px-2.5 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#5b4ce6]"
-        />
-        <p className="mt-1 text-[11px] text-gray-400">Enter one or paste a list</p>
-        {inlineError && inlineError.domainKey === domainKey && (
-          <p className="mt-1 text-[11px] text-rose-600" role="alert" data-testid="inline-add-entity-error">
-            {inlineError.message}
-          </p>
-        )}
-      </div>
-      <div className="flex items-center justify-end gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setAddingInDomainKey(null);
-            setInlineInput("");
-            setInlineError(null);
-          }}
-          className="rounded-md px-2.5 py-1 text-xs font-medium text-gray-500 hover:bg-gray-100"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onClick={() => handleInlineCreate(domainKey)}
-          disabled={!inlineInput.trim()}
-          data-testid="inline-add-entity-submit"
-          className="rounded-md bg-[#5b4ce6] px-3 py-1 text-xs font-semibold text-white hover:bg-[#4c3ed4] disabled:opacity-40"
-        >
-          Add entity
-        </button>
-      </div>
-    </div>
-  );
+    unassignedEntities.length > 0;
 
   const renderEntityCard = (entity: EnrichedEntity) => {
     const surface = entityCardSurface(entity, lens);
+    const description = (entity.obj.description ?? "").trim();
+    const showMore = description.length > 85 || description.includes("\n");
     return (
       <div
         key={entity.obj.id}
@@ -678,7 +549,7 @@ export function DataModelHeatMap({
                   e.stopPropagation();
                   setDeletingEntity(entity.obj);
                 }}
-                title="Delete entity"
+                title="Delete business object"
                 aria-label={`Delete ${entity.obj.name}`}
                 data-testid={`entity-delete-${entity.obj.id}`}
                 className="-mr-1 -mt-0.5 rounded p-1 text-gray-400 opacity-0 transition-opacity hover:bg-red-50 hover:text-red-500 focus:opacity-100 group-hover:opacity-100"
@@ -688,6 +559,26 @@ export function DataModelHeatMap({
             )}
             </div>
           </div>
+
+          {description && (
+            <div data-testid={`entity-description-${entity.obj.id}`}>
+              <p className="line-clamp-2 text-xs leading-snug text-gray-500">{description}</p>
+              {showMore && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isOptimisticId(entity.obj.id)) return;
+                    setSelectedEntity({ id: entity.obj.id, initialTab: "details" });
+                  }}
+                  data-testid={`entity-description-more-${entity.obj.id}`}
+                  className="mt-0.5 text-[11px] font-medium text-[#5b4ce6] hover:underline"
+                >
+                  More…
+                </button>
+              )}
+            </div>
+          )}
 
           <div>
             {entity.sorAppName ? (
@@ -769,7 +660,7 @@ export function DataModelHeatMap({
               Data model
             </h1>
             <p className="text-sm text-gray-500 mt-0.5">
-              Logical data domains, entities, sensitivity, and data quality across your organization.
+              Logical data domains, business objects, sensitivity, and data quality across your organization.
             </p>
           </div>
 
@@ -786,12 +677,23 @@ export function DataModelHeatMap({
             {canCreate && (
               <button
                 type="button"
-                onClick={() => setShowCreateDomain(true)}
+                onClick={() => setAddModal({ step: "objects", domainId: null })}
+                data-testid="add-business-objects-btn"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:border-[#5b4ce6] hover:text-[#5b4ce6] transition-colors"
+              >
+                <Plus size={14} />
+                Add business objects
+              </button>
+            )}
+            {canCreate && (
+              <button
+                type="button"
+                onClick={() => setAddModal({ step: "domains", domainId: null })}
                 data-testid="add-domain-btn"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#5b4ce6] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#4c3ed4] transition-colors"
               >
                 <Plus size={14} />
-                Add domain
+                Add domains
               </button>
             )}
           </div>
@@ -812,7 +714,7 @@ export function DataModelHeatMap({
             </span>
             <span className="text-stone-300">|</span>
             <span>
-              <strong className="text-sm font-bold text-gray-900">{kpi.totalEntities}</strong> Entities
+              <strong className="text-sm font-bold text-gray-900">{kpi.totalEntities}</strong> Business objects
             </span>
             <span className="text-stone-300">|</span>
             <span>
@@ -837,7 +739,7 @@ export function DataModelHeatMap({
               onClick={() => setFilter(filter === "at_risk" ? "all" : "at_risk")}
               className="text-xs font-semibold text-[#5b4ce6] hover:underline"
             >
-              Review at-risk entities →
+              Review at-risk business objects →
             </button>
           )}
         </div>
@@ -967,7 +869,7 @@ export function DataModelHeatMap({
           <div className="mx-auto max-w-lg rounded-2xl border border-dashed border-gray-200 bg-[#fafaf9] p-10 text-center">
             <h2 className="text-base font-semibold text-gray-900">Start your Data model</h2>
             <p className="mt-1.5 text-sm text-gray-500">
-              Organize logical data domains, track sensitive entities, and assess data quality across your organization.
+              Organize logical data domains, track sensitive business objects, and assess data quality across your organization.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -981,11 +883,11 @@ export function DataModelHeatMap({
               {canCreate && (
                 <button
                   type="button"
-                  onClick={() => setShowCreateDomain(true)}
+                  onClick={() => setAddModal({ step: "domains", domainId: null })}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#5b4ce6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4c3ed4]"
                 >
                   <Plus size={14} />
-                  Add domain
+                  Add from list
                 </button>
               )}
             </div>
@@ -995,7 +897,7 @@ export function DataModelHeatMap({
             <table className="w-full text-left text-sm">
               <thead className="border-b border-gray-200 bg-[#fafaf9] text-[11px] font-semibold uppercase tracking-wider text-gray-500">
                 <tr>
-                  <th className="px-4 py-3">Entity</th>
+                  <th className="px-4 py-3">Business object</th>
                   <th className="px-4 py-3">Data domain</th>
                   <th className="px-4 py-3">Sensitivity</th>
                   <th className="px-4 py-3">System of Record</th>
@@ -1012,7 +914,7 @@ export function DataModelHeatMap({
                 {filteredEntities.length === 0 ? (
                   <tr>
                     <td colSpan={canDelete ? 7 : 6} className="px-4 py-8 text-center text-sm text-gray-400">
-                      No entities match the current filter.
+                      No business objects match the current filter.
                     </td>
                   </tr>
                 ) : (
@@ -1083,7 +985,7 @@ export function DataModelHeatMap({
                                 e.stopPropagation();
                                 setDeletingEntity(entity.obj);
                               }}
-                              title="Delete entity"
+                              title="Delete business object"
                               aria-label={`Delete ${entity.obj.name}`}
                               data-testid={`table-delete-${entity.obj.id}`}
                               className="rounded p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-500"
@@ -1119,7 +1021,6 @@ export function DataModelHeatMap({
                   : rollup.strongPct >= 40
                     ? "bg-amber-500"
                     : "bg-rose-500";
-              const isAddingHere = addingInDomainKey === domain.id;
 
               return (
                 <div
@@ -1190,7 +1091,7 @@ export function DataModelHeatMap({
 
                       <p className="text-xs text-stone-500">
                         {ownerTeam ? `Owner: ${ownerTeam} · ` : ""}
-                        {allInDomain.length} {allInDomain.length === 1 ? "entity" : "entities"}
+                        {allInDomain.length} {allInDomain.length === 1 ? "business object" : "business objects"}
                       </p>
                     </div>
 
@@ -1211,17 +1112,15 @@ export function DataModelHeatMap({
                       {canCreate && (
                         <button
                           type="button"
-                          onClick={() => openInlineAdd(domain.id)}
+                          onClick={() => setAddModal({ step: "objects", domainId: domain.id })}
                           data-testid={`add-entity-btn-${domain.id}`}
                           className={cn(
                             "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-                            isAddingHere
-                              ? "border-[#5b4ce6] bg-indigo-50 text-[#5b4ce6]"
-                              : "border-stone-300 bg-white text-stone-700 hover:border-[#5b4ce6] hover:text-[#5b4ce6]"
+                            "border-stone-300 bg-white text-stone-700 hover:border-[#5b4ce6] hover:text-[#5b4ce6]"
                           )}
                         >
                           <Plus size={12} />
-                          Entity
+                          Business object
                         </button>
                       )}
                     </div>
@@ -1231,13 +1130,12 @@ export function DataModelHeatMap({
                   <div className="p-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                       {visibleInDomain.map((entity) => renderEntityCard(entity))}
-                      {isAddingHere && renderInlineAddCard(domain.id)}
                     </div>
-                    {visibleInDomain.length === 0 && !isAddingHere && (
+                    {visibleInDomain.length === 0 && (
                       <p className="py-4 text-xs text-gray-400">
                         {filter === "all"
-                          ? "No entities in this domain yet. Click + Entity to add one."
-                          : "No entities in this domain match the active filter."}
+                          ? "No business objects in this domain yet. Click + Business object to add one."
+                          : "No business objects in this domain match the active filter."}
                       </p>
                     )}
                   </div>
@@ -1282,7 +1180,7 @@ export function DataModelHeatMap({
                               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-600 hover:bg-rose-50 disabled:opacity-40"
                             >
                               <Trash2 size={12} />
-                              Delete all unassigned entities ({allUnassignedEntities.length})
+                              Delete all unassigned business objects ({allUnassignedEntities.length})
                             </button>
                           </div>
                         )}
@@ -1292,19 +1190,19 @@ export function DataModelHeatMap({
                     <div className="text-[15px] font-bold text-gray-900">Unassigned</div>
                     <p className="text-xs text-stone-500">
                       {unassignedEntities.length}{" "}
-                      {unassignedEntities.length === 1 ? "entity" : "entities"} · not in a domain
+                      {unassignedEntities.length === 1 ? "business object" : "business objects"} · not in a domain
                     </p>
                   </div>
                   {canCreate && (
                     <div>
                       <button
                         type="button"
-                        onClick={() => openInlineAdd(UNASSIGNED_KEY)}
+                        onClick={() => setAddModal({ step: "objects", domainId: null })}
                         data-testid="add-entity-btn-unassigned"
                         className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-700 hover:border-[#5b4ce6] hover:text-[#5b4ce6]"
                       >
                         <Plus size={12} />
-                        Entity
+                        Business object
                       </button>
                     </div>
                   )}
@@ -1313,7 +1211,6 @@ export function DataModelHeatMap({
                 <div className="p-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                     {unassignedEntities.map((entity) => renderEntityCard(entity))}
-                    {addingInDomainKey === UNASSIGNED_KEY && renderInlineAddCard(UNASSIGNED_KEY)}
                   </div>
                 </div>
               </div>
@@ -1322,7 +1219,7 @@ export function DataModelHeatMap({
         )}
 
         <p className="mt-4 text-xs text-gray-400">
-          Each block is a data entity, coloured by the active lens. Click an entity to open its details or quality assessment, or use + Entity on any domain to add one in place.
+          Each block is a business object, coloured by the active lens. Click a business object to open its details or quality assessment, or use + Business object on any domain to add more.
         </p>
       </div>
 
@@ -1384,14 +1281,15 @@ export function DataModelHeatMap({
         />
       )}
 
-      {showCreateDomain && (
-        <CreateDataPanel
-          kind="domain"
-          onClose={() => setShowCreateDomain(false)}
-          onSuccess={() => {
-            setShowCreateDomain(false);
-            refreshAll();
-          }}
+      {addModal && (
+        <AddDataModelModal
+          initialStep={addModal.step}
+          initialDomainId={addModal.domainId}
+          domains={domains.map((d) => ({ id: d.id, name: d.name }))}
+          existingObjectNames={(entitiesData?.items ?? []).map((e) => e.name)}
+          applications={appsData?.items ?? []}
+          onClose={() => setAddModal(null)}
+          onChanged={refreshAll}
         />
       )}
 
@@ -1408,7 +1306,7 @@ export function DataModelHeatMap({
       {deletingEntity && (
         <ConfirmDeleteDialog
           title={`Delete ${deletingEntity.name}?`}
-          message="Its links (System of Record, domain, related entities) and quality assessment will be removed. This cannot be undone."
+          message="Its links (System of Record, domain, related business objects) and quality assessment will be removed. This cannot be undone."
           onCancel={() => setDeletingEntity(null)}
           onConfirm={() => {
             deleteEntities([deletingEntity]);
@@ -1419,8 +1317,8 @@ export function DataModelHeatMap({
 
       {confirmDeleteUnassigned && (
         <ConfirmDeleteDialog
-          title={`Delete ${allUnassignedEntities.length} unassigned ${allUnassignedEntities.length === 1 ? "entity" : "entities"}?`}
-          message="Their links (System of Record, related entities) and quality assessments will be removed. This cannot be undone."
+          title={`Delete ${allUnassignedEntities.length} unassigned ${allUnassignedEntities.length === 1 ? "business object" : "business objects"}?`}
+          message="Their links (System of Record, related business objects) and quality assessments will be removed. This cannot be undone."
           onCancel={() => setConfirmDeleteUnassigned(false)}
           onConfirm={() => {
             deleteEntities(allUnassignedEntities.map((e) => e.obj));
@@ -1445,7 +1343,7 @@ export function DataModelHeatMap({
       {deletingDomain && (
         <ConfirmDeleteDialog
           title={`Delete ${deletingDomain.name}?`}
-          message="Entities assigned to this domain will move to Unassigned. This cannot be undone."
+          message="Business objects assigned to this domain will move to Unassigned. This cannot be undone."
           isPending={deleteBusy}
           onCancel={() => setDeletingDomain(null)}
           onConfirm={() => void handleDeleteDomain()}

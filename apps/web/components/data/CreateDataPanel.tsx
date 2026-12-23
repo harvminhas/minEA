@@ -50,11 +50,11 @@ const LABELS: Record<
 
   entity: {
 
-    title: "New data entity",
+    title: "New business object",
 
-    submit: "Create entity",
+    submit: "Create business object",
 
-    section: "Entity details",
+    section: "Business object details",
 
   },
 
@@ -420,13 +420,13 @@ export function CreateDataPanel({ kind, onClose, onSuccess }: Props) {
 
         {kind === "entity"
 
-          ? "Domain assignment is optional — capture the entity now and govern it later."
+          ? "Domain assignment is optional — capture the business object now and govern it later."
 
           : kind === "store"
 
-            ? "Domain, entities, hosting system, and integrations can be linked after creating."
+            ? "Domain, business objects, hosting system, and integrations can be linked after creating."
 
-            : "Entities and stores are assigned to this domain from their own records."}
+            : "Business objects and stores are assigned to this domain from their own records."}
 
       </p>
 

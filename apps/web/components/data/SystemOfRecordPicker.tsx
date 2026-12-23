@@ -23,6 +23,7 @@ export function SystemOfRecordPicker({
   onPick,
   onClear,
   onClose,
+  zIndexClass = "z-[95]",
 }: {
   entityName: string;
   applications: MinEAObject[];
@@ -31,6 +32,8 @@ export function SystemOfRecordPicker({
   onPick: (app: MinEAObject) => void;
   onClear: () => void;
   onClose: () => void;
+  /** Stacking class; raise it when the picker opens above a modal (Dialog is z-[110]). */
+  zIndexClass?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -149,7 +152,7 @@ export function SystemOfRecordPicker({
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, visibility: pos ? "visible" : "hidden" }}
-      className="fixed z-[95] w-[270px] rounded-xl border border-[#e6e8ee] bg-white p-3 text-left shadow-xl"
+      className={cn("fixed w-[270px]", zIndexClass, "rounded-xl border border-[#e6e8ee] bg-white p-3 text-left shadow-xl")}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="truncate text-[12px] font-semibold text-[#1c2230]">

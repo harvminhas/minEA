@@ -183,7 +183,7 @@ export function AssignDataLinkDialog({
     }
     if (available.length === 0) {
       return isStorePicker
-        ? "Every data store in this workspace is already linked to this entity."
+        ? "Every data store in this workspace is already linked to this business object."
         : `All ${section.title.toLowerCase()} are already assigned.`;
     }
     return null;

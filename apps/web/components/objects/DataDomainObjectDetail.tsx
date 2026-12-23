@@ -105,7 +105,7 @@ export function DataDomainObjectDetail({ object, onClose, onUpdate }: Props) {
 
           <div>
             <p className="text-xs text-gray-400 mb-4">
-              Domains are passive groupings. Assign entities and stores to this domain from their own
+              Domains are passive groupings. Assign business objects and stores to this domain from their own
               records; systems are inferred from those assignments.
             </p>
             <DomainRollupPanel rollup={rollup} />

@@ -82,7 +82,7 @@ export function domainImpactText(rollup: { entities: unknown[]; stores: unknown[
   const parts: string[] = [];
   const e = rollup.entities.length;
   const st = rollup.stores.length;
-  if (e) parts.push(`${e} ${e === 1 ? "entity" : "entities"}`);
+  if (e) parts.push(`${e} ${e === 1 ? "business object" : "business objects"}`);
   if (st) parts.push(`${st} data ${st === 1 ? "store" : "stores"}`);
   return parts.length ? ` ${parts.join(" and ")} will become Unassigned.` : "";
 }
@@ -367,7 +367,7 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
       });
       if (failed.length > 0) {
         const firstErr = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
-        const reason = firstErr?.reason instanceof Error ? firstErr.reason.message : "Could not add entity";
+        const reason = firstErr?.reason instanceof Error ? firstErr.reason.message : "Could not add business object";
         setAddEntityError("Couldn't add " + failed.join(", ") + ": " + reason);
         setNewEntityInput(failed.length === names.length ? rawInput : failed.join(", "));
       }
@@ -506,12 +506,12 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
             )}
 
             <DetailSection
-              title="Entities in this domain"
-              hint="Add entities directly to this domain, or paste a list."
+              title="Business objects in this domain"
+              hint="Add business objects directly to this domain."
             >
               <RollupList
                 items={rollup.entities}
-                emptyLabel="No entities assigned yet."
+                emptyLabel="No business objects assigned yet."
               />
               {canEdit && (
                 <div className="mt-3 space-y-1.5" data-testid="domain-detail-add-entity">
@@ -526,7 +526,7 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
                           handleAddEntities();
                         }
                       }}
-                      placeholder="Enter one or paste a list"
+                      placeholder="Business object name"
                       data-testid="domain-detail-add-entity-input"
                       className="flex-1 rounded-md border border-gray-200 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
@@ -538,7 +538,7 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
                       className="inline-flex items-center gap-1 rounded-md bg-[#5b4ce6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4c3ed4] disabled:opacity-40"
                     >
                       <Plus size={13} />
-                      Add entity
+                      Add business object
                     </button>
                   </div>
                   {addEntityError && (
@@ -560,11 +560,11 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
 
             <DetailSection
               title="Systems in this domain"
-              hint="Computed from entity ownership and store access relationships."
+              hint="Computed from business object ownership and store access relationships."
             >
               <RollupList
                 items={rollup.systems}
-                emptyLabel="No systems linked to assigned entities or stores yet."
+                emptyLabel="No systems linked to assigned business objects or stores yet."
               />
             </DetailSection>
           </>
@@ -632,7 +632,7 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
           relationships={drawerRels}
           accentColor={DATA_DOMAIN_ACCENT}
           heading="Data domain relationships"
-          footerHint="Drag nodes to rearrange — positions save automatically. Use Add connection to link systems, entities, stores, and other architecture objects."
+          footerHint="Drag nodes to rearrange — positions save automatically. Use Add connection to link systems, business objects, stores, and other architecture objects."
           onClose={() => setShowChart(false)}
           onLayoutSave={handleLayoutSave}
           onResetLayout={handleResetLayout}

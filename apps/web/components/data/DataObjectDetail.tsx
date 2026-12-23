@@ -438,7 +438,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
         if (snapshot) queryClient.setQueryData<ObjectListResponse>(listKey, snapshot);
         const reason = err instanceof Error ? err.message : "Please try again";
         toast({
-          title: "Entity not deleted",
+          title: "Business object not deleted",
           description: `Couldn't delete ${name}: ${reason}`,
           variant: "destructive",
         });
@@ -507,7 +507,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
                 <div className="min-w-0">
                   <h2 className="font-semibold text-gray-900 truncate">{entity.name}</h2>
                   <p className="text-sm text-gray-400 truncate">
-                    Data entity · <DomainAssignmentLabel name={selectedDomainName} />
+                    Business object · <DomainAssignmentLabel name={selectedDomainName} />
                   </p>
                 </div>
               </div>
@@ -527,7 +527,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
                     onClick={() => setConfirmDelete(true)}
                     className="rounded-md p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors"
                     title="Delete"
-                    aria-label="Delete data entity"
+                    aria-label="Delete business object"
                     data-testid="delete-data-entity"
                   >
                     <Trash2 size={15} />
@@ -569,7 +569,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
           <>
             <DetailSection
               title="Data domain"
-              hint="Optional governance metadata. Many entities can share one domain when assigned."
+              hint="Optional governance metadata. Many business objects can share one domain when assigned."
             >
               <DataDomainSelect
                 value={domainId}
@@ -585,7 +585,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
 
             <DetailSection
               title="Owned by"
-              hint="Only one system can own this entity. Many entities may share the same owner."
+              hint="Only one system can own this business object. Many business objects may share the same owner."
             >
               {applicationsLoading ? (
                 <p className="text-sm text-gray-400">Loading systems…</p>
@@ -666,7 +666,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
             </DetailSection>
 
             <DetailSection
-              title="Related entities"
+              title="Related business objects"
               action={
                 canEdit ? (
                   <button
@@ -680,7 +680,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
               }
             >
               {entity.related_entities.length === 0 ? (
-                <p className="text-sm text-gray-400">No related entities</p>
+                <p className="text-sm text-gray-400">No related business objects</p>
               ) : (
                 <ul className="space-y-0">
                   {entity.related_entities.map((rel) => (
@@ -751,7 +751,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
       {canDelete && confirmDelete && (
         <ConfirmDeleteDialog
           title={`Delete ${entity.name}?`}
-          message="Its links (System of Record, domain, related entities) and quality assessment will be removed. This cannot be undone."
+          message="Its links (System of Record, domain, related business objects) and quality assessment will be removed. This cannot be undone."
           onConfirm={handleDeleteEntity}
           onCancel={() => setConfirmDelete(false)}
           isPending={deleteBusy}
@@ -787,7 +787,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
         <AssignDataLinkDialog
           section={{
             key: "related",
-            title: "Related Entity",
+            title: "Related business object",
             subtitle: "",
             entityKind: "data_object",
             linkKind: "related",
@@ -804,7 +804,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
             void addLink(
               {
                 key: "related",
-                title: "Related Entity",
+                title: "Related business object",
                 subtitle: "",
                 entityKind: "data_object",
                 linkKind: "related",
@@ -834,7 +834,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
           system={liveObject ?? centerObject}
           relationships={drawerRels}
           accentColor={DATA_OBJECT_ACCENT}
-          heading="Data entity relationships"
+          heading="Business object relationships"
           footerHint="Drag nodes to rearrange — positions save automatically. Use Add connection to link systems, data domains, and other architecture objects."
           onClose={() => setShowChart(false)}
           onLayoutSave={handleLayoutSave}

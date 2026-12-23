@@ -108,7 +108,7 @@ export function SensitiveDataPage() {
             </button>
           )}
           <Link className="text-gray-500 hover:underline" href={`${objectListPath(orgSlug, workspaceSlug, "data", "data-objects")}?view=entities`}>
-            All data entities
+            All business objects
           </Link>
         </div>
       </div>

@@ -52,10 +52,10 @@ type DataListConfig = {
 const CONFIGS: Record<string, DataListConfig> = {
   "data-objects": {
     objectType: "data_object",
-    title: "Data entities",
-    titlePlural: "entities",
+    title: "Business objects",
+    titlePlural: "business objects",
     createKind: "entity",
-    addLabel: "Add entity",
+    addLabel: "Add business object",
   },
   "data-stores": {
     objectType: "data_store",
@@ -205,7 +205,7 @@ function StoreCard({ item, onOpenDetail }: { item: MinEAObject; onOpenDetail: ()
             isGovernanceDomainUnassigned(item) ? "font-normal text-amber-800/90" : undefined
           }
         />
-        <PropertyRow label="Data entities" value={String(entityCount)} />
+        <PropertyRow label="Business objects" value={String(entityCount)} />
         <PropertyRow
           label="Hosting system"
           value={item.hosting_system_name ?? "—"}
@@ -263,7 +263,7 @@ function DomainCard({ item, onOpenDetail }: { item: MinEAObject; onOpenDetail: (
           value={steward}
           valueClassName={steward === "—" ? "font-normal text-gray-400" : undefined}
         />
-        <PropertyRow label="Data entities" value={String(entityCount)} />
+        <PropertyRow label="Business objects" value={String(entityCount)} />
         <PropertyRow label="Data stores" value={String(storeCount)} />
       </div>
 

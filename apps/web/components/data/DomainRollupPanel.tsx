@@ -39,10 +39,10 @@ export function DomainRollupPanel({ rollup }: { rollup: DomainRollup }) {
   return (
     <div className="space-y-6">
       <RollupList
-        title="Entities in this domain"
+        title="Business objects in this domain"
         subtitle="Direct assignment via belongs to"
         items={rollup.entities}
-        emptyLabel="No entities assigned yet — set domain on each entity record."
+        emptyLabel="No business objects assigned yet — set domain on each business object record."
       />
       <RollupList
         title="Stores in this domain"
@@ -52,9 +52,9 @@ export function DomainRollupPanel({ rollup }: { rollup: DomainRollup }) {
       />
       <RollupList
         title="Systems operating in this domain"
-        subtitle="Computed from entity lifecycle and store access relationships"
+        subtitle="Computed from business object lifecycle and store access relationships"
         items={rollup.systems}
-        emptyLabel="No systems linked to assigned entities or stores yet."
+        emptyLabel="No systems linked to assigned business objects or stores yet."
       />
     </div>
   );
