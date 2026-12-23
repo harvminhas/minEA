@@ -12,6 +12,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
 import { dataApi, objectsApi } from "@/lib/api-client";
 import {
+  addEntitiesToDomainRollup,
   applySorToCache,
   dataModelRelationshipsKey,
   dataObjectListKey,
@@ -62,6 +63,7 @@ function anchorOf(el: HTMLElement): PickerAnchor {
 export function AddDataModelModal({
   initialStep = "domains",
   initialDomainId = null,
+  lockedDomainId = null,
   domains,
   existingObjectNames,
   applications,
@@ -69,8 +71,13 @@ export function AddDataModelModal({
   onChanged,
 }: {
   initialStep?: AddDataModelStep;
-  /** Pre-select this domain on business object cards (opened from a domain rail). */
+  /** Pre-select this domain on business object cards. */
   initialDomainId?: string | null;
+  /**
+   * Domain-scoped mode (opened from a domain rail or the domain detail drawer): every business object
+   * is added under this domain, the tab bar and per-card Domain pickers are hidden.
+   */
+  lockedDomainId?: string | null;
   domains: { id: string; name: string }[];
   existingObjectNames: string[];
   applications: MinEAObject[];
@@ -95,6 +102,12 @@ export function AddDataModelModal({
   const [extraApps, setExtraApps] = useState<MinEAObject[]>([]);
   const [sorPicker, setSorPicker] = useState<{ target: string; name: string; currentAppId: string | null; anchor: PickerAnchor } | null>(null);
   const [allDomain, setAllDomain] = useState<string>("__pick__");
+  /** Domain pre-selected on new cards (from the opener, or the single domain just created in step 1). */
+  const [preferredDomainId, setPreferredDomainId] = useState<string | null>(initialDomainId);
+  /** Set when continuing from the domains success state: the modal stays focused on business objects. */
+  const [continuedFromDomains, setContinuedFromDomains] = useState(false);
+  const scoped = Boolean(lockedDomainId);
+  const lockedDomainName = lockedDomainId ? domains.find((d) => d.id === lockedDomainId)?.name ?? null : null;
   const domainInputRef = useRef<HTMLInputElement>(null);
   const objectInputRef = useRef<HTMLInputElement>(null);
 
@@ -216,20 +229,27 @@ export function AddDataModelModal({
     setDomainsDone(true);
   };
 
+  const continueToObjects = () => {
+    if (createdDomains.length === 1) setPreferredDomainId(createdDomains[0].id);
+    setContinuedFromDomains(true);
+    setDomainsDone(false);
+    setStep("objects");
+  };
+
   // ── Step 2: business objects ───────────────────────────────────────────────
   const resolveDomainValue = (domainName: string | null): string => {
     if (domainName) {
       const id = domainIdByName.get(norm(domainName));
       return id ?? `${NEW_DOMAIN_PREFIX}${domainName.trim()}`;
     }
-    return initialDomainId ?? UNASSIGNED;
+    return lockedDomainId ?? preferredDomainId ?? UNASSIGNED;
   };
 
   const stageObjects = (text: string) => {
     const { rows } = parseBusinessObjectPaste(text, {
       knownDomainNames: allDomains.map((d) => d.name),
       existingObjectNames,
-      fixedDomain: Boolean(initialDomainId),
+      fixedDomain: scoped || Boolean(preferredDomainId),
     });
     if (rows.length === 0) return;
     setObjectCards((prev) => {
@@ -239,7 +259,8 @@ export function AddDataModelModal({
         .map((p) => ({
           key: nextKey(),
           name: p.name,
-          domain: resolveDomainValue(p.domainName),
+          // Domain-scoped mode: a Domain column in the paste is ignored; everything goes under the locked domain.
+          domain: scoped ? lockedDomainId! : resolveDomainValue(p.domainName),
           sensitivity: "",
           sor: null,
           description: p.description ?? "",
@@ -357,6 +378,15 @@ export function AddDataModelModal({
       );
       for (const { card, created } of ok) {
         if (card.sor) applySorToCache(queryClient, relKey, listKey, created.id, card.sor);
+      }
+      // Keep each domain detail drawer's "Business objects in this domain" list in sync without refetching.
+      const byDomain = new Map<string, { id: string; name: string }[]>();
+      for (const { created, domainId } of ok) {
+        if (!domainId) continue;
+        byDomain.set(domainId, [...(byDomain.get(domainId) ?? []), { id: created.id, name: created.name }]);
+      }
+      for (const [domainId, items] of byDomain) {
+        addEntitiesToDomainRollup(queryClient, ["data-domain", orgSlug, workspaceSlug, domainId], items);
       }
       if (ok.length > 0) onChanged();
       const failed = newObjectCards.filter((_, i) => results[i].status === "rejected");
@@ -492,8 +522,7 @@ export function AddDataModelModal({
           <button
             type="button"
             onClick={() => {
-              setDomainsDone(false);
-              setStep("objects");
+              continueToObjects();
             }}
             data-testid="add-dm-continue-objects"
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#5b4ce6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4c3ed4]"
@@ -540,13 +569,19 @@ export function AddDataModelModal({
   return (
     <>
       <Dialog
-        title={step === "domains" ? "Add data domains" : "Add business objects"}
+        title={
+          step === "domains"
+            ? "Add data domains"
+            : scoped
+              ? "Add business objects" + (lockedDomainName ? " · " + lockedDomainName : "")
+              : "Add business objects"
+        }
         onClose={onClose}
         size="lg"
         testId="add-data-model-modal"
         footer={footer}
       >
-        {tabs}
+        {!scoped && !continuedFromDomains && initialStep !== "domains" && tabs}
 
         {step === "domains" && domainsDone && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-4" data-testid="add-dm-domains-created">
@@ -687,7 +722,8 @@ export function AddDataModelModal({
                 data-testid="add-dm-set-all"
               >
                 <span className="font-semibold text-stone-700">Set for all:</span>
-                {domainSelect(
+                {!scoped &&
+                  domainSelect(
                   allDomain,
                   (v) => {
                     setAllDomain(v);
@@ -726,7 +762,9 @@ export function AddDataModelModal({
                         data-testid="add-dm-object-card-name"
                         className="min-w-[160px] flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13.5px] font-semibold text-gray-900 hover:border-stone-200 focus:border-[#5b4ce6] focus:outline-none"
                       />
-                      {!card.duplicate && domainSelect(card.domain, (v) => updateCard(card.key, { domain: v }), `add-dm-object-domain-${card.key}`)}
+                      {!card.duplicate &&
+                        !scoped &&
+                        domainSelect(card.domain, (v) => updateCard(card.key, { domain: v }), `add-dm-object-domain-${card.key}`)}
                       <button
                         type="button"
                         onClick={() => setObjectCards((prev) => prev.filter((c) => c.key !== card.key))}

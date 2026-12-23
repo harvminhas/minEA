@@ -7,17 +7,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTenancy } from "@/lib/tenancy";
 import { dataApi, objectsApi, relationshipsApi } from "@/lib/api-client";
-import {
-  addEntitiesToDomainRollup,
-  dataObjectListKey,
-  entityDetailToObject,
-  insertEntitiesIntoList,
-  makeOptimisticEntity,
-  removeDomainRollupEntities,
-  removeEntitiesFromList,
-  replaceDomainRollupEntity,
-  replaceEntityInList,
-} from "@/lib/data-model-cache";
+import { listAllObjects } from "@/lib/list-all-objects-api";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { DataFormFooter, DataSelect } from "@/components/data/DataDetailShell";
 import { DataGovernanceGapBanner } from "@/components/data/DataGovernanceGapBanner";
@@ -38,13 +28,14 @@ import {
 import { excludeTechDebtRelationships } from "@/lib/relationship-display";
 import { useObjectTechDebtSummary } from "@/lib/use-object-tech-debt";
 import { usePermissions } from "@/lib/use-permissions";
+import { isLegacyDefaultDomain } from "@/lib/data-domain-assignment";
 import {
   countUnassignedEntities,
   countUnassignedStores,
 } from "@/lib/data-domain-assignment";
 import type { MinEAObject } from "@minea/types";
 import { OwnerPicker, usePeopleTeams, type OwnerPick } from "@/components/people/OwnerPicker";
-import { parseEntityInputList } from "@/lib/data-quality-assessment";
+import { AddDataModelModal } from "@/components/data/AddDataModelModal";
 
 interface Props {
   domainId: string;
@@ -93,8 +84,7 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   const queryClient = useQueryClient();
   const { canEdit, canDelete } = usePermissions();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [newEntityInput, setNewEntityInput] = useState("");
-  const [addEntityError, setAddEntityError] = useState<string | null>(null);
+  const [showAddObjects, setShowAddObjects] = useState(false);
   const enabled = useAuthQueryEnabled(domainId);
 
   const [activeTab, setActiveTab] = useState<ObjectDrawerTabId>("details");
@@ -169,7 +159,7 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
     queryKey: ["objects", orgSlug, workspaceSlug, "data_object"],
     queryFn: async () => {
       const token = await getToken();
-      return objectsApi.list(orgSlug, workspaceSlug, { type: "data_object" }, token!);
+      return listAllObjects(orgSlug, workspaceSlug, { type: "data_object" }, token!);
     },
     enabled,
   });
@@ -181,6 +171,24 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
       return objectsApi.list(orgSlug, workspaceSlug, { type: "data_store" }, token!);
     },
     enabled,
+  });
+
+  const { data: domainsListData } = useQuery({
+    queryKey: ["objects", orgSlug, workspaceSlug, "data_domain"],
+    queryFn: async () => {
+      const token = await getToken();
+      return listAllObjects(orgSlug, workspaceSlug, { type: "data_domain" }, token!);
+    },
+    enabled: enabled && showAddObjects,
+  });
+
+  const { data: appsData } = useQuery({
+    queryKey: ["objects", orgSlug, workspaceSlug, "application"],
+    queryFn: async () => {
+      const token = await getToken();
+      return listAllObjects(orgSlug, workspaceSlug, { type: "application" }, token!);
+    },
+    enabled: enabled && showAddObjects,
   });
 
   useEffect(() => {
@@ -318,61 +326,14 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
   }
 
   const rollup = domain.domain_rollup ?? { entities: [], stores: [], systems: [] };
+  const modalDomains = (() => {
+    const list = (domainsListData?.items ?? [])
+      .filter((d) => !isLegacyDefaultDomain(d))
+      .map((d) => ({ id: d.id, name: d.name }));
+    return list.some((d) => d.id === domainId) ? list : [...list, { id: domainId, name: domain.name }];
+  })();
   const unassignedEntityCount = countUnassignedEntities(entitiesData?.items ?? []);
   const unassignedStoreCount = countUnassignedStores(storesData?.items ?? []);
-
-  const handleAddEntities = () => {
-    const names = parseEntityInputList(newEntityInput);
-    if (names.length === 0) return;
-    const rawInput = newEntityInput;
-    setAddEntityError(null);
-    setNewEntityInput("");
-
-    const listKey = dataObjectListKey(orgSlug, workspaceSlug);
-    const domainKey = ["data-domain", orgSlug, workspaceSlug, domainId];
-    const template = entitiesData?.items[0];
-
-    // Show the new entities immediately in this panel and on the Data model heatmap.
-    const temps = names.map((name) => makeOptimisticEntity(name, domainId, template));
-    insertEntitiesIntoList(queryClient, listKey, temps);
-    addEntitiesToDomainRollup(
-      queryClient,
-      domainKey,
-      temps.map((t) => ({ id: t.id, name: t.name }))
-    );
-
-    void (async () => {
-      let token: string | null = null;
-      try {
-        token = await getToken();
-      } catch {
-        token = null;
-      }
-      const results = await Promise.allSettled(
-        names.map((name) =>
-          dataApi.createEntity(orgSlug, workspaceSlug, { name, data_domain_id: domainId }, token!)
-        )
-      );
-      const failed: string[] = [];
-      results.forEach((res, i) => {
-        if (res.status === "fulfilled") {
-          const real = entityDetailToObject(res.value, domainId);
-          replaceEntityInList(queryClient, listKey, temps[i].id, real);
-          replaceDomainRollupEntity(queryClient, domainKey, temps[i].id, { id: real.id, name: real.name });
-        } else {
-          failed.push(names[i]);
-          removeEntitiesFromList(queryClient, listKey, [temps[i].id]);
-          removeDomainRollupEntities(queryClient, domainKey, [temps[i].id]);
-        }
-      });
-      if (failed.length > 0) {
-        const firstErr = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
-        const reason = firstErr?.reason instanceof Error ? firstErr.reason.message : "Could not add business object";
-        setAddEntityError("Couldn't add " + failed.join(", ") + ": " + reason);
-        setNewEntityInput(failed.length === names.length ? rawInput : failed.join(", "));
-      }
-    })();
-  };
 
   return (
     <>
@@ -514,36 +475,16 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
                 emptyLabel="No business objects assigned yet."
               />
               {canEdit && (
-                <div className="mt-3 space-y-1.5" data-testid="domain-detail-add-entity">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newEntityInput}
-                      onChange={(e) => setNewEntityInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleAddEntities();
-                        }
-                      }}
-                      placeholder="Business object name"
-                      data-testid="domain-detail-add-entity-input"
-                      className="flex-1 rounded-md border border-gray-200 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleAddEntities()}
-                      disabled={!newEntityInput.trim()}
-                      data-testid="domain-detail-add-entity-submit"
-                      className="inline-flex items-center gap-1 rounded-md bg-[#5b4ce6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4c3ed4] disabled:opacity-40"
-                    >
-                      <Plus size={13} />
-                      Add business object
-                    </button>
-                  </div>
-                  {addEntityError && (
-                    <p className="text-xs text-red-600">{addEntityError}</p>
-                  )}
+                <div className="mt-3" data-testid="domain-detail-add-entity">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddObjects(true)}
+                    data-testid="domain-detail-add-objects"
+                    className="inline-flex items-center gap-1 rounded-md bg-[#5b4ce6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4c3ed4]"
+                  >
+                    <Plus size={13} />
+                    Add business objects
+                  </button>
                 </div>
               )}
             </DetailSection>
@@ -639,6 +580,21 @@ export function DomainDetailPanel({ domainId, onClose, onUpdate }: Props) {
           onAddConnection={() => {
             setShowChart(false);
             setShowRelForm(true);
+          }}
+        />
+      )}
+      {showAddObjects && (
+        <AddDataModelModal
+          initialStep="objects"
+          lockedDomainId={domainId}
+          domains={modalDomains}
+          existingObjectNames={(entitiesData?.items ?? []).map((e) => e.name)}
+          applications={appsData?.items ?? []}
+          onClose={() => setShowAddObjects(false)}
+          onChanged={() => {
+            queryClient.invalidateQueries({ queryKey: ["data-domain", orgSlug, workspaceSlug, domainId] });
+            queryClient.invalidateQueries({ queryKey: ["relationships"] });
+            onUpdate();
           }}
         />
       )}

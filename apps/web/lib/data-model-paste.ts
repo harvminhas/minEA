@@ -122,7 +122,9 @@ export function detectBusinessObjectPasteLayout(
   if (rows.some((r) => r.filter(Boolean).length >= 3)) return "domain_object_description";
   const known = new Set(knownDomainNames.map(norm));
   const firstCols = multi.map((r) => norm(r[0] || r.filter(Boolean)[0]));
-  if (firstCols.some((c) => known.has(c))) return "domain_object";
+  // Domain-scoped mode: the domain is fixed, so a 2-column paste is always Business object | Description,
+  // even when a description happens to repeat a known domain name.
+  if (!fixedDomain && firstCols.some((c) => known.has(c))) return "domain_object";
   if (!fixedDomain && firstCols.length >= 2 && new Set(firstCols).size < firstCols.length) return "domain_object";
   return "object_description";
 }

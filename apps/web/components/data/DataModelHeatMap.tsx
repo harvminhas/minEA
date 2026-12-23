@@ -677,17 +677,6 @@ export function DataModelHeatMap({
             {canCreate && (
               <button
                 type="button"
-                onClick={() => setAddModal({ step: "objects", domainId: null })}
-                data-testid="add-business-objects-btn"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:border-[#5b4ce6] hover:text-[#5b4ce6] transition-colors"
-              >
-                <Plus size={14} />
-                Add business objects
-              </button>
-            )}
-            {canCreate && (
-              <button
-                type="button"
                 onClick={() => setAddModal({ step: "domains", domainId: null })}
                 data-testid="add-domain-btn"
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#5b4ce6] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#4c3ed4] transition-colors"
@@ -1052,7 +1041,7 @@ export function DataModelHeatMap({
                             <MoreVertical size={14} />
                           </button>
                           {openMenuDomainId === domain.id && (
-                            <div className="absolute right-0 top-7 z-20 w-40 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+                            <div className="absolute right-0 top-7 z-20 w-48 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1063,6 +1052,20 @@ export function DataModelHeatMap({
                               >
                                 Open details
                               </button>
+                              {canCreate && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuDomainId(null);
+                                    setAddModal({ step: "objects", domainId: domain.id });
+                                  }}
+                                  data-testid={"domain-menu-add-objects-" + domain.id}
+                                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-gray-700 hover:bg-gray-50"
+                                >
+                                  <Plus size={12} />
+                                  Add business objects
+                                </button>
+                              )}
                               {canDelete && (
                                 <button
                                   type="button"
@@ -1285,6 +1288,7 @@ export function DataModelHeatMap({
         <AddDataModelModal
           initialStep={addModal.step}
           initialDomainId={addModal.domainId}
+          lockedDomainId={addModal.domainId}
           domains={domains.map((d) => ({ id: d.id, name: d.name }))}
           existingObjectNames={(entitiesData?.items ?? []).map((e) => e.name)}
           applications={appsData?.items ?? []}
