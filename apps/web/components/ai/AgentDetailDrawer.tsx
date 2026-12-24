@@ -450,42 +450,6 @@ export function AgentDetailDrawer({
                 </div>
               </div>
 
-              {/* Platform */}
-              <div>
-                <label className="block text-[11.5px] text-[#6b7289] mb-1">Platform (Built with)</label>
-                <select
-                  disabled={!canEdit}
-                  value={agent.platforms[0]?.id ?? ""}
-                  onChange={(e) => handleReplaceSingleRel("built_on", e.target.value)}
-                  className="w-full h-8 rounded-lg border border-[#e2e5ee] bg-white px-2 text-[12.5px] text-[#1c2230] focus:outline-none focus:border-[#5b4ce6]"
-                >
-                  <option value="">Select platform…</option>
-                  {platformChoices.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* AI Model */}
-              <div>
-                <label className="block text-[11.5px] text-[#6b7289] mb-1">AI Model</label>
-                <select
-                  disabled={!canEdit}
-                  value={agent.models[0]?.id ?? ""}
-                  onChange={(e) => handleReplaceSingleRel("uses_model", e.target.value)}
-                  className="w-full h-8 rounded-lg border border-[#e2e5ee] bg-white px-2 text-[12.5px] text-[#1c2230] focus:outline-none focus:border-[#5b4ce6]"
-                >
-                  <option value="">Select AI model…</option>
-                  {modelChoices.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               {/* Autonomy */}
               <div>
                 <label className="block text-[11.5px] text-[#6b7289] mb-1">Autonomy</label>
@@ -553,11 +517,54 @@ export function AgentDetailDrawer({
           </section>
 
           {/* Shared Blueprint Alignment & Slot Mapping */}
+          {/* Architecture & Blueprint: technical stack + shared Blueprint slot mapping */}
           <BlueprintAlignmentSection
             object={agent.object}
             objects={objects}
             relationships={relationships}
             canEdit={canEdit}
+            stackHeader={
+              <div
+                data-testid="agent-stack-fields"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+              >
+                {/* Platform */}
+                <div>
+                  <label className="block text-[11.5px] text-[#6b7289] mb-1">Platform (Built with)</label>
+                  <select
+                    disabled={!canEdit}
+                    value={agent.platforms[0]?.id ?? ""}
+                    onChange={(e) => handleReplaceSingleRel("built_on", e.target.value)}
+                    className="w-full h-8 rounded-lg border border-[#e2e5ee] bg-white px-2 text-[12.5px] text-[#1c2230] focus:outline-none focus:border-[#5b4ce6]"
+                  >
+                    <option value="">Select platform…</option>
+                    {platformChoices.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* AI Model */}
+                <div>
+                  <label className="block text-[11.5px] text-[#6b7289] mb-1">AI Model</label>
+                  <select
+                    disabled={!canEdit}
+                    value={agent.models[0]?.id ?? ""}
+                    onChange={(e) => handleReplaceSingleRel("uses_model", e.target.value)}
+                    className="w-full h-8 rounded-lg border border-[#e2e5ee] bg-white px-2 text-[12.5px] text-[#1c2230] focus:outline-none focus:border-[#5b4ce6]"
+                  >
+                    <option value="">Select AI model…</option>
+                    {modelChoices.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            }
           />
 
           {/* Blast Radius — Systems & Data Access */}

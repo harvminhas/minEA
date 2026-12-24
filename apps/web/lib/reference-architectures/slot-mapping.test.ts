@@ -160,3 +160,44 @@ test("computes aligned instances for both agents and applications on a blueprint
   const onV2 = computeAlignedInstances(bpV2, allObjects, rels);
   assert.deepEqual(onV2.map((x) => x.object.id), ["app-1"]);
 });
+
+test("unslotting a mapped slot (delete tagged uses rel) and a bypassed slot (clear override) returns them to unmapped and updates counts", () => {
+  const before = computeSlotMappingSummary(agent, allObjects, rels);
+  assert.ok(before);
+  assert.equal(before.mappedCount, 2);
+
+  // Unslot the mapped Foundation Model slot: its slot-tagged `uses` relationship is deleted.
+  const foundation = before.slots.find((s) => s.blockId === "foundation-model");
+  assert.equal(foundation?.status, "mapped");
+  assert.equal(foundation?.relationship?.id, "r-slot-2");
+  const afterMappedUnslot = rels.filter((r) => r.id !== foundation!.relationship!.id);
+  const s1 = computeSlotMappingSummary(agent, allObjects, afterMappedUnslot);
+  assert.ok(s1);
+  const f1 = s1.slots.find((s) => s.blockId === "foundation-model");
+  assert.equal(f1?.status, "unmapped");
+  assert.equal(f1?.targetObject, null);
+  assert.equal(s1.mappedCount, 1);
+  // The agent's plain uses_model link to Claude is not a slot link and stays untouched.
+  assert.ok(afterMappedUnslot.some((r) => r.id === "r-model"));
+
+  // Unslot the bypassed Model Gateway slot: the block entry is removed from blueprint_slots.
+  const clearedProps = withUpdatedBlueprintSlot(agent.properties, "bp-v1", "model-gateway", null);
+  assert.deepEqual(clearedProps.blueprint_slots, {});
+  const clearedAgent = { ...agent, properties: clearedProps } as MinEAObject;
+  const s2 = computeSlotMappingSummary(clearedAgent, [bpV1, bpV2, n8n, claude, clearedAgent, app], rels);
+  assert.ok(s2);
+  assert.equal(s2.slots.find((s) => s.blockId === "model-gateway")?.status, "unmapped");
+  assert.equal(s2.bypassedCount, 0);
+  assert.equal(s2.unmappedCount, 2);
+
+  // Other blueprints' overrides are preserved when clearing one block.
+  const multi = withUpdatedBlueprintSlot(
+    withUpdatedBlueprintSlot({}, "bp-other", "x", { status: "na" }),
+    "bp-v1",
+    "model-gateway",
+    { status: "bypassed" }
+  );
+  assert.deepEqual(withUpdatedBlueprintSlot(multi, "bp-v1", "model-gateway", null).blueprint_slots, {
+    "bp-other": { x: { status: "na" } },
+  });
+});

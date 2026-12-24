@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -32,6 +32,7 @@ import {
   type BlueprintSlotRow,
 } from "@/lib/reference-architectures/slot-mapping";
 import { BLUEPRINTS_HUB_PATH } from "@/lib/architecture-nav";
+import { BlueprintSlotPicker } from "@/components/shared/BlueprintSlotPicker";
 
 interface BlueprintAlignmentSectionProps {
   object: MinEAObject;
@@ -40,6 +41,11 @@ interface BlueprintAlignmentSectionProps {
   canEdit?: boolean;
   /** Compact opt-in presentation for Applications when no blueprint is linked yet. */
   optIn?: boolean;
+  /**
+   * Optional content rendered above the Blueprint alignment card inside one shared
+   * "Architecture & Blueprint" section (e.g. an AI agent's Platform & AI Model).
+   */
+  stackHeader?: ReactNode;
   onChanged?: () => void;
 }
 
@@ -64,6 +70,7 @@ export function BlueprintAlignmentSection({
   relationships,
   canEdit = true,
   optIn = false,
+  stackHeader,
   onChanged,
 }: BlueprintAlignmentSectionProps) {
   const { getToken } = useAuth();
@@ -243,6 +250,11 @@ export function BlueprintAlignmentSection({
       const token = await getToken();
       if (!token) throw new Error("Not signed in");
 
+      // Re-picking the current value is a no-op (avoids needless delete/recreate).
+      if (value !== "__unmapped__" && value !== "" && value === slot.targetObject?.id && slot.status === "mapped") return;
+      if (value === "__bypassed__" && slot.status === "bypassed") return;
+      if (value === "__na__" && slot.status === "na") return;
+
       // Delete existing slot-tagged uses relationship if present
       if (slot.relationship) {
         await relationshipsApi.delete(orgSlug, workspaceSlug, slot.relationship.id, token);
@@ -295,9 +307,29 @@ export function BlueprintAlignmentSection({
     }
   };
 
+  const frame = (content: React.ReactElement) =>
+    stackHeader ? (
+      <section
+        data-testid="architecture-blueprint-section"
+        className="rounded-xl border border-[#e6e8ee] bg-white overflow-hidden"
+      >
+        <div className="px-3.5 pt-3 pb-3 bg-[#fafbfd] border-b border-[#eceef4]">
+          <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#8b90a0]">
+            Architecture &amp; Blueprint
+          </h3>
+          <div className="mt-2.5">{stackHeader}</div>
+        </div>
+        <div className="[&>[data-testid=blueprint-alignment-section]]:rounded-none [&>[data-testid=blueprint-alignment-section]]:border-0">
+          {content}
+        </div>
+      </section>
+    ) : (
+      content
+    );
+
   // Unlinked state
   if (!summary) {
-    return (
+    return frame(
       <div
         data-testid="blueprint-alignment-section"
         className="rounded-xl border border-[#e6e8ee] bg-[#fafbfd] p-3.5"
@@ -380,7 +412,7 @@ export function BlueprintAlignmentSection({
   const driftMeta = DRIFT_BADGE[summary.driftStatus];
   const bpMeta = readBlueprintVersionMeta(summary.blueprint);
 
-  return (
+  return frame(
     <div
       data-testid="blueprint-alignment-section"
       className="rounded-xl border border-[#e6e8ee] bg-white overflow-hidden"
@@ -474,14 +506,6 @@ export function BlueprintAlignmentSection({
       {/* Harness / Blueprint Slots list */}
       <div className="divide-y divide-[#f0f1f6]">
         {summary.slots.map((slot) => {
-          const selectValue =
-            slot.status === "mapped" && slot.targetObject
-              ? slot.targetObject.id
-              : slot.status === "bypassed"
-                ? "__bypassed__"
-                : slot.status === "na"
-                  ? "__na__"
-                  : "__unmapped__";
           const isBusy = busySlotId === slot.blockId;
 
           return (
@@ -518,35 +542,14 @@ export function BlueprintAlignmentSection({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5b4ce6]" />}
                 {canEdit ? (
-                  <select
-                    aria-label={`Slot ${slot.blockName}`}
-                    value={selectValue}
-                    disabled={isBusy}
-                    onChange={(e) => handleSlotChange(slot, e.target.value)}
-                    className={cn(
-                      "h-7 max-w-[200px] rounded-md border px-2 text-[12px] font-medium focus:outline-none focus:border-[#5b4ce6]",
-                      slot.status === "mapped"
-                        ? "border-emerald-200 bg-emerald-50/60 text-emerald-900"
-                        : slot.status === "bypassed"
-                          ? "border-red-200 bg-red-50 text-red-800"
-                          : slot.status === "na"
-                            ? "border-slate-200 bg-slate-50 text-slate-500"
-                            : "border-amber-200 bg-amber-50/70 text-amber-900"
-                    )}
-                  >
-                    <option value="__unmapped__">Unmapped…</option>
-                    <option value="__bypassed__">Bypassed / Not used</option>
-                    <option value="__na__">N/A</option>
-                    <optgroup label="Link system / model">
-                      {candidateObjects.map((cand) => (
-                        <option key={cand.id} value={cand.id}>
-                          {cand.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
+                  <BlueprintSlotPicker
+                    slot={slot}
+                    candidates={candidateObjects}
+                    canEdit={canEdit}
+                    busy={isBusy}
+                    onChoose={(value) => void handleSlotChange(slot, value)}
+                  />
                 ) : (
                   <span className="text-[12px] text-[#4b5163]">
                     {slot.status === "mapped" && slot.targetObject
