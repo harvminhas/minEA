@@ -45,9 +45,17 @@ import { cn } from "@/lib/utils";
 import {
   bottomGridPositions,
   COMPACT_GROUP_CAP,
+  estimateNodeSize,
   GRID_THRESHOLD,
   gridPositions,
+  isLegacyColumnLayout,
+  nodeRect,
+  polylineLabelPoint,
+  routeTopEntry,
+  type LayoutPoint,
+  type Rect,
 } from "@/lib/system-diagram-layout";
+import { LANE_EDGE_TYPES, type LaneEdgeData } from "@/components/shared/LaneEdge";
 import { expandSystemGraph, mapNeighbors, nodeObjectId, objectOpenHref, PER_NODE_CAP, expansionFitKey, initialExpanded, savableLayout, savedPositions, type MapNodeExtras } from "@/lib/map-expand";
 import { uiTypeLabel } from "@/lib/ui-type-labels";
 
@@ -167,7 +175,7 @@ function FlowLinkedNode({
 }) {
   return (
     <NodeExtras data={data} compact={compact}>
-      <DiagramFlowNode meta={flowDiagramNodeMeta(data.flow)} compact={compact} />
+      <DiagramFlowNode meta={flowDiagramNodeMeta(data.flow)} compact={compact} targetHandles={["left", "top"]} />
     </NodeExtras>
   );
 }
@@ -182,6 +190,7 @@ function MoreNode({ data, compact }: { data: { count: number }; compact?: boolea
       data-testid="map-more"
     >
       <Handle type="target" position={Position.Left} id="left" className="!opacity-0 !w-1 !h-1" />
+      <Handle type="target" position={Position.Top} id="top" className="!opacity-0 !w-1 !h-1" />
       +{data.count} more
     </div>
   );
@@ -201,6 +210,9 @@ function LinkedObjectNode({
         objectType={data.link.objectType}
         compact={compact}
         handleColor={APPLICATION_LAYER_COLOR}
+        roleLabel={data.link.objectType === "data_object" ? "Business Object" : undefined}
+        targetHandles={["left", "top"]}
+        sourceHandles={["right", "top", "bottom"]}
       />
     </NodeExtras>
   );
@@ -261,6 +273,220 @@ const DATA_TECH_TYPES = new Set<ObjectType>([
   "message_broker",
 ]);
 
+type RouteOptions = {
+  compact: boolean;
+  centerId: string;
+  bottomGrid: boolean;
+  rightGrid: boolean;
+  inboundGrid: boolean;
+};
+
+function handlePoint(node: Node, side: "top" | "bottom" | "left" | "right", compact: boolean): LayoutPoint {
+  const { w, h } = estimateNodeSize(node, compact);
+  if (side === "top") return { x: node.position.x + w / 2, y: node.position.y };
+  if (side === "bottom") return { x: node.position.x + w / 2, y: node.position.y + h };
+  if (side === "left") return { x: node.position.x, y: node.position.y + h / 2 };
+  return { x: node.position.x + w, y: node.position.y + h / 2 };
+}
+
+/** Group node tops into rows (tops within 12px count as one row). */
+function rowTops(rects: Rect[]): number[] {
+  const tops = [...new Set(rects.map((r) => Math.round(r.y)))].sort((a, b) => a - b);
+  const rows: number[] = [];
+  for (const t of tops) if (!rows.length || t - rows[rows.length - 1]! > 12) rows.push(t);
+  return rows;
+}
+
+/**
+ * Lanes for a grid: one in the gap above each row. A row's lane sits just above its cards, below the
+ * previous row's cards; the first lane sits above the first row.
+ */
+function lanesAboveRows(rects: Rect[], allRects: Rect[], gap: number): { rows: number[]; lanes: number[] } {
+  const rows = rowTops(rects);
+  const lanes = rows.map((top, i) => {
+    if (i === 0) return top - gap;
+    const prevTop = rows[i - 1]!;
+    const prevBottom = Math.max(...allRects.filter((r) => Math.abs(r.y - prevTop) <= 12 || (r.y > prevTop && r.y < top)).map((r) => r.y + r.h), prevTop);
+    return prevBottom < top ? (prevBottom + top) / 2 : top - gap;
+  });
+  return { rows, lanes };
+}
+
+function laneForRow(rows: number[], lanes: number[], top: number, gap: number): number {
+  let idx = 0;
+  for (let i = 0; i < rows.length; i += 1) if (rows[i]! <= top + 12) idx = i;
+  return lanes[idx] ?? top - gap;
+}
+
+function applyLaneRoute(
+  edge: Edge,
+  points: LayoutPoint[],
+  source: LayoutPoint,
+  target: LayoutPoint,
+  labelAt?: LayoutPoint
+) {
+  const data: LaneEdgeData = { points, source, target, labelAt };
+  edge.type = "lane";
+  edge.data = { ...((edge.data as object) ?? {}), ...data };
+}
+
+/**
+ * Route edges into multi-column grids through the TOP of each card, running along the gap above each
+ * row, so arrows never pass through sibling cards (the old left-handle routing made e.g. a line from
+ * JD Edwards to General Ledger look like it came from Vendor Master). Also draws ONE label per group
+ * of 4+ edges that share the same label, on the shared trunk, instead of stamping it on every edge.
+ * Edges whose nodes sit on a saved custom layout are routed the same way, around whatever is there.
+ */
+export function routeGridEdges(nodes: Node[], edges: Edge[], opts: RouteOptions) {
+  const compact = opts.compact;
+  const center = nodes.find((n) => n.id === opts.centerId);
+  if (!center) return;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const gap = compact ? 9 : 24;
+  const rectOf = (n: Node) => nodeRect(n, compact);
+  const obstaclesExcept = (...ids: string[]) => nodes.filter((n) => !ids.includes(n.id)).map(rectOf);
+  const groups: { edges: Edge[]; trunk: "bottom" | "right" | "top" }[] = [];
+
+  // Bottom group: centre bottom → data / technology nodes below.
+  const bottomEdges = edges.filter(
+    (e) => e.source === opts.centerId && e.sourceHandle === "bottom" && byId.has(e.target)
+  );
+  if (bottomEdges.length) {
+    const targets = bottomEdges.map((e) => byId.get(e.target)!);
+    const rects = targets.map(rectOf);
+    const multiRow = new Set(rowTops(rects)).size > 1 || opts.bottomGrid;
+    void multiRow;
+    const { rows, lanes } = lanesAboveRows(rects, nodes.map(rectOf), gap);
+    const s = handlePoint(center, "bottom", compact);
+    const gridLeft = Math.min(...rects.map((r) => r.x));
+    const gridRight = Math.max(...rects.map((r) => r.x + r.w));
+    for (const e of bottomEdges) {
+      const t = byId.get(e.target)!;
+      const tp = handlePoint(t, "top", compact);
+      const preferred = laneForRow(rows, lanes, t.position.y, gap);
+      const points = routeTopEntry({
+        source: s,
+        target: tp,
+        lanes,
+        preferredLane: preferred,
+        obstacles: obstaclesExcept(center.id, t.id),
+        compact,
+        kind: "source-bottom",
+        rails: [gridLeft - (compact ? 12 : 28), gridRight + (compact ? 12 : 28)],
+      });
+      e.targetHandle = "top";
+      applyLaneRoute(e, points, s, tp);
+    }
+    groups.push({ edges: bottomEdges, trunk: "bottom" });
+  }
+
+  // Right group (outbound systems / flows) laid out as a grid.
+  const rightEdges = edges.filter(
+    (e) => e.source === opts.centerId && e.sourceHandle === "right" && byId.has(e.target) && !e.id.endsWith("-to-peer")
+  );
+  if (opts.rightGrid && rightEdges.length) {
+    const targets = rightEdges.map((e) => byId.get(e.target)!);
+    const rects = targets.map(rectOf);
+    const { rows, lanes } = lanesAboveRows(rects, nodes.map(rectOf), gap);
+    const s = handlePoint(center, "right", compact);
+    const gridLeft = Math.min(...rects.map((r) => r.x));
+    for (const e of rightEdges) {
+      const t = byId.get(e.target)!;
+      const tp = handlePoint(t, "top", compact);
+      const points = routeTopEntry({
+        source: s,
+        target: tp,
+        lanes,
+        preferredLane: laneForRow(rows, lanes, t.position.y, gap),
+        obstacles: obstaclesExcept(center.id, t.id),
+        compact,
+        kind: "source-right",
+        rails: [(s.x + gridLeft) / 2, gridLeft - (compact ? 10 : 24)],
+      });
+      e.targetHandle = "top";
+      applyLaneRoute(e, points, s, tp);
+    }
+    groups.push({ edges: rightEdges, trunk: "right" });
+  }
+
+  // Inbound group on the left, laid out as a grid: leave each node through its top.
+  const inboundEdges = edges.filter((e) => e.target === opts.centerId && e.targetHandle === "top" && byId.has(e.source) && e.type !== "lane");
+  if (opts.inboundGrid && inboundEdges.length) {
+    const sources = inboundEdges.map((e) => byId.get(e.source)!);
+    const rects = sources.map(rectOf);
+    const { rows, lanes } = lanesAboveRows(rects, nodes.map(rectOf), gap);
+    const t = handlePoint(center, "top", compact);
+    const centerRect = rectOf(center);
+    const approachY = Math.min(t.y - gap, ...lanes.filter((l) => l < t.y));
+    const gridRight = Math.max(...rects.map((r) => r.x + r.w));
+    for (const e of inboundEdges) {
+      const src = byId.get(e.source)!;
+      const sp = handlePoint(src, "top", compact);
+      const points = routeTopEntry({
+        source: sp,
+        target: t,
+        lanes,
+        preferredLane: laneForRow(rows, lanes, src.position.y, gap),
+        obstacles: obstaclesExcept(center.id, src.id),
+        compact,
+        kind: "source-top",
+        approachY,
+        rails: [(gridRight + centerRect.x) / 2, gridRight + (compact ? 10 : 24)],
+      });
+      e.sourceHandle = "top";
+      applyLaneRoute(e, points, sp, t);
+    }
+    groups.push({ edges: inboundEdges, trunk: "top" });
+  }
+
+  for (const group of groups) declutterGroupLabels(group.edges, byId, center, compact, group.trunk);
+}
+
+/** 4+ edges in a group sharing one label → show that label once, on the shared trunk. */
+export function declutterGroupLabels(
+  groupEdges: Edge[],
+  byId: Map<string, Node>,
+  center: Node,
+  compact: boolean,
+  trunk: "bottom" | "right" | "top"
+) {
+  void byId;
+  const byLabel = new Map<string, Edge[]>();
+  for (const e of groupEdges) {
+    const label = typeof e.label === "string" ? e.label : "";
+    if (!label) continue;
+    byLabel.set(label, [...(byLabel.get(label) ?? []), e]);
+  }
+  for (const [, list] of byLabel) {
+    if (list.length < 4) {
+      // Distinct labels: put each on the vertical drop into its own card so labels never collide.
+      for (const e of list) {
+        const d = e.data as LaneEdgeData | undefined;
+        if (!d?.points || d.points.length < 2) continue;
+        const a = d.points[d.points.length - 2]!;
+        const b = d.points[d.points.length - 1]!;
+        d.labelAt = { x: b.x, y: (a.y + b.y) / 2 };
+      }
+      continue;
+    }
+    const routed = list.filter((e) => (e.data as LaneEdgeData | undefined)?.points?.length);
+    if (!routed.length) continue;
+    const keep = routed[0]!;
+    for (const e of routed) if (e !== keep) e.label = undefined;
+    const d = keep.data as LaneEdgeData;
+    const c = estimateNodeSize(center, compact);
+    if (trunk === "bottom") {
+      const firstLane = Math.min(...routed.map((e) => (e.data as LaneEdgeData).target.y)) - (compact ? 9 : 24);
+      d.labelAt = { x: center.position.x + c.w / 2, y: (center.position.y + c.h + firstLane) / 2 };
+    } else if (trunk === "right") {
+      d.labelAt = { x: center.position.x + c.w + (compact ? 8 : 18), y: center.position.y + c.h / 2 - (compact ? 5 : 9) };
+    } else {
+      d.labelAt = { x: center.position.x + c.w / 2, y: center.position.y - (compact ? 6 : 12) };
+    }
+    void polylineLabelPoint;
+  }
+}
+
 export function buildSystemGraph(
   system: MinEAObject,
   relationships: Relationship[],
@@ -287,11 +513,12 @@ export function buildSystemGraph(
   const FLOW_PEER_LEFT_X = compact ? 96 : 180;
   const BOTTOM_Y = compact ? 118 : 180;
 
+  const legacyLayout = !compact && isLegacyColumnLayout(savedLayout);
   function pos(nodeId: string, objectId: string, auto: { x: number; y: number }) {
-    if (compact) return auto;
+    if (compact || legacyLayout) return auto;
     if (savedLayout?.[nodeId]) return savedLayout[nodeId];
     // Support layouts saved before relationship labels were merged onto one node.
-    if (savedLayout) {
+    if (savedLayout && !legacyLayout) {
       const legacyPrefix = `link-${objectId}-`;
       const legacy = Object.entries(savedLayout).find(([key]) => key.startsWith(legacyPrefix));
       if (legacy) return legacy[1];
@@ -304,7 +531,7 @@ export function buildSystemGraph(
     system.type === "agent" || system.type === "ai_model"
       ? diagramTypeLabel(system.type)
       : system.type === "data_object"
-      ? (OBJECT_TYPE_LABELS[system.type] ?? "Data entity")
+      ? "Business Object"
       : (props.platform?.platform_name ?? (OBJECT_TYPE_LABELS[system.type] ?? "System"));
 
   const nodes: Node[] = [
@@ -426,6 +653,8 @@ export function buildSystemGraph(
 
   const COL_STEP = compact ? 94 : 240;
   const BOTTOM_COL_STEP = compact ? 94 : 230;
+  // Multi-column grids get taller rows so a horizontal routing lane fits in the gap above each row.
+  const GRID_ROW_STEP = compact ? step + 14 : step + 30;
 
   function addMoreNode(
     id: string,
@@ -474,7 +703,7 @@ export function buildSystemGraph(
         anchorX: RIGHT_X,
         centerY: CENTER_Y,
         colStep: COL_STEP,
-        rowStep: step,
+        rowStep: GRID_ROW_STEP,
         growRight: true,
       })
     : autoColumn(
@@ -498,7 +727,7 @@ export function buildSystemGraph(
           anchorX: LEFT_X,
           centerY: CENTER_Y,
           colStep: COL_STEP,
-          rowStep: step,
+          rowStep: GRID_ROW_STEP,
           growRight: false,
         })
       : autoColumn(inboundSlots, LEFT_X, CENTER_Y - ((inboundSlots - 1) * step) / 2, step);
@@ -522,7 +751,7 @@ export function buildSystemGraph(
           centerX: CENTER_X,
           startY: BOTTOM_Y,
           colStep: BOTTOM_COL_STEP,
-          rowStep: step,
+          rowStep: GRID_ROW_STEP,
         })
       : Array.from({ length: bottomSlots }, (_, i) => ({
           x: CENTER_X + (i - (bottomSlots - 1) / 2) * BOTTOM_COL_STEP,
@@ -656,6 +885,14 @@ export function buildSystemGraph(
       });
     });
 
+  routeGridEdges(nodes, edges, {
+    compact: !!compact,
+    centerId: "system-center",
+    bottomGrid: bottomSlots > GRID_THRESHOLD,
+    rightGrid,
+    inboundGrid: inboundSlots > GRID_THRESHOLD,
+  });
+
   return { nodes, edges };
 }
 
@@ -693,8 +930,11 @@ export function SystemArchitectureGraph({
   onNodeClick,
 }: GraphProps) {
   const props = (system.properties ?? {}) as ApplicationProperties;
-  const savedLayout = useMemo(() => (props.node_layout ? savedPositions(props.node_layout) : undefined), [props.node_layout]);
-  const hasCustomLayout = !!(props.node_layout && Object.keys(props.node_layout).length > 0);
+  const storedLayout = useMemo(() => (props.node_layout ? savedPositions(props.node_layout) : undefined), [props.node_layout]);
+  // Old single-column auto layouts saved before the grid are ignored so the expanded map uses the grid.
+  const legacyLayout = useMemo(() => isLegacyColumnLayout(storedLayout), [storedLayout]);
+  const savedLayout = legacyLayout ? undefined : storedLayout;
+  const hasCustomLayout = !legacyLayout && !!(props.node_layout && Object.keys(props.node_layout).length > 0);
 
   const { nodes, edges } = useMemo(() => {
     const base = buildSystemGraph(
@@ -722,6 +962,7 @@ export function SystemArchitectureGraph({
         nodes={nodes}
         edges={edges}
         nodeTypes={compact ? SYSTEM_NODE_TYPES_COMPACT : SYSTEM_NODE_TYPES}
+        edgeTypes={LANE_EDGE_TYPES}
         mode={compact ? "thumbnail" : "full"}
         accentColor={accentColor}
         fitViewPadding={compact ? 0.12 : 0.2}
@@ -830,13 +1071,14 @@ export function SystemDiagramModal({
     setExpanded((prev) => (prev.includes(objectId) ? prev.filter((id) => id !== objectId) : [...prev, objectId]));
 
   const props = (liveSystem.properties ?? {}) as ApplicationProperties;
+  const legacyLayout = isLegacyColumnLayout(savedPositions(props.node_layout));
   const linkCount =
     extractSystemDiagramLinks(liveSystem.id, relationships, nameById).length +
     extractSystemDiagramFlows(liveSystem.id, flows).length;
-  const hasCustomLayout = !!(props.node_layout && Object.keys(props.node_layout).length > 0);
+  const hasCustomLayout = !legacyLayout && !!(props.node_layout && Object.keys(props.node_layout).length > 0);
 
   // Latest positions on the canvas (from the last drag), so an expansion save keeps them.
-  const positionsRef = useRef<NodeLayout>(savedPositions(props.node_layout));
+  const positionsRef = useRef<NodeLayout>(legacyLayout ? {} : savedPositions(props.node_layout));
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   const expandSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -911,7 +1153,7 @@ export function SystemDiagramModal({
             </p>
             <h2 className="text-base font-bold text-gray-900">{liveSystem.name}</h2>
             <p className="text-xs text-gray-500 mt-1">
-              {OBJECT_TYPE_LABELS[liveSystem.type] ?? "System"}
+              {liveSystem.type === "data_object" ? "Business Object" : (OBJECT_TYPE_LABELS[liveSystem.type] ?? "System")}
               {linkCount > 0 ? ` · ${linkCount} connection${linkCount !== 1 ? "s" : ""}` : ""}
             </p>
           </div>
@@ -1006,7 +1248,7 @@ export function MapNodeCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-gray-900">{object.name}</p>
-          <p className="text-[11px] text-gray-500">{uiTypeLabel(object.type, true)}</p>
+          <p className="text-[11px] text-gray-500">{object.type === "data_object" ? "Business Object" : uiTypeLabel(object.type, true)}</p>
         </div>
         <button type="button" onClick={onClose} className="rounded p-0.5 text-gray-400 hover:bg-gray-100" aria-label="Close card">
           <X size={14} />

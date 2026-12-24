@@ -138,6 +138,12 @@ function DiagramHandles({
       {sources.includes("bottom") && (
         <Handle type="source" position={Position.Bottom} id="bottom" className={hidden} style={style} />
       )}
+      {sources.includes("top") && (
+        <Handle type="source" position={Position.Top} id="top" className={hidden} style={style} />
+      )}
+      {targets.includes("bottom") && (
+        <Handle type="target" position={Position.Bottom} id="bottom" className={hidden} style={style} />
+      )}
     </>
   );
 }

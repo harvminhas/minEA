@@ -3,12 +3,25 @@ import type { MinEAObject, Relationship } from "@minea/types";
 import { relationshipPhrase } from "@/lib/relationship-display";
 import { isTechDebtRelationship } from "@/lib/relationship-display";
 import { recordOpenPath } from "@/lib/record-href";
+import {
+  estimateNodeSize,
+  GRID_THRESHOLD,
+  gridColumnsFor,
+  nodeRect,
+  routeTopEntry,
+  type LayoutPoint,
+  type Rect,
+} from "@/lib/system-diagram-layout";
+import type { LaneEdgeData } from "@/components/shared/LaneEdge";
 
 /** Revealed per expanded node before "+N more", and across the whole map. */
 export const PER_NODE_CAP = 5;
 export const TOTAL_CAP = 25;
 const REVEAL_DX = 280;
 const REVEAL_DY = 92;
+const REVEAL_COL_STEP = 260;
+/** Rows in a revealed grid are taller so a routing lane fits in the gap above each row. */
+const REVEAL_ROW_STEP = 120;
 
 export type MapNeighbor = {
   objectId: string;
@@ -113,17 +126,35 @@ export function expandSystemGraph(
     budget -= reveal.length;
     const overflow = hidden.length - reveal.length;
     const slots = reveal.length + (overflow > 0 ? 1 : 0);
-    const y0 = parent.position.y - ((slots - 1) * REVEAL_DY) / 2;
-    const y1 = y0 + Math.max(slots - 1, 0) * REVEAL_DY;
-    // Step further right while the column would sit on top of nodes already on the map.
+    // More than GRID_THRESHOLD revealed slots wrap into a balanced multi-column grid (max 3 columns)
+    // instead of one tall column.
+    const grid = slots > GRID_THRESHOLD;
+    const cols = grid ? gridColumnsFor(slots, 3) : 1;
+    const rows = Math.ceil(slots / cols);
+    const rowStep = grid ? REVEAL_ROW_STEP : REVEAL_DY;
+    const y0 = parent.position.y - ((rows - 1) * rowStep) / 2;
+    const y1 = y0 + Math.max(rows - 1, 0) * rowStep;
+    const slotAt = (i: number): LayoutPoint => {
+      const row = Math.floor(i / cols);
+      const col = i % cols;
+      const inRow = row === rows - 1 ? slots - row * cols : cols;
+      const offset = col + (cols - inRow) / 2;
+      return { x: x + offset * REVEAL_COL_STEP, y: y0 + row * rowStep };
+    };
+    const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w + 16 && a.x + a.w + 16 > b.x && a.y < b.y + b.h + 12 && a.y + a.h + 12 > b.y;
+    // Step further right while the revealed block would sit on top of nodes already on the map.
     let x = parent.position.x + REVEAL_DX;
     if (slots > 0) {
       for (let guard = 0; guard < 12; guard += 1) {
-        const blocked = nodes.some(
-          (node) => node.id !== parentNodeId && Math.abs(node.position.x - x) < 220 && node.position.y > y0 - 80 && node.position.y < y1 + 80
-        );
+        const blocked = grid
+          ? Array.from({ length: slots }, (_, i) => slotAt(i)).some((p) =>
+              nodes.some((node) => node.id !== parentNodeId && overlaps({ ...p, w: 220, h: 68 }, nodeRect(node)))
+            )
+          : nodes.some(
+              (node) => node.id !== parentNodeId && Math.abs(node.position.x - x) < 220 && node.position.y > y0 - 80 && node.position.y < y1 + 80
+            );
         if (!blocked) break;
-        x += REVEAL_DX;
+        x += grid ? REVEAL_COL_STEP : REVEAL_DX;
       }
     }
     const dashed = { stroke: REVEAL_EDGE_COLOR, strokeWidth: 1.5, strokeDasharray: "5 4" };
@@ -138,7 +169,7 @@ export function expandSystemGraph(
       nodes.push({
         id: nodeId,
         type: "systemLinkedNode",
-        position: options.savedLayout?.[nodeId] ?? { x, y: y0 + i * REVEAL_DY },
+        position: options.savedLayout?.[nodeId] ?? slotAt(i),
         data: {
           link: { objectId: item.objectId, name: item.name, objectType: item.objectType, direction: "outbound", relationshipTypes: [] },
           revealed: true,
@@ -151,7 +182,7 @@ export function expandSystemGraph(
       nodes.push({
         id: `more-${objectId}`,
         type: "systemMoreNode",
-        position: { x, y: y0 + reveal.length * REVEAL_DY },
+        position: slotAt(reveal.length),
         data: { count: overflow, parentObjectId: objectId },
       });
       const rest = hidden.slice(reveal.length);
@@ -163,6 +194,7 @@ export function expandSystemGraph(
         }, dashed)
       );
     }
+    if (grid) routeRevealedGrid(nodes, edges, parentNodeId, objectId);
   }
 
   for (const node of nodes) {
@@ -261,4 +293,56 @@ export function objectOpenHref(basePath: string, object: MinEAObject, objects: r
 /** Changes only when the expanded set changes (not on drags or order), so the full map re-fits then. */
 export function expansionFitKey(expanded: readonly string[]): string {
   return [...new Set(expanded)].sort().join("|");
+}
+
+/**
+ * Revealed neighbours laid out as a multi-column grid: route each dashed edge out of the parent's right
+ * side, along the gap above the target's row, and into the TOP of the revealed card, so no arrow runs
+ * through a sibling card.
+ */
+function routeRevealedGrid(nodes: Node[], edges: Edge[], parentNodeId: string, objectId: string) {
+  const parent = nodes.find((n) => n.id === parentNodeId);
+  if (!parent) return;
+  const group = nodes.filter((n) => n.id.startsWith("x-") || n.id === `more-${objectId}`);
+  const targets = edges
+    .filter((e) => e.id.startsWith(`xe-${objectId}-`) && group.some((n) => n.id === e.target))
+    .map((e) => ({ edge: e, node: nodes.find((n) => n.id === e.target)! }));
+  if (!targets.length) return;
+  const gap = 24;
+  const rects = targets.map(({ node }) => nodeRect(node));
+  const tops = [...new Set(rects.map((r) => Math.round(r.y)))].sort((a, b) => a - b);
+  const rows: number[] = [];
+  for (const t of tops) if (!rows.length || t - rows[rows.length - 1]! > 12) rows.push(t);
+  const all = nodes.map((n) => nodeRect(n));
+  const lanes = rows.map((top, i) => {
+    if (i === 0) return top - gap;
+    const prev = rows[i - 1]!;
+    const prevBottom = Math.max(prev, ...all.filter((r) => r.y >= prev - 12 && r.y < top - 12).map((r) => r.y + r.h));
+    return prevBottom < top ? (prevBottom + top) / 2 : top - gap;
+  });
+  const laneFor = (top: number) => {
+    let idx = 0;
+    for (let i = 0; i < rows.length; i += 1) if (rows[i]! <= top + 12) idx = i;
+    return lanes[idx] ?? top - gap;
+  };
+  const ps = estimateNodeSize(parent);
+  const s = { x: parent.position.x + ps.w, y: parent.position.y + ps.h / 2 };
+  const gridLeft = Math.min(...rects.map((r) => r.x));
+  for (const { edge, node } of targets) {
+    const size = estimateNodeSize(node);
+    const t = { x: node.position.x + size.w / 2, y: node.position.y };
+    const points = routeTopEntry({
+      source: s,
+      target: t,
+      lanes,
+      preferredLane: laneFor(node.position.y),
+      obstacles: nodes.filter((n) => n.id !== parent.id && n.id !== node.id).map((n) => nodeRect(n)),
+      kind: "source-right",
+      rails: [(s.x + gridLeft) / 2, gridLeft - 24],
+    });
+    edge.targetHandle = "top";
+    edge.type = "lane";
+    const data: LaneEdgeData = { points, source: s, target: t };
+    edge.data = { ...((edge.data as object) ?? {}), ...data };
+  }
 }

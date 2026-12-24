@@ -182,3 +182,39 @@ describe("revealed edge arrows", () => {
     assert.ok(more.markerStart);
   });
 });
+
+describe("2nd-hop expansion grid", () => {
+  it("lays out 4+ revealed neighbours in a multi-column grid instead of one tall column", () => {
+    const hub = obj("H", "api", "Hub API");
+    const apps = Array.from({ length: 7 }, (_, i) => obj(`a${i}`, "application", `App ${i}`));
+    const rels = [rel("exposes", dyna, hub), ...apps.map((a) => rel("consumes", a, hub))];
+    const g = expandSystemGraph(baseMap(rels, [dyna, hub, ...apps]), { expanded: ["H"], relationships: rels, objects: [dyna, hub, ...apps] });
+    const revealed = g.nodes.filter((n) => n.id.startsWith("x-") || n.type === "systemMoreNode");
+    assert.equal(revealed.length, 6); // 5 revealed + "+N more"
+    const xs = new Set(revealed.map((n) => Math.round(n.position.x)));
+    const ys = new Set(revealed.map((n) => Math.round(n.position.y)));
+    assert.ok(xs.size >= 2, "more than one column");
+    assert.ok(ys.size <= 3, "not a tall column");
+    // No two revealed nodes overlap.
+    for (let i = 0; i < revealed.length; i += 1)
+      for (let j = i + 1; j < revealed.length; j += 1) {
+        const a = revealed[i]!.position;
+        const b = revealed[j]!.position;
+        assert.ok(Math.abs(a.x - b.x) >= 220 || Math.abs(a.y - b.y) >= 68, "revealed nodes overlap");
+      }
+    // Grid edges enter the top of the revealed cards along lanes.
+    const gridEdges = g.edges.filter((e) => e.id.startsWith("xe-H-") && revealed.some((n) => n.id === e.target));
+    assert.ok(gridEdges.length >= 5);
+    for (const e of gridEdges) {
+      assert.equal(e.targetHandle, "top");
+      assert.equal(e.type, "lane");
+    }
+  });
+
+  it("keeps 3 or fewer revealed neighbours in one column with left-side arrows", () => {
+    const g = graph(base, objects, ["X"]);
+    const revealed = g.nodes.filter((n) => (n.data as { revealed?: boolean }).revealed);
+    assert.equal(new Set(revealed.map((n) => n.position.x)).size, 1);
+    for (const e of g.edges.filter((e) => e.id.startsWith("xe-X-"))) assert.equal(e.targetHandle, "left");
+  });
+});
