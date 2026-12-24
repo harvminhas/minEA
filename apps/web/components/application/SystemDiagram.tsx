@@ -995,7 +995,7 @@ export function SystemDiagramModal({
   onAddConnection,
   accentColor = APPLICATION_LAYER_COLOR,
   heading = "System relationships",
-  footerHint = "Drag nodes to rearrange — positions save automatically. Use Add connection to link systems, components, data objects, and technology.",
+  footerHint = "Drag nodes to rearrange — positions save automatically. Scroll to zoom in or out.",
   objects,
   initialExpandedId,
 }: {
@@ -1158,17 +1158,6 @@ export function SystemDiagramModal({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {onAddConnection && (
-              <button
-                type="button"
-                onClick={onAddConnection}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-                style={{ color: accentColor, backgroundColor: `${accentColor}14` }}
-              >
-                <Plus size={14} />
-                Add connection
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}

@@ -22,6 +22,9 @@ import {
   Sparkles,
   Trash2,
   X,
+  Bot,
+  Lock,
+  AlertTriangle,
 } from "lucide-react";
 import type { MinEAObject, RoadmapItemProperties } from "@minea/types";
 import { useAuth } from "@/lib/auth-context";
@@ -30,6 +33,17 @@ import { useAppStore } from "@/lib/store";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { objectsApi, referenceArchitecturesApi, relationshipsApi } from "@/lib/api-client";
+import {
+  BLUEPRINT_LIFECYCLE_META,
+  buildApproveProperties,
+  buildNewVersionProperties,
+  buildSupersedeProperties,
+  findBlueprintFamily,
+  formatBlueprintVersionBadge,
+  isBlueprintLocked,
+  readBlueprintVersionMeta,
+} from "@/lib/reference-architectures/versioning";
+import { computeAlignedInstances } from "@/lib/reference-architectures/slot-mapping";
 import { formatRoadmapTimelineLabel, roadmapDetailPath } from "@/lib/roadmap-utils";
 import { modelPath } from "@/lib/mvp-paths";
 import {
@@ -157,7 +171,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug, basePath } = useTenancy();
   const activeOrg = useAppStore((s) => s.activeOrg);
-  const { canEdit, canDelete } = usePermissions();
+  const { canEdit: canEditPerm, canDelete } = usePermissions();
   const queryClient = useQueryClient();
   const enabled = useAuthQueryEnabled();
 
@@ -257,6 +271,103 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       return relationshipsApi.list(orgSlug, workspaceSlug, { type: "aligns_to" }, token!);
     },
     enabled,
+  });
+
+  const { data: usesRels = [] } = useQuery({
+    queryKey: ["relationships", orgSlug, workspaceSlug, "uses"],
+    queryFn: async () => {
+      const token = await getToken();
+      return relationshipsApi.list(orgSlug, workspaceSlug, { type: "uses" }, token!);
+    },
+    enabled,
+  });
+
+  const combinedRels = useMemo(() => [...alignsToRels, ...usesRels], [alignsToRels, usesRels]);
+
+  const versionMeta = useMemo(
+    () => (patternObj ? readBlueprintVersionMeta(patternObj) : null),
+    [patternObj]
+  );
+  const isLocked = useMemo(
+    () => (patternObj ? isBlueprintLocked(patternObj) : false),
+    [patternObj]
+  );
+  const canEdit = canEditPerm && !isLocked;
+
+  const blueprintFamily = useMemo(() => {
+    const list = allObjectsData?.items ?? EMPTY_OBJECTS;
+    const withCurrent = patternObj && !list.some((o) => o.id === patternObj.id) ? [...list, patternObj] : list;
+    return findBlueprintFamily(withCurrent, patternId);
+  }, [allObjectsData?.items, patternObj, patternId]);
+
+  const alignedInstances = useMemo(() => {
+    if (!patternObj) return [];
+    const list = allObjectsData?.items ?? EMPTY_OBJECTS;
+    return computeAlignedInstances(patternObj, list, combinedRels);
+  }, [patternObj, allObjectsData?.items, combinedRels]);
+
+  const approveVersionMutation = useMutation({
+    mutationFn: async () => {
+      if (!patternObj) throw new Error("Blueprint not loaded");
+      const token = await getToken();
+      if (!token) throw new Error("Not authenticated");
+      const nowIso = new Date().toISOString();
+      const updated = await objectsApi.update(
+        orgSlug,
+        workspaceSlug,
+        patternObj.id,
+        { properties: buildApproveProperties(patternObj, nowIso) },
+        token
+      );
+      // Mark any earlier approved version in the same family as superseded
+      const olderApproved = (blueprintFamily?.versions ?? []).filter(
+        (v) => v.id !== patternObj.id && readBlueprintVersionMeta(v).lifecycleStatus === "approved"
+      );
+      for (const oldVer of olderApproved) {
+        await objectsApi.update(
+          orgSlug,
+          workspaceSlug,
+          oldVer.id,
+          { properties: buildSupersedeProperties(oldVer) },
+          token
+        );
+      }
+      return updated;
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(patternQueryKey, updated);
+      queryClient.invalidateQueries({ queryKey: allObjectsQueryKey });
+      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "reference_architecture"] });
+      queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
+    },
+  });
+
+  const createNewVersionMutation = useMutation({
+    mutationFn: async () => {
+      if (!patternObj) throw new Error("Blueprint not loaded");
+      const token = await getToken();
+      if (!token) throw new Error("Not authenticated");
+      const familyVersions = blueprintFamily?.versions ?? [patternObj];
+      const nextProps = buildNewVersionProperties(patternObj, familyVersions);
+      return objectsApi.create(
+        orgSlug,
+        workspaceSlug,
+        {
+          type: "reference_architecture",
+          name: patternObj.name,
+          description: patternObj.description ?? undefined,
+          status: "active",
+          properties: nextProps,
+        },
+        token
+      );
+    },
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: allObjectsQueryKey });
+      queryClient.invalidateQueries({ queryKey: ["objects", orgSlug, workspaceSlug, "reference_architecture"] });
+      queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
+      router.push(`${basePath}/strategy/reference-architectures/${created.id}`);
+    },
   });
 
   const allObjects = allObjectsData?.items ?? EMPTY_OBJECTS;
@@ -1992,18 +2103,40 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                   {patternObj.name}
                 </h1>
               )}
-              <button
-                type="button"
-                onClick={cycleStatus}
-                title={canEdit ? "Click to change status" : undefined}
-                className={cn(
-                  "px-2.5 py-0.5 rounded-full text-xs font-semibold border transition-colors",
-                  statusMeta.className,
-                  canEdit && "hover:opacity-80 cursor-pointer"
-                )}
-              >
-                {statusMeta.label}
-              </button>
+              {versionMeta && (
+                <span
+                  data-testid="blueprint-version-pill"
+                  className={cn(
+                    "inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border",
+                    BLUEPRINT_LIFECYCLE_META[versionMeta.lifecycleStatus].badgeClass
+                  )}
+                >
+                  {isLocked && <Lock className="w-3 h-3" />}
+                  {formatBlueprintVersionBadge(patternObj)}
+                </span>
+              )}
+              {blueprintFamily && blueprintFamily.versions.length > 1 && (
+                <div className="inline-flex items-center gap-1">
+                  <GitBranch className="w-3.5 h-3.5 text-slate-400" />
+                  <select
+                    data-testid="blueprint-version-switcher"
+                    aria-label="Switch blueprint version"
+                    value={patternObj.id}
+                    onChange={(e) => {
+                      if (e.target.value && e.target.value !== patternObj.id) {
+                        router.push(`${basePath}/strategy/reference-architectures/${e.target.value}`);
+                      }
+                    }}
+                    className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:border-indigo-300 focus:outline-none focus:border-indigo-400"
+                  >
+                    {blueprintFamily.versions.map((ver) => (
+                      <option key={ver.id} value={ver.id}>
+                        {formatBlueprintVersionBadge(ver)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {updatePatternMutation.isPending && (
                 <span className="inline-flex items-center gap-1 text-xs text-slate-400">
                   <Loader2 className="w-3 h-3 animate-spin" />
@@ -2027,6 +2160,38 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
           {/* Top-right actions */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {canEditPerm && versionMeta?.lifecycleStatus === "draft" && (
+              <button
+                type="button"
+                data-testid="approve-publish-blueprint-btn"
+                onClick={() => approveVersionMutation.mutate()}
+                disabled={approveVersionMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#5b4ce6] text-xs font-semibold text-white hover:bg-[#4c3ed4] disabled:opacity-60 transition-colors shadow-xs"
+              >
+                {approveVersionMutation.isPending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                Approve &amp; publish (v{versionMeta.version})
+              </button>
+            )}
+            {canEditPerm && isLocked && (
+              <button
+                type="button"
+                data-testid="new-version-blueprint-btn"
+                onClick={() => createNewVersionMutation.mutate()}
+                disabled={createNewVersionMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#5b4ce6] text-xs font-semibold text-white hover:bg-[#4c3ed4] disabled:opacity-60 transition-colors shadow-xs"
+              >
+                {createNewVersionMutation.isPending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <GitBranch className="w-3.5 h-3.5" />
+                )}
+                New version (v{(blueprintFamily?.maxVersion ?? versionMeta?.version ?? 1) + 1})
+              </button>
+            )}
             {canEdit && (
               <button
                 type="button"
@@ -2899,6 +3064,86 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
               <span className="font-semibold text-slate-500">BuboMap · Blueprints</span>
             </div>
           </div>
+
+          {/* Aligned AI Agents & Applications summary */}
+          {isLocked && (
+            <div
+              data-testid="aligned-instances-card"
+              className="bg-white rounded-2xl border border-slate-200/90 shadow-xs px-5 py-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bot className="w-4 h-4 text-[#5b4ce6]" />
+                  <h2 className="text-xs font-semibold text-slate-900">
+                    Aligned instances (v{versionMeta?.version})
+                  </h2>
+                  <span className="text-xs text-slate-400">· {alignedInstances.length}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-medium text-emerald-700">
+                    <CheckCircle2 className="w-3 h-3" />
+                    {alignedInstances.filter((x) => x.summary.driftStatus === "aligned").length} aligned
+                  </span>
+                  {alignedInstances.some((x) => x.summary.driftStatus !== "aligned") && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 font-medium text-amber-800">
+                      <AlertTriangle className="w-3 h-3" />
+                      {alignedInstances.filter((x) => x.summary.driftStatus !== "aligned").length} with slot drift
+                    </span>
+                  )}
+                  {versionMeta?.lifecycleStatus === "superseded" && alignedInstances.length > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 font-semibold text-amber-900">
+                      {alignedInstances.length} still need upgrade to latest
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {alignedInstances.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No AI agents or applications are linked to v{versionMeta?.version} yet. Assign this blueprint from any AI Agent or Application drawer.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {alignedInstances.map(({ object: inst, summary: instSum }) => {
+                    const href =
+                      inst.type === "agent"
+                        ? `${modelPath(basePath, "agents")}?selected=${inst.id}`
+                        : `${modelPath(basePath, "applications")}/${inst.id}`;
+                    return (
+                      <Link
+                        key={inst.id}
+                        href={href}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 hover:border-indigo-300 hover:bg-indigo-50/30 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 truncate">{inst.name}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {inst.type === "agent" ? "AI Agent" : "Application"} · {instSum.mappedCount}/{instSum.requiredCount} slots
+                          </div>
+                        </div>
+                        <span
+                          className={cn(
+                            "shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold",
+                            instSum.driftStatus === "aligned"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : instSum.driftStatus === "partial"
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-red-50 text-red-700 border-red-200"
+                          )}
+                        >
+                          {instSum.driftStatus === "aligned"
+                            ? "Aligned"
+                            : instSum.driftStatus === "partial"
+                              ? "Drift"
+                              : "Off-pattern"}
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Aligned roadmap items: horizontal strip below the diagram */}
           <div

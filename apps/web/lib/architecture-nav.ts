@@ -62,7 +62,13 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
           key: "applications",
           label: "Applications",
           href: modelPath(basePath, "applications"),
-          match: ["/application/applications", "/application/components", "/model/applications", "/model/agents", "/model/ai-models"],
+          match: ["/application/applications", "/application/components", "/model/applications"],
+        },
+        {
+          key: "ai-agents",
+          label: "AI Agents",
+          href: modelPath(basePath, "agents"),
+          match: ["/model/agents", "/model/ai-models"],
         },
         {
           key: "platforms",

@@ -13,9 +13,9 @@ import { isActivity } from "@/lib/capability-tree";
 import { ServersTable } from "@/components/mvp/InfraTables";
 import { PlatformsCloudPage } from "@/components/mvp/PlatformsCloudPage";
 import { ConnectionsHub } from "@/components/mvp/ConnectionsHub";
-import { ApplicationsTabs, ApplicationsAiPanel } from "@/components/mvp/ApplicationsHubChrome";
+import { AiAgentsPage } from "@/components/ai/AiAgentsPage";
 import { ModelOverview } from "@/components/mvp/ModelOverview";
-import { applicationsPath, platformsPath } from "@/lib/model-legacy-paths";
+import { platformsPath } from "@/lib/model-legacy-paths";
 import { describeTypes } from "@/lib/ask/deterministic";
 import { VendorsHub } from "@/components/vendors/VendorsHub";
 import { moneyLabel, rowForPanel, vendorPanelRow, vendorRollup, type CatalogRow } from "@/lib/model-catalog";
@@ -147,15 +147,17 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
   // The Add Apps panel hides the list as soon as it opens; the inline setup flow hides it while its
   // review cards or "Where does each app run?" step are on screen.
   const hideList = section === "applications" && (addFocus || (anywhere && appAdd));
-  const applicationsTab = section === "agents" || section === "ai-models" || searchParams.get("tab") === "ai" ? "ai" : "applications";
-  const isApplicationsHub = section === "applications" || ((section === "agents" || section === "ai-models") && Boolean(selectedId));
+  const legacyAiTab = section === "applications" && searchParams.get("tab") === "ai";
 
   useEffect(() => {
+    if (legacyAiTab) {
+      const target = searchParams.get("ai") === "models" ? "ai-models" : "agents";
+      router.replace(modelPath(basePath, target));
+      return;
+    }
     if (selectedId) return;
-    if (section === "agents") router.replace(applicationsPath(basePath, { tab: "ai", aiType: "agents" }));
-    if (section === "ai-models") router.replace(applicationsPath(basePath, { tab: "ai", aiType: "models" }));
     if (section === "locations") router.replace(platformsPath(basePath, "locations"));
-  }, [section, selectedId, basePath, router]);
+  }, [section, selectedId, legacyAiTab, searchParams, basePath, router]);
 
   const source = rows.filter((row) => {
     if (section === "applications") return row.kind === "application";
@@ -267,15 +269,13 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
         {section === "connections" && <ConnectionsHub />}
         {section === "vendors" && <VendorsHub selectedId={selectedId} />}
         {section === "owners" && <OwnersPage />}
-        {isApplicationsHub && applicationsTab === "ai" && (
-          <div className="px-6 py-5">
-            <p className="text-[11px] font-semibold tracking-[0.14em] text-[#8b90a0]">WHAT THE BUSINESS RUNS</p>
-            <h1 className="mb-4 text-[22px] font-semibold text-[#1c2230]">Applications</h1>
-            <ApplicationsTabs applicationsCount={rows.filter((row) => row.kind === "application").length} active="ai" />
-            <ApplicationsAiPanel selectedId={selectedId} />
-          </div>
+        {(section === "agents" || section === "ai-models") && (
+          <AiAgentsPage
+            initialTab={section === "ai-models" ? "models" : "agents"}
+            selectedId={selectedId}
+          />
         )}
-        {((section === "applications" && applicationsTab === "applications") || section === "infrastructure") && (
+        {((section === "applications" && !legacyAiTab) || section === "infrastructure") && (
           <div className="px-6 py-5">
             {section === "applications" && searchParams.get("ready") === "1" && readyOpen && (
               <MapReadyBanner
@@ -292,9 +292,7 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
                 }}
               />
             )}
-            {section === "applications" && !hideList && (
-              <ApplicationsTabs applicationsCount={source.length} active="applications" />
-            )}
+
             <div className={cn("mb-4 flex items-center justify-between gap-3", hideList && "hidden")}>
               <div>
                 <p className="text-[11px] font-semibold tracking-[0.14em] text-[#8b90a0]">
@@ -575,7 +573,7 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
               return object ? rowForPanel(object) : selected;
             })()
           : selected;
-        const showPanel = Boolean(panelRow) && section !== "vendors" && (!isCapabilityRecord || detailsOpen);
+        const showPanel = Boolean(panelRow) && section !== "vendors" && section !== "agents" && section !== "ai-models" && (!isCapabilityRecord || detailsOpen);
         return showPanel && panelRow ? <ModelDetailPanel key={panelRow.id} row={panelRow} onClose={close} /> : null;
       })()}
 

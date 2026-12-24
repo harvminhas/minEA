@@ -243,27 +243,50 @@ def reference_architecture_limit_message(plan: str) -> str:
 
 
 async def count_reference_architectures(db, org_id) -> int:
-    from sqlalchemy import func, select
+    from sqlalchemy import select
 
     from app.models.objects import MinEAObject
 
     result = await db.execute(
-        select(func.count())
-        .select_from(MinEAObject)
+        select(MinEAObject.id, MinEAObject.properties)
         .where(MinEAObject.org_id == org_id, MinEAObject.type == "reference_architecture")
     )
-    return int(result.scalar_one())
+    families: set[str] = set()
+    for obj_id, props in result.all():
+        fam = (props or {}).get("blueprint_family_id") if isinstance(props, dict) else None
+        families.add(str(fam).strip() if isinstance(fam, str) and fam.strip() else str(obj_id))
+    return len(families)
+
+
+async def _blueprint_family_exists(db, org_id, family_id: str) -> bool:
+    from sqlalchemy import select
+
+    from app.models.objects import MinEAObject
+
+    result = await db.execute(
+        select(MinEAObject.id, MinEAObject.properties)
+        .where(MinEAObject.org_id == org_id, MinEAObject.type == "reference_architecture")
+    )
+    for obj_id, props in result.all():
+        fam = (props or {}).get("blueprint_family_id") if isinstance(props, dict) else None
+        resolved = str(fam).strip() if isinstance(fam, str) and fam.strip() else str(obj_id)
+        if resolved == family_id:
+            return True
+    return False
 
 
 async def require_reference_architecture_room(
-    db, plan: str, org_id, *, adding: int = 1, drawing_new: bool = False
+    db, plan: str, org_id, *, adding: int = 1, drawing_new: bool = False, family_id: str | None = None
 ) -> None:
     """403 plan_feature_unavailable when creating reference architectures would pass the plan cap.
-    drawing_new: refuse when the org is already at the cap (existing >= cap), before any AI call."""
+    drawing_new: refuse when the org is already at the cap (existing >= cap), before any AI call.
+    family_id: creating a new version of an existing blueprint family does not consume another slot."""
     if adding <= 0 and not drawing_new:
         return
     cap = plan_max_reference_architectures(plan)
     if cap is None:
+        return
+    if family_id and not drawing_new and await _blueprint_family_exists(db, org_id, family_id):
         return
     existing = await count_reference_architectures(db, org_id)
     over = existing >= cap if drawing_new else existing + adding > cap

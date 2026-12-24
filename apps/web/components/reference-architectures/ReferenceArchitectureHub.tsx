@@ -33,6 +33,13 @@ import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { objectsApi, orgsApi, referenceArchitecturesApi, relationshipsApi } from "@/lib/api-client";
 import {
+  BLUEPRINT_LIFECYCLE_META,
+  countBlueprintFamilies,
+  formatBlueprintVersionBadge,
+  groupBlueprintFamilies,
+  readBlueprintVersionMeta,
+} from "@/lib/reference-architectures/versioning";
+import {
   FREE_REF_ARCH_CAP_TOOLTIP,
   freeRefArchCapDescription,
   isFreeRefArchCapReached,
@@ -168,7 +175,7 @@ export function ReferenceArchitectureHub() {
   const freeCapReached =
     org !== undefined &&
     patternsLoaded &&
-    isFreeRefArchCapReached(org.plan, patterns.length);
+    isFreeRefArchCapReached(org.plan, countBlueprintFamilies(patterns));
   const canCreateNew = canCreate && !freeCapReached;
   const drawStateKnown = org !== undefined && patternsLoaded;
   useEffect(() => {
@@ -209,9 +216,11 @@ export function ReferenceArchitectureHub() {
           status: "active",
           properties: {
             summary: input.spec.summary ?? "",
-            status: input.spec.status ?? "target",
+            status: "draft",
             layers: input.spec.layers,
             flows: input.spec.flows,
+            version: 1,
+            lifecycle_status: "draft",
           },
         },
         token
@@ -269,18 +278,25 @@ export function ReferenceArchitectureHub() {
     });
   };
 
-  // Hub summary metrics
+  // Hub summary metrics — one clean card per Blueprint family
+  const blueprintFamilies = useMemo(() => groupBlueprintFamilies(patterns), [patterns]);
   const patternCards = useMemo(() => {
-    return patterns.map((obj) => {
+    return blueprintFamilies.map((family) => {
+      const obj = family.primary;
       const spec = parseRefArchSpec(obj.properties, obj.description);
       const stats = computePatternStats(spec, validObjectIds.size > 0 ? validObjectIds : undefined);
       const alignedIds = alignedRoadmapIdsForPattern(alignsToRels, obj.id);
       const alignedRoadmaps = alignedIds
         .map((id) => roadmapById.get(id))
         .filter((r): r is MinEAObject => Boolean(r));
-      return { obj, spec, stats, alignedRoadmaps };
+      const meta = readBlueprintVersionMeta(obj);
+      const newerDraftVersion =
+        family.latestDraft && family.latestDraft.id !== obj.id
+          ? readBlueprintVersionMeta(family.latestDraft).version
+          : null;
+      return { family, obj, spec, stats, alignedRoadmaps, meta, newerDraftVersion };
     });
-  }, [patterns, validObjectIds, alignsToRels, roadmapById]);
+  }, [blueprintFamilies, validObjectIds, alignsToRels, roadmapById]);
 
   const unalignedRoadmaps = useMemo(
     () => computeUnalignedRoadmapItems(roadmaps, alignsToRels),
@@ -611,7 +627,7 @@ export function ReferenceArchitectureHub() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900">
                 Your blueprints{" "}
-                <span className="text-slate-400 font-normal">· {patterns.length}</span>
+                <span className="text-slate-400 font-normal">· {patternCards.length}</span>
               </h2>
             </div>
             {patternsLoading ? (
@@ -625,7 +641,7 @@ export function ReferenceArchitectureHub() {
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {patternCards.map(({ obj, spec, stats, alignedRoadmaps }) => {
+                {patternCards.map(({ obj, spec, stats, alignedRoadmaps, meta, newerDraftVersion }) => {
                   const isComplete = stats.totalRoles > 0 && stats.gapRoles === 0;
                   return (
                     <Link
@@ -651,11 +667,21 @@ export function ReferenceArchitectureHub() {
                               )}
                             </div>
                           </div>
-                          {isComplete ? (
-                            <span className="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              Complete
+                          <div className="shrink-0 flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "px-2 py-0.5 rounded-full text-[11px] font-semibold border",
+                                BLUEPRINT_LIFECYCLE_META[meta.lifecycleStatus].badgeClass
+                              )}
+                            >
+                              {formatBlueprintVersionBadge(obj)}
                             </span>
-                          ) : null}
+                            {newerDraftVersion != null && (
+                              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                v{newerDraftVersion} draft
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {/* Mini horizontal layer-strip preview */}

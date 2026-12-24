@@ -214,7 +214,7 @@ function CanvasInner({
         zoomOnScroll={interactive}
         zoomOnPinch={interactive}
         zoomOnDoubleClick={false}
-        preventScrolling={!interactive}
+        preventScrolling={interactive}
         minZoom={0.15}
         maxZoom={2.5}
         proOptions={{ hideAttribution: true }}

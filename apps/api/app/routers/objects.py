@@ -282,8 +282,10 @@ async def create_object(
     # Only apps and AI agents count towards the plan's limit; other types are unlimited.
     await require_object_room(db, ctx.org_id, ctx.workspace.id, adding=counted_types([body.type]))
     if body.type == "reference_architecture":
-        # Free includes 1 reference architecture (paid packs unlimited).
-        await require_reference_architecture_room(db, ctx.org.plan, ctx.org_id, adding=1)
+        # Free includes 1 reference architecture family (paid packs unlimited); versioning an existing family is allowed.
+        raw_fam = (body.properties or {}).get("blueprint_family_id") if isinstance(body.properties, dict) else None
+        fam_id = raw_fam.strip() if isinstance(raw_fam, str) and raw_fam.strip() else None
+        await require_reference_architecture_room(db, ctx.org.plan, ctx.org_id, adding=1, family_id=fam_id)
     assert ctx.workspace
 
     await validate_object_write(db, ctx.workspace.id, ctx.org_id, body, object_type=body.type)

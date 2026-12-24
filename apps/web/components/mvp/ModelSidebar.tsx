@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
   Blocks,
+  Bot,
   Boxes,
   Cable,
   Calendar,
@@ -36,7 +37,7 @@ import {
 import { useArchitectureAdvanced } from "@/lib/use-architecture-advanced";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { readSidebarCollapsed, writeSidebarCollapsed } from "@/lib/model-sidebar-collapsed";
-import { compareUpdatedAt } from "@/lib/updated-at";
+import { groupBlueprintFamilies } from "@/lib/reference-architectures/versioning";
 import { ModelSidebarView, type SidebarIcon, type SidebarNavItem } from "@/components/mvp/ModelSidebarView";
 
 /** Blueprints listed under BLUEPRINTS before "More…" links to the full hub. */
@@ -50,6 +51,7 @@ const ICONS: Record<string, SidebarIcon> = {
   "sensitive-data": Lock,
   processes: Workflow,
   applications: Boxes,
+  "ai-agents": Bot,
   platforms: Cloud,
   servers: Server,
   "data-stores": Database,
@@ -137,6 +139,7 @@ export function ModelSidebar({
 
   const counts: Record<string, number | undefined> = {
     applications: countTypes(["application"]),
+    "ai-agents": countTypes(["agent"]),
     platforms: platforms != null && locations != null ? platformsCloudCount(platforms, locations) : undefined,
     servers: countTypes(["model"]),
     connections,
@@ -151,14 +154,8 @@ export function ModelSidebar({
     roadmap: countTypes(["roadmap_item"]),
   };
 
-  // Blueprints in this workspace, most recently updated first (same order as the Blueprints hub).
-  const blueprints = (objects ?? [])
-    .filter((object) => object.type === "reference_architecture")
-    .sort((a, b) => {
-      const byUpdated = compareUpdatedAt(b.updated_at, a.updated_at);
-      if (byUpdated != null && byUpdated !== 0) return byUpdated;
-      return (b.updated_at ?? "").localeCompare(a.updated_at ?? "");
-    });
+  // One clean entry per Blueprint family (linking to latest Approved, or latest Draft if never approved).
+  const blueprintFamilies = groupBlueprintFamilies(objects ?? []);
   const hubHref = `${basePath}${BLUEPRINTS_HUB_PATH}`;
 
   const sections = visibleModelNavGroups(modelNavGroups(basePath), arch.advanced, pathname).map((group) => {
@@ -171,20 +168,20 @@ export function ModelSidebar({
       ...(item.key === "blueprints-draw" ? { hubOnly: true } : {}),
     }));
     if (group.id === "blueprints") {
-      for (const bp of blueprints.slice(0, SIDEBAR_BLUEPRINT_LIMIT)) {
+      for (const family of blueprintFamilies.slice(0, SIDEBAR_BLUEPRINT_LIMIT)) {
         items.push({
-          label: bp.name,
-          title: bp.name,
-          href: `${hubHref}/${bp.id}`,
-          match: [`${BLUEPRINTS_HUB_PATH}/${bp.id}`],
+          label: family.name,
+          title: family.name,
+          href: `${hubHref}/${family.primary.id}`,
+          match: family.versions.map((v) => `${BLUEPRINTS_HUB_PATH}/${v.id}`),
           indent: true,
           hideWhenCollapsed: true,
         });
       }
-      if (blueprints.length > SIDEBAR_BLUEPRINT_LIMIT) {
+      if (blueprintFamilies.length > SIDEBAR_BLUEPRINT_LIMIT) {
         items.push({
           label: "More…",
-          title: `All ${blueprints.length} blueprints`,
+          title: `All ${blueprintFamilies.length} blueprints`,
           href: hubHref,
           match: [],
           indent: true,

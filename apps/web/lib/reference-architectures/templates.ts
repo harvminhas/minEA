@@ -423,6 +423,97 @@ export const REF_ARCH_TEMPLATES: readonly RefArchTemplate[] = [
     },
   },
   {
+    id: "reference-ai-harness",
+    name: "Reference AI Harness",
+    subtitle: "Standard control plane for governed enterprise AI agents",
+    badge: "4 layers · 7 slots",
+    icon: "sparkles",
+    spec: {
+      summary: "Reference AI harness defining standard slots for orchestration, model gateway, guardrails, RAG, tool access, and audit logging.",
+      status: "draft",
+      layers: [
+        {
+          id: "harness-governance",
+          name: "Guardrails & Audit",
+          kind: "pillar",
+          roles: [
+            {
+              id: "policy-pii-guardrails",
+              name: "Policy & PII Guardrails",
+              description: "Prompt injection filtering, PII redaction, and DLP enforcement",
+              object_ids: [],
+            },
+            {
+              id: "ai-eval-audit-log",
+              name: "AI Eval & Audit Log",
+              description: "Immutable prompt/response audit trail, quality evals, and cost telemetry",
+              object_ids: [],
+            },
+          ],
+        },
+        {
+          id: "harness-orchestration",
+          name: "Agent Orchestration",
+          kind: "layer",
+          roles: [
+            {
+              id: "agent-orchestrator",
+              name: "Agent Orchestrator",
+              description: "Approved agent runtime / builder (e.g. Copilot Studio, Agentforce, LangGraph)",
+              object_ids: [],
+            },
+          ],
+        },
+        {
+          id: "harness-models",
+          name: "Model Control Plane",
+          kind: "layer",
+          roles: [
+            {
+              id: "model-gateway",
+              name: "Model Gateway",
+              description: "Centralized LLM routing, rate limiting, and API key management",
+              object_ids: [],
+            },
+            {
+              id: "foundation-model",
+              name: "Foundation Model",
+              description: "Approved LLM / reasoning model endpoint with enterprise data terms",
+              object_ids: [],
+            },
+          ],
+        },
+        {
+          id: "harness-data-tools",
+          name: "Knowledge & System Access",
+          kind: "layer",
+          roles: [
+            {
+              id: "knowledge-rag-store",
+              name: "Knowledge / RAG Store",
+              description: "Governed vector index or enterprise search grounding store",
+              object_ids: [],
+            },
+            {
+              id: "tool-system-access",
+              name: "Tool & System Access",
+              description: "Least-privilege API / MCP connectors to business applications",
+              object_ids: [],
+            },
+          ],
+        },
+      ],
+      flows: [
+        { id: "hf-1", from_role_id: "agent-orchestrator", to_role_id: "model-gateway", label: "Prompts" },
+        { id: "hf-2", from_role_id: "model-gateway", to_role_id: "foundation-model", label: "Governed LLM" },
+        { id: "hf-3", from_role_id: "policy-pii-guardrails", to_role_id: "model-gateway", label: "DLP / Policy" },
+        { id: "hf-4", from_role_id: "agent-orchestrator", to_role_id: "knowledge-rag-store", label: "Grounding" },
+        { id: "hf-5", from_role_id: "agent-orchestrator", to_role_id: "tool-system-access", label: "Actions" },
+        { id: "hf-6", from_role_id: "model-gateway", to_role_id: "ai-eval-audit-log", label: "Audit", dashed: true },
+      ],
+    },
+  },
+  {
     id: "blank-pattern",
     name: "Blank blueprint",
     subtitle: "Default starter layers — add or rename layers after you start",

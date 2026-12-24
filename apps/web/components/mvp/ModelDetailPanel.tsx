@@ -17,6 +17,7 @@ import { ObjectTechDebtTab } from "@/components/risk/ObjectTechDebtTab";
 import { ObjectDrawerTabs, type ObjectDrawerTabId } from "@/components/risk/ObjectDrawerTabs";
 import { SystemDiagramModal, type NodeLayout } from "@/components/application/SystemDiagram";
 import { SystemDiagramPreview } from "@/components/application/SystemDiagramPreview";
+import { BlueprintAlignmentSection } from "@/components/shared/BlueprintAlignmentSection";
 import { REGISTRY, recordTypeOf } from "@/lib/fields/registry";
 import type { CatalogRow } from "@/lib/model-catalog";
 import { applyCatalogWrite, catalogQueryKey, useModelCatalog, type WorkspaceCatalog } from "@/lib/use-model-catalog";
@@ -211,6 +212,15 @@ export function ModelDetailPanel({
         {tab === "details" && (
           <div className="space-y-6">
             {row.object.type === "application" && <AppLocationEditor app={row.object} />}
+            {row.object.type === "application" && storedObject && (
+              <BlueprintAlignmentSection
+                object={row.object}
+                objects={catalog.data?.objects ?? []}
+                relationships={catalog.data?.relationships ?? []}
+                canEdit={canEdit}
+                optIn
+              />
+            )}
             <HostLink row={row} onAddHost={() => setOpenField("runs_on")} />
             {row.object.type === "model" && (
               <a href={askPath(basePath, `What breaks if ${row.name} goes down?`)} className="block rounded-lg bg-[#f4f3ff] px-3 py-2 text-[13px] font-medium text-[#3f35b5]">
