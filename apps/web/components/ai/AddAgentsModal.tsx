@@ -9,13 +9,14 @@ import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
 import { applyCatalogWrite } from "@/lib/use-model-catalog";
 import type { AgentStatusKey } from "@/lib/ai/agents-page";
+import { resolveDomain } from "@/lib/capabilities";
 
 interface DraftAgentCard {
   key: string;
   name: string;
   status: AgentStatusKey;
   platformId: string;
-  businessArea: string;
+  businessDomain: string;
   owner: string;
 }
 
@@ -41,6 +42,30 @@ export function AddAgentsModal({ open, onClose, objects }: AddAgentsModalProps) 
   const [cards, setCards] = useState<DraftAgentCard[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  const domainOptions = objects
+    .filter((o) => o.type === "business_domain")
+    .sort((a, b) => a.name.localeCompare(b.name));
+  // Domains created during this submit, so several cards naming the same new domain share one record.
+  const createdDomains = new Map<string, string>();
+
+  const ensureDomainId = async (text: string, token: string): Promise<string | null> => {
+    const resolved = resolveDomain(text, domainOptions);
+    if ("clear" in resolved) return null;
+    if ("id" in resolved) return resolved.id;
+    const key = resolved.create.toLowerCase();
+    const cached = createdDomains.get(key);
+    if (cached) return cached;
+    const created = await objectsApi.create(
+      orgSlug,
+      workspaceSlug,
+      { type: "business_domain", name: resolved.create, status: "active", properties: {} },
+      token
+    );
+    createdDomains.set(key, created.id);
+    applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: created });
+    return created.id;
+  };
+
   const platformOptions = objects
     .filter((o) => o.type === "cloud_service" || o.type === "tool")
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -55,7 +80,7 @@ export function AddAgentsModal({ open, onClose, objects }: AddAgentsModalProps) 
         name,
         status: "shadow" as AgentStatusKey,
         platformId: "",
-        businessArea: "",
+        businessDomain: "",
         owner: "",
       })),
     ]);
@@ -82,7 +107,7 @@ export function AddAgentsModal({ open, onClose, objects }: AddAgentsModalProps) 
               name: input.trim(),
               status: "shadow" as AgentStatusKey,
               platformId: "",
-              businessArea: "",
+              businessDomain: "",
               owner: "",
             },
           ]
@@ -91,6 +116,7 @@ export function AddAgentsModal({ open, onClose, objects }: AddAgentsModalProps) 
       const token = await getToken();
       if (!token || !orgSlug || !workspaceSlug) throw new Error("Not signed in");
 
+      createdDomains.clear();
       for (const item of pending) {
         const apiStatus =
           item.status === "live"
@@ -100,6 +126,7 @@ export function AddAgentsModal({ open, onClose, objects }: AddAgentsModalProps) 
               : item.status === "retired"
                 ? "retired"
                 : "active";
+        const domainId = await ensureDomainId(item.businessDomain, token);
         const created = await objectsApi.create(
           orgSlug,
           workspaceSlug,
@@ -111,7 +138,7 @@ export function AddAgentsModal({ open, onClose, objects }: AddAgentsModalProps) 
             properties: {
               agent_status: item.status,
               review_status: item.status === "live" ? "approved" : "not_reviewed",
-              ...(item.businessArea.trim() ? { business_area: item.businessArea.trim() } : {}),
+              ...(domainId ? { domain_id: domainId } : {}),
             },
           },
           token
@@ -270,13 +297,15 @@ export function AddAgentsModal({ open, onClose, objects }: AddAgentsModalProps) 
                     </select>
                     <input
                       type="text"
-                      value={card.businessArea}
+                      value={card.businessDomain}
+                      list="add-agents-domain-options"
                       onChange={(e) =>
                         setCards((prev) =>
-                          prev.map((c, i) => (i === idx ? { ...c, businessArea: e.target.value } : c))
+                          prev.map((c, i) => (i === idx ? { ...c, businessDomain: e.target.value } : c))
                         )
                       }
-                      placeholder="Business area"
+                      placeholder="Business domain"
+                      aria-label="Business domain"
                       className="h-7 rounded-md border border-[#dde0ea] bg-white px-2 text-[12px] text-[#3c4254]"
                     />
                     <input
@@ -295,6 +324,12 @@ export function AddAgentsModal({ open, onClose, objects }: AddAgentsModalProps) 
               ))}
             </div>
           )}
+
+          <datalist id="add-agents-domain-options">
+            {domainOptions.map((d) => (
+              <option key={d.id} value={d.name} />
+            ))}
+          </datalist>
 
           {error && <p className="text-[12px] text-[#b42318]">{error}</p>}
         </div>

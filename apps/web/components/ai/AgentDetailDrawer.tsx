@@ -18,6 +18,8 @@ import { useTenancy } from "@/lib/tenancy";
 import { applyCatalogWrite } from "@/lib/use-model-catalog";
 import { cn } from "@/lib/utils";
 import { BlueprintAlignmentSection } from "@/components/shared/BlueprintAlignmentSection";
+import { BusinessDomainPicker } from "@/components/ai/BusinessDomainPicker";
+import { resolveDomain } from "@/lib/capabilities";
 import { SystemDiagramPreview } from "@/components/application/SystemDiagramPreview";
 import { SystemDiagramModal, type NodeLayout } from "@/components/application/SystemDiagram";
 import {
@@ -26,6 +28,7 @@ import {
   type AgentReviewKey,
   type AgentStatusKey,
   type AgentViewModel,
+  UNASSIGNED_DOMAIN,
 } from "@/lib/ai/agents-page";
 
 interface AgentDetailDrawerProps {
@@ -59,9 +62,6 @@ export function AgentDetailDrawer({
   const queryClient = useQueryClient();
 
   const [ownerDraft, setOwnerDraft] = useState(agent.owner);
-  const [areaDraft, setAreaDraft] = useState(
-    agent.businessArea === "Unassigned area" ? "" : agent.businessArea
-  );
   const [identityDraft, setIdentityDraft] = useState(agent.actsAs?.name ?? "");
   const [costDraft, setCostDraft] = useState(agent.monthlyCost ? String(agent.monthlyCost) : "");
   const [addingAccess, setAddingAccess] = useState<"reads" | "writes" | null>(null);
@@ -82,6 +82,61 @@ export function AgentDetailDrawer({
         .sort((a, b) => a.name.localeCompare(b.name)),
     [objects]
   );
+
+  const domainChoices = useMemo(
+    () =>
+      objects
+        .filter((o) => o.type === "business_domain")
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [objects]
+  );
+  const agentDomainId = (() => {
+    const id = (agent.object.properties ?? {}).domain_id;
+    return typeof id === "string" && domainChoices.some((d) => d.id === id) ? id : null;
+  })();
+  const hasDomain = agent.businessArea !== UNASSIGNED_DOMAIN;
+
+  const saveDomain = (domainId: string | null) =>
+    // Linking a real domain clears any legacy free-text business_area so it can't shadow it.
+    patchAgent({ properties: { domain_id: domainId, business_area: null } });
+
+  const handleCreateDomain = async (name: string) => {
+    const token = await getToken();
+    if (!token || !orgSlug || !workspaceSlug) return;
+    const resolved = resolveDomain(name, objects);
+    if ("id" in resolved) {
+      await saveDomain(resolved.id);
+      return;
+    }
+    if (!("create" in resolved)) return;
+    setSavingNote(true);
+    try {
+      const created = await objectsApi.create(
+        orgSlug,
+        workspaceSlug,
+        { type: "business_domain", name: resolved.create, status: "active", properties: {} },
+        token
+      );
+      applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: created });
+      const updated = await objectsApi.update(
+        orgSlug,
+        workspaceSlug,
+        agent.id,
+        {
+          properties: {
+            ...(agent.object.properties ?? {}),
+            domain_id: created.id,
+            business_area: null,
+          },
+        },
+        token
+      );
+      applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { object: updated });
+      queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
+    } finally {
+      setSavingNote(false);
+    }
+  };
 
   const modelChoices = useMemo(
     () =>
@@ -406,21 +461,18 @@ export function AgentDetailDrawer({
                 />
               </div>
 
-              {/* Business area */}
+              {/* Business domain */}
               <div>
-                <label className="block text-[11.5px] text-[#6b7289] mb-1">Business area</label>
-                <input
-                  type="text"
-                  disabled={!canEdit}
-                  value={areaDraft}
-                  onChange={(e) => setAreaDraft(e.target.value)}
-                  onBlur={() => {
-                    const next = areaDraft.trim();
-                    const prev = agent.businessArea === "Unassigned area" ? "" : agent.businessArea;
-                    if (next !== prev) patchAgent({ properties: { business_area: next } });
-                  }}
-                  placeholder="e.g. Finance & Procurement"
-                  className="w-full h-8 rounded-lg border border-[#e2e5ee] bg-white px-2.5 text-[12.5px] text-[#1c2230] focus:outline-none focus:border-[#5b4ce6]"
+                <label className="block text-[11.5px] text-[#6b7289] mb-1">Business domain</label>
+                <BusinessDomainPicker
+                  domains={domainChoices}
+                  selectedDomainId={agentDomainId}
+                  displayLabel={hasDomain ? agent.businessArea : "+ Set business domain…"}
+                  hasValue={hasDomain}
+                  canEdit={canEdit}
+                  onSelect={(id) => saveDomain(id)}
+                  onCreate={handleCreateDomain}
+                  onClear={() => saveDomain(null)}
                 />
               </div>
 

@@ -116,3 +116,49 @@ test("computes AI Agent KPIs, sprawl groups, risk flags, and quick filters accur
   assert.deepEqual(vms.filter((a) => matchesAgentQuickFilter(a, "writes")).map((a) => a.id), ["a-2", "a-1"]);
   assert.ok(vms.filter((a) => matchesAgentQuickFilter(a, "pii")).map((a) => a.id).includes("a-1"));
 });
+
+test("resolves AI Agent business domain from domain_id, capability, legacy business_area, then Unassigned", () => {
+  const finance = obj("dom-fin", "business_domain", "Finance");
+  const people = obj("dom-people", "business_domain", "People");
+  const capAp = obj("cap-ap", "capability", "Accounts payable", { properties: { domain_id: "dom-fin" } });
+  const capNoDomain = obj("cap-sales", "capability", "Sales enablement");
+
+  const linked = obj("a-linked", "agent", "Linked", {
+    properties: { domain_id: "dom-people", business_area: "Legacy text" },
+  });
+  const viaCap = obj("a-cap", "agent", "Via capability", { properties: { business_area: "Legacy text" } });
+  const viaCapName = obj("a-capname", "agent", "Via capability name");
+  const legacy = obj("a-legacy", "agent", "Legacy");
+  const legacyOnly = obj("a-legacy2", "agent", "Legacy only", { properties: { business_area: "Customer Support" } });
+  const none = obj("a-none", "agent", "None", { properties: { domain_id: "dom-deleted" } });
+
+  const objects = [finance, people, capAp, capNoDomain, linked, viaCap, viaCapName, legacy, legacyOnly, none];
+  const rels = [
+    rel("rc1", "supports", "a-cap", "agent", "cap-ap", "capability"),
+    rel("rc2", "supports", "a-capname", "agent", "cap-sales", "capability"),
+  ];
+  // legacy agent has no domain or capability
+  legacy.properties = { business_area: "Operations" };
+
+  const vms = buildAgentViewModels(objects, rels);
+  const area = (id: string) => vms.find((v) => v.id === id)?.businessArea;
+  assert.equal(area("a-linked"), "People");
+  assert.equal(area("a-cap"), "Finance");
+  assert.equal(area("a-capname"), "Sales enablement");
+  assert.equal(area("a-legacy"), "Operations");
+  assert.equal(area("a-legacy2"), "Customer Support");
+  assert.equal(area("a-none"), "Unassigned");
+
+  // Renaming the domain updates the agent automatically.
+  const renamed = objects.map((o) => (o.id === "dom-people" ? { ...o, name: "People & Culture" } : o));
+  assert.equal(
+    buildAgentViewModels(renamed, rels).find((v) => v.id === "a-linked")?.businessArea,
+    "People & Culture"
+  );
+
+  const groups = groupAgents(vms, "business_area");
+  assert.ok(groups.every((g) => g.eyebrow === "BUSINESS DOMAIN"));
+  assert.equal(groups[groups.length - 1].label, "Unassigned");
+  const fin = groups.find((g) => g.label === "Finance");
+  assert.deepEqual(fin?.agents.map((a) => a.id), ["a-cap"]);
+});

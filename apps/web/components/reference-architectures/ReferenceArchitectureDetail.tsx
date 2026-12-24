@@ -25,6 +25,7 @@ import {
   Bot,
   Lock,
   AlertTriangle,
+  Pencil,
 } from "lucide-react";
 import type { MinEAObject, RoadmapItemProperties } from "@minea/types";
 import { useAuth } from "@/lib/auth-context";
@@ -200,6 +201,11 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     maxHeight: number;
   } | null>(null);
   const [addingLayer, setAddingLayer] = useState(false);
+  const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
+  const [layerNameDraft, setLayerNameDraft] = useState("");
+  const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
+  const [roleNameDraft, setRoleNameDraft] = useState("");
+  const cancelRenameRef = useRef(false);
   const [newLayerName, setNewLayerName] = useState("");
   const [newLayerKind, setNewLayerKind] = useState<"layer" | "pillar">("layer");
   const [addingRoleLayerId, setAddingRoleLayerId] = useState<string | null>(null);
@@ -906,6 +912,116 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     saveSpec({ ...spec, layers: [...spec.layers, nextLayer] });
     setNewLayerName("");
     setAddingLayer(false);
+  };
+
+  /** "+ Add layer" under the stack: add a horizontal layer right away and focus its name for inline rename. */
+  const handleQuickAddLayer = () => {
+    const id = makeId("layer");
+    const nextLayer: RefArchLayer = {
+      id,
+      name: "New layer",
+      kind: "layer",
+      roles: [{ id: makeId("role"), name: "New role", object_ids: [] }],
+    };
+    saveSpec({ ...spec, layers: [...spec.layers, nextLayer] });
+    cancelRenameRef.current = false;
+    setLayerNameDraft("New layer");
+    setEditingLayerId(id);
+  };
+
+  const commitLayerName = (layerId: string) => {
+    const cancelled = cancelRenameRef.current;
+    cancelRenameRef.current = false;
+    setEditingLayerId((cur) => (cur === layerId ? null : cur));
+    if (cancelled) return;
+    const name = layerNameDraft.trim();
+    const layer = spec.layers.find((l) => l.id === layerId);
+    if (!name || !layer || name === layer.name) return;
+    saveSpec({
+      ...spec,
+      layers: spec.layers.map((l) => (l.id === layerId ? { ...l, name } : l)),
+    });
+  };
+
+  const commitRoleName = (layerId: string, roleId: string) => {
+    const cancelled = cancelRenameRef.current;
+    cancelRenameRef.current = false;
+    setEditingRoleId((cur) => (cur === roleId ? null : cur));
+    if (cancelled) return;
+    const name = roleNameDraft.trim();
+    const role = spec.layers.find((l) => l.id === layerId)?.roles.find((r) => r.id === roleId);
+    if (!name || !role || name === role.name) return;
+    saveSpec({
+      ...spec,
+      layers: spec.layers.map((l) =>
+        l.id === layerId
+          ? { ...l, roles: l.roles.map((r) => (r.id === roleId ? { ...r, name } : r)) }
+          : l
+      ),
+    });
+  };
+
+  const renderLayerName = (layer: RefArchLayer, className: string, style?: React.CSSProperties) => {
+    if (canEdit && editingLayerId === layer.id) {
+      return (
+        <input
+          type="text"
+          autoFocus
+          data-testid={"layer-name-input-" + layer.id}
+          aria-label="Layer name"
+          value={layerNameDraft}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setLayerNameDraft(e.target.value)}
+          onBlur={() => commitLayerName(layer.id)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              (e.target as HTMLInputElement).blur();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              cancelRenameRef.current = true;
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          style={style}
+          className={cn(
+            className,
+            "min-w-0 w-44 max-w-full rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+          )}
+        />
+      );
+    }
+    if (!canEdit) {
+      return (
+        <span data-testid={"layer-name-" + layer.id} className={cn(className, "truncate")} style={style}>
+          {layer.name}
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        data-testid={"layer-name-" + layer.id}
+        title="Click to rename layer"
+        onClick={(e) => {
+          e.stopPropagation();
+          cancelRenameRef.current = false;
+          setLayerNameDraft(layer.name);
+          setEditingLayerId(layer.id);
+        }}
+        style={style}
+        className={cn(
+          className,
+          "group/rename inline-flex min-w-0 max-w-full items-center gap-1 truncate rounded-md px-1 -mx-1 py-0.5 text-left cursor-text hover:bg-slate-100/80 hover:underline hover:decoration-dotted hover:underline-offset-2 transition-colors"
+        )}
+      >
+        <span className="truncate">{layer.name}</span>
+        <Pencil className="w-3 h-3 shrink-0 text-slate-400 opacity-0 group-hover/rename:opacity-100 transition-opacity" aria-hidden />
+      </button>
+    );
   };
 
   const handleDeleteLayer = (layerId: string) => {
@@ -1774,9 +1890,53 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 <GripVertical className="w-3.5 h-3.5" />
               </span>
             )}
-            <div className="text-[13px] font-semibold text-slate-900 leading-snug">
-              {role.name}
-            </div>
+            {canEdit && editingRoleId === role.id ? (
+              <input
+                type="text"
+                autoFocus
+                data-testid={"role-name-input-" + role.id}
+                aria-label="Role name"
+                value={roleNameDraft}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setRoleNameDraft(e.target.value)}
+                onBlur={() => commitRoleName(layer.id, role.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    (e.target as HTMLInputElement).blur();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelRenameRef.current = true;
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className="min-w-0 w-full rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 text-[13px] font-semibold text-slate-900 leading-snug focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              />
+            ) : canEdit ? (
+              <button
+                type="button"
+                data-testid={"role-name-" + role.id}
+                title="Click to rename role"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (suppressClickRef.current) return;
+                  cancelRenameRef.current = false;
+                  setRoleNameDraft(role.name);
+                  setEditingRoleId(role.id);
+                }}
+                className="group/rename inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 -mx-1 text-left text-[13px] font-semibold text-slate-900 leading-snug cursor-text hover:bg-slate-100/80 hover:underline hover:decoration-dotted hover:underline-offset-2 transition-colors"
+              >
+                <span className="min-w-0 break-words">{role.name}</span>
+                <Pencil className="w-3 h-3 shrink-0 text-slate-400 opacity-0 group-hover/rename:opacity-100 transition-opacity" aria-hidden />
+              </button>
+            ) : (
+              <div data-testid={"role-name-" + role.id} className="text-[13px] font-semibold text-slate-900 leading-snug">
+                {role.name}
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {!isEmpty && <CheckCircle2 className="w-4 h-4 text-emerald-500" />}
@@ -2715,8 +2875,8 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                                 >
                                   Cross-cutting
                                 </div>
-                                <div className="text-sm font-bold mt-0.5" style={{ color: PILLAR_SURFACE.title }}>
-                                  {pillar.name}
+                                <div className="text-sm font-bold mt-0.5">
+                                  {renderLayerName(pillar, "text-sm font-bold", { color: PILLAR_SURFACE.title })}
                                 </div>
                                 <div className="text-[11px] text-slate-500">
                                   {filledCount} of {pillar.roles.length} filled
@@ -2881,7 +3041,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           </span>
                           </div>
                           <div data-layer-heading="" className="flex items-center justify-end gap-2 min-w-0">
-                          <span className="font-semibold text-slate-700 truncate">{layer.name}</span>
+                          {renderLayerName(layer, "font-semibold text-slate-700")}
                           <span className="text-slate-400">·</span>
                           <span className="text-[11px] text-slate-500 whitespace-nowrap">
                             {filledCount} of {layer.roles.length} filled
@@ -2990,6 +3150,17 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       </div>
                     );
                   })}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      data-testid="add-layer-below-stack"
+                      onClick={handleQuickAddLayer}
+                      className="w-full py-2.5 rounded-2xl border border-dashed border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50/70 transition-colors inline-flex items-center justify-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add layer
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -3007,14 +3178,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                   }}
                   className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setAddingLayer((v) => !v)}
-                    className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add layer
-                  </button>
                   <div className="flex-1 flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-100">
                     <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                     <input

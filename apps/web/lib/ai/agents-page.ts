@@ -86,6 +86,8 @@ export interface AgentGroup {
   sprawlNote: string | null;
 }
 
+export const UNASSIGNED_DOMAIN = "Unassigned";
+
 export const AGENT_STATUS_LABEL: Record<AgentStatusKey, string> = {
   live: "Live",
   pilot: "Pilot",
@@ -185,11 +187,29 @@ export function buildAgentViewModels(
 
       const outbound = relationships.filter((r) => r.from_object_id === obj.id);
 
-      // Business area: explicit property or linked capability via supports
+      // Business domain, resolved in order:
+      // 1. properties.domain_id -> business_domain name (renaming a domain updates agents)
+      // 2. linked capability's domain (or capability name when it has no domain) via supports
+      // 3. legacy free-text properties.business_area
+      // 4. "Unassigned"
+      const domainId = typeof props.domain_id === "string" ? props.domain_id : "";
+      const domainObj = domainId ? byId.get(domainId) : undefined;
+      const directDomain =
+        domainObj && domainObj.type === "business_domain" ? domainObj.name.trim() : "";
       const capRel = outbound.find((r) => r.type === "supports");
       const capObj = capRel ? byId.get(capRel.to_object_id) : undefined;
+      let capDomain = "";
+      if (capObj) {
+        const capDomainId =
+          typeof capObj.properties?.domain_id === "string" ? (capObj.properties.domain_id as string) : "";
+        const capDomainObj = capDomainId ? byId.get(capDomainId) : undefined;
+        capDomain =
+          capDomainObj && capDomainObj.type === "business_domain"
+            ? capDomainObj.name.trim()
+            : capObj.name?.trim() || "";
+      }
       const explicitArea = typeof props.business_area === "string" ? props.business_area.trim() : "";
-      const businessArea = explicitArea || capObj?.name?.trim() || "Unassigned area";
+      const businessArea = directDomain || capDomain || explicitArea || UNASSIGNED_DOMAIN;
 
       // Platforms (built_on)
       const platforms = outbound
@@ -399,7 +419,7 @@ export function groupAgents(agents: readonly AgentViewModel[], groupBy: AgentGro
     } else {
       key = a.businessArea;
       label = a.businessArea;
-      eyebrow = "BUSINESS AREA";
+      eyebrow = "BUSINESS DOMAIN";
     }
     const existing = buckets.get(key) ?? { label, eyebrow, agents: [] };
     existing.agents.push(a);
@@ -436,8 +456,8 @@ export function groupAgents(agents: readonly AgentViewModel[], groupBy: AgentGro
     .sort((a, b) => {
       if (a.key === "__no_blueprint__") return 1;
       if (b.key === "__no_blueprint__") return -1;
-      if (a.label === "Unassigned area") return 1;
-      if (b.label === "Unassigned area") return -1;
+      if (a.label === UNASSIGNED_DOMAIN) return 1;
+      if (b.label === UNASSIGNED_DOMAIN) return -1;
       return b.agents.length - a.agents.length || a.label.localeCompare(b.label);
     });
 }

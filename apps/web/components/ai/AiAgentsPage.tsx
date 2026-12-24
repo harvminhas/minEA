@@ -349,7 +349,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
                 <div className="inline-flex rounded-lg border border-[#e2e5ee] bg-white p-0.5 text-[12px]">
                   {(
                     [
-                      ["business_area", "Business area"],
+                      ["business_area", "Business domain"],
                       ["platform", "Platform"],
                       ["blueprint", "Blueprint"],
                     ] as [AgentGroupBy, string][]
