@@ -101,7 +101,7 @@ export function SystemRelationshipsTab({
         <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
           Relationship map
         </h3>
-        <div className="rounded-lg overflow-hidden border border-transparent">
+        <div className="relative rounded-lg overflow-hidden border border-transparent">
           <DiagramSavingBar active={diagramRefreshing} label="Updating diagram…" />
           <SystemDiagramPreview
             system={system}

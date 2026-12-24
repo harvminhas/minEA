@@ -77,6 +77,9 @@ export function entityDetailToObject(
       ...(detail.sensitivity ? { sensitivity: detail.sensitivity } : {}),
       ...(domainId ? { data_domain_id: domainId } : {}),
       ...(detail.owner_system_id ? { owner_system_id: detail.owner_system_id } : {}),
+      ...(detail.owner_system_ids && detail.owner_system_ids.length > 0
+        ? { owner_system_ids: detail.owner_system_ids }
+        : {}),
     },
     created_at: detail.created_at,
     updated_at: detail.updated_at,
@@ -296,6 +299,67 @@ export function reconcileSorFromDetail(
         if (o.id !== detail.id) return o;
         const props = { ...((o.properties ?? {}) as Record<string, unknown>) };
         if (detail.owner_system_id) props.owner_system_id = detail.owner_system_id;
+        else delete props.owner_system_id;
+        return { ...o, properties: props };
+      }),
+    };
+  });
+}
+
+// ─── Multiple Systems of Record ──────────────────────────────────────────────
+
+/**
+ * Apply a full set of Systems of Record to the cached relationships + data_object list.
+ * properties.owner_system_ids holds the ordered set; owner_system_id stays the first id
+ * (legacy readers). The optimistic owns relationship points at the primary system.
+ */
+export function applySorSetToCache(
+  queryClient: QueryClient,
+  relKey: QueryKey,
+  listKey: QueryKey,
+  entityId: string,
+  apps: { id: string; name: string }[]
+): void {
+  const ids: string[] = [];
+  for (const a of apps) if (a.id && !ids.includes(a.id)) ids.push(a.id);
+  const primary = ids.length > 0 ? apps.find((a) => a.id === ids[0]) ?? null : null;
+  applySorToCache(queryClient, relKey, listKey, entityId, primary ? { id: primary.id, name: primary.name } : null);
+  queryClient.setQueryData<ObjectListResponse>(listKey, (old) => {
+    if (!old) return old;
+    return {
+      ...old,
+      items: old.items.map((o) => {
+        if (o.id !== entityId) return o;
+        const props = { ...((o.properties ?? {}) as Record<string, unknown>) };
+        props.owner_system_ids = ids;
+        if (ids.length > 0) props.owner_system_id = ids[0];
+        else delete props.owner_system_id;
+        return { ...o, properties: props };
+      }),
+    };
+  });
+}
+
+/** After the server confirms, sync the full System of Record set from the response. */
+export function reconcileSorSetFromDetail(
+  queryClient: QueryClient,
+  listKey: QueryKey,
+  detail: DataObjectDetail
+): void {
+  queryClient.setQueryData<ObjectListResponse>(listKey, (old) => {
+    if (!old) return old;
+    return {
+      ...old,
+      items: old.items.map((o) => {
+        if (o.id !== detail.id) return o;
+        const props = { ...((o.properties ?? {}) as Record<string, unknown>) };
+        const ids = Array.isArray(detail.owner_system_ids)
+          ? detail.owner_system_ids
+          : detail.owner_system_id
+            ? [detail.owner_system_id]
+            : [];
+        props.owner_system_ids = ids;
+        if (ids.length > 0) props.owner_system_id = ids[0];
         else delete props.owner_system_id;
         return { ...o, properties: props };
       }),

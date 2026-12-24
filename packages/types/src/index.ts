@@ -2285,6 +2285,9 @@ export interface DataObjectDetail {
   data_domain_name?: string | null;
   owner_system_id?: string | null;
   owner_system_name?: string | null;
+  /** All Systems of Record (primary first); a business object can be mastered in several systems. */
+  owner_system_ids?: string[];
+  owner_system_names?: string[];
   related_entities: DataLink[];
   links: DataLink[];
   inferred_capabilities: DataLink[];
@@ -2299,6 +2302,8 @@ export interface DataObjectCreate {
   classification?: string;
   sensitivity?: string;
   data_domain_id?: string | null;
+  owner_system_id?: string | null;
+  owner_system_ids?: string[] | null;
 }
 
 export interface DataObjectUpdate {
@@ -2308,6 +2313,8 @@ export interface DataObjectUpdate {
   sensitivity?: string | null;
   data_domain_id?: string | null;
   owner_system_id?: string | null;
+  /** Full set of Systems of Record (takes precedence over owner_system_id when sent). */
+  owner_system_ids?: string[] | null;
 }
 
 export interface DataStoreDetail {

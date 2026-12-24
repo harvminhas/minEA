@@ -42,6 +42,12 @@ import {
 import { flowUsesDashedConnector } from "@/lib/flow-utils";
 import { OBJECT_TYPE_LABELS, type ApplicationProperties, type FlowMechanism, type MinEAObject, type ObjectType, type Relationship } from "@minea/types";
 import { cn } from "@/lib/utils";
+import {
+  bottomGridPositions,
+  COMPACT_GROUP_CAP,
+  GRID_THRESHOLD,
+  gridPositions,
+} from "@/lib/system-diagram-layout";
 import { expandSystemGraph, mapNeighbors, nodeObjectId, objectOpenHref, PER_NODE_CAP, expansionFitKey, initialExpanded, savableLayout, savedPositions, type MapNodeExtras } from "@/lib/map-expand";
 import { uiTypeLabel } from "@/lib/ui-type-labels";
 
@@ -166,9 +172,15 @@ function FlowLinkedNode({
   );
 }
 
-function MoreNode({ data }: { data: { count: number } }) {
+function MoreNode({ data, compact }: { data: { count: number }; compact?: boolean }) {
   return (
-    <div className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700" data-testid="map-more">
+    <div
+      className={cn(
+        "rounded-lg border border-dashed border-indigo-300 bg-indigo-50 font-medium text-indigo-700 whitespace-nowrap",
+        compact ? "px-1.5 py-1 text-[8px]" : "px-3 py-1.5 text-xs"
+      )}
+      data-testid="map-more"
+    >
       <Handle type="target" position={Position.Left} id="left" className="!opacity-0 !w-1 !h-1" />
       +{data.count} more
     </div>
@@ -215,6 +227,8 @@ FlowLinkedNodeCompact.displayName = "FlowLinkedNodeCompact";
 
 const MoreNodeFull = memo((props: NodeProps) => <MoreNode data={props.data} />);
 MoreNodeFull.displayName = "MoreNodeFull";
+const MoreNodeCompact = memo((props: NodeProps) => <MoreNode data={props.data} compact />);
+MoreNodeCompact.displayName = "MoreNodeCompact";
 
 export const SYSTEM_NODE_TYPES: NodeTypes = {
   systemCenterNode: SystemCenterNodeFull,
@@ -227,6 +241,7 @@ export const SYSTEM_NODE_TYPES_COMPACT: NodeTypes = {
   systemCenterNode: SystemCenterNodeCompact,
   systemLinkedNode: LinkedObjectNodeCompact,
   systemFlowNode: FlowLinkedNodeCompact,
+  systemMoreNode: MoreNodeCompact,
 };
 
 function autoColumn(count: number, x: number, startY: number, step: number) {
@@ -392,19 +407,82 @@ export function buildSystemGraph(
     });
   }
 
-  const outbound = links.filter((l) => l.direction === "outbound");
-  const inbound = links.filter((l) => l.direction === "inbound");
+  const outboundAll = links.filter((l) => l.direction === "outbound");
+  const inboundAll = links.filter((l) => l.direction === "inbound");
+  const rightOutboundAll = outboundAll.filter((l) => !DATA_TECH_TYPES.has(l.objectType));
+  const bottomOutboundAll = outboundAll.filter((l) => DATA_TECH_TYPES.has(l.objectType));
 
-  const rightOutbound = outbound.filter((l) => !DATA_TECH_TYPES.has(l.objectType));
-  const bottomOutbound = outbound.filter((l) => DATA_TECH_TYPES.has(l.objectType));
+  // Compact preview: cap each group so nodes stay legible; the rest collapse into "+N more".
+  const cap = (group: MergedSystemDiagramLink[]) =>
+    compact && group.length > COMPACT_GROUP_CAP ? group.slice(0, COMPACT_GROUP_CAP) : group;
+  const hiddenCount = (group: MergedSystemDiagramLink[]) =>
+    compact && group.length > COMPACT_GROUP_CAP ? group.length - COMPACT_GROUP_CAP : 0;
+  const rightOutbound = cap(rightOutboundAll);
+  const bottomOutbound = cap(bottomOutboundAll);
+  const inbound = cap(inboundAll);
+  const hiddenRight = hiddenCount(rightOutboundAll);
+  const hiddenBottom = hiddenCount(bottomOutboundAll);
+  const hiddenInbound = hiddenCount(inboundAll);
+
+  const COL_STEP = compact ? 94 : 240;
+  const BOTTOM_COL_STEP = compact ? 94 : 230;
+
+  function addMoreNode(
+    id: string,
+    count: number,
+    position: { x: number; y: number },
+    outbound: boolean,
+    sourceHandle: string
+  ) {
+    if (count <= 0) return;
+    nodes.push({
+      id,
+      type: "systemMoreNode",
+      position,
+      data: { count, parentObjectId: system.id },
+      selectable: false,
+      draggable: false,
+    });
+    if (outbound) {
+      edges.push({
+        id: "e-" + id,
+        source: "system-center",
+        sourceHandle,
+        target: id,
+        targetHandle: "left",
+        type: "smoothstep",
+        style: { stroke: accentColor, strokeWidth: compact ? 1 : 1.5, strokeDasharray: "4 3" },
+      });
+    } else {
+      edges.push({
+        id: "e-" + id,
+        source: id,
+        sourceHandle: "right",
+        target: "system-center",
+        targetHandle: "top",
+        type: "smoothstep",
+        style: { stroke: "#94a3b8", strokeWidth: compact ? 1 : 1.5, strokeDasharray: "4 3" },
+      });
+    }
+  }
+
   const fromFlows = flowLinks.filter((f) => f.centerRole === "from");
-  const rightColumnCount = rightOutbound.length + fromFlows.length;
-  const rightPositions = autoColumn(
-    Math.max(rightColumnCount, 1),
-    RIGHT_X,
-    CENTER_Y - ((Math.max(rightColumnCount, 1) - 1) * step) / 2,
-    step
-  );
+  const rightColumnCount = rightOutbound.length + fromFlows.length + (hiddenRight > 0 ? 1 : 0);
+  const rightGrid = rightColumnCount > GRID_THRESHOLD;
+  const rightPositions = rightGrid
+    ? gridPositions(Math.max(rightColumnCount, 1), {
+        anchorX: RIGHT_X,
+        centerY: CENTER_Y,
+        colStep: COL_STEP,
+        rowStep: step,
+        growRight: true,
+      })
+    : autoColumn(
+        Math.max(rightColumnCount, 1),
+        RIGHT_X,
+        CENTER_Y - ((Math.max(rightColumnCount, 1) - 1) * step) / 2,
+        step
+      );
 
   addLinkedNodes(
     rightOutbound,
@@ -413,27 +491,65 @@ export function buildSystemGraph(
     "left",
     true
   );
-  addLinkedNodes(
-    inbound,
-    autoColumn(inbound.length, LEFT_X, CENTER_Y - ((inbound.length - 1) * step) / 2, step),
-    "left",
-    "right",
-    false
-  );
-  addLinkedNodes(
-    bottomOutbound,
-    autoColumn(
-      bottomOutbound.length,
-      CENTER_X - ((bottomOutbound.length - 1) * (compact ? 72 : 180)) / 2,
-      BOTTOM_Y,
-      compact ? 72 : 180
-    ),
-    "bottom",
-    "left",
-    true
-  );
+  const inboundSlots = inbound.length + (hiddenInbound > 0 ? 1 : 0);
+  const inboundPositions =
+    inboundSlots > GRID_THRESHOLD
+      ? gridPositions(inboundSlots, {
+          anchorX: LEFT_X,
+          centerY: CENTER_Y,
+          colStep: COL_STEP,
+          rowStep: step,
+          growRight: false,
+        })
+      : autoColumn(inboundSlots, LEFT_X, CENTER_Y - ((inboundSlots - 1) * step) / 2, step);
+  addLinkedNodes(inbound, inboundPositions.slice(0, inbound.length), "left", "right", false);
+  if (hiddenInbound > 0) {
+    addMoreNode(
+      "more-inbound",
+      hiddenInbound,
+      inboundPositions[inbound.length] ?? { x: LEFT_X, y: CENTER_Y },
+      false,
+      "left"
+    );
+  }
+
+  // Data / technology objects sit below the centre. Lay them out as a horizontal row for small
+  // groups and a balanced multi-column grid for large ones, so the map stays landscape-shaped.
+  const bottomSlots = bottomOutbound.length + (hiddenBottom > 0 ? 1 : 0);
+  const bottomPositions =
+    bottomSlots > GRID_THRESHOLD
+      ? bottomGridPositions(bottomSlots, {
+          centerX: CENTER_X,
+          startY: BOTTOM_Y,
+          colStep: BOTTOM_COL_STEP,
+          rowStep: step,
+        })
+      : Array.from({ length: bottomSlots }, (_, i) => ({
+          x: CENTER_X + (i - (bottomSlots - 1) / 2) * BOTTOM_COL_STEP,
+          y: BOTTOM_Y,
+        }));
+  addLinkedNodes(bottomOutbound, bottomPositions.slice(0, bottomOutbound.length), "bottom", "left", true);
+  if (hiddenBottom > 0) {
+    addMoreNode(
+      "more-bottom",
+      hiddenBottom,
+      bottomPositions[bottomOutbound.length] ?? { x: CENTER_X, y: BOTTOM_Y },
+      true,
+      "bottom"
+    );
+  }
 
   let rightSlot = rightOutbound.length;
+  if (hiddenRight > 0) {
+    addMoreNode(
+      "more-right",
+      hiddenRight,
+      rightPositions[rightSlot] ?? { x: RIGHT_X, y: CENTER_Y },
+      true,
+      "right"
+    );
+    rightSlot += 1;
+  }
 
   for (const flowLink of fromFlows) {
     const flow = flowById.get(flowLink.flowId);
@@ -601,14 +717,14 @@ export function SystemArchitectureGraph({
   }, [system, relationships, nameById, flows, compact, savedLayout, accentColor, expansion]);
 
   return (
-    <div className={cn("relative overflow-hidden", compact ? "h-[160px]" : "h-full", className)}>
+    <div className={cn("relative overflow-hidden", compact ? "h-[240px] min-h-[220px]" : "h-full", className)}>
       <EntityFlowCanvas
         nodes={nodes}
         edges={edges}
         nodeTypes={compact ? SYSTEM_NODE_TYPES_COMPACT : SYSTEM_NODE_TYPES}
         mode={compact ? "thumbnail" : "full"}
         accentColor={accentColor}
-        fitViewPadding={compact ? 0.1 : 0.2}
+        fitViewPadding={compact ? 0.12 : 0.2}
         fitKey={compact || !expansion ? undefined : expansionFitKey(expansion.expanded ?? [])}
         onLayoutSave={compact ? undefined : onLayoutSave}
         onResetLayout={compact ? undefined : onResetLayout}

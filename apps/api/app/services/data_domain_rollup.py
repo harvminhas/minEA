@@ -621,3 +621,250 @@ async def enrich_entity_owner_links(
         ),
         *links,
     ]
+
+
+# ─── Multiple Systems of Record ──────────────────────────────────────────────
+#
+# A business object can have several Systems of Record (e.g. Invoicing mastered in
+# JD Edwards and NetSuite). The full, ordered set is stored in
+# data_object.properties["owner_system_ids"], with properties["owner_system_id"] kept
+# as the first id for older readers. Links: the first system keeps the legacy single
+# "owns" relationship + "managed_by" data link; every system is also a
+# "system_of_record" data link (data_entity -> application).
+
+SOR_LINK_KIND = "system_of_record"
+
+
+def _dedupe_ids(values) -> list[uuid.UUID]:
+    out: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for v in values or []:
+        if v is None or v == "":
+            continue
+        try:
+            u = v if isinstance(v, uuid.UUID) else uuid.UUID(str(v))
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+async def _load_sor_link_ids(
+    db: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    org_id: uuid.UUID,
+    entity_ids: list[uuid.UUID] | None = None,
+    entity_id: uuid.UUID | None = None,
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    query = (
+        select(DataLink.subject_id, DataLink.entity_id)
+        .where(
+            DataLink.workspace_id == workspace_id,
+            DataLink.org_id == org_id,
+            DataLink.subject_type.in_(("data_entity", "data_object")),
+            DataLink.link_kind == SOR_LINK_KIND,
+            DataLink.entity_kind == "application",
+        )
+        .order_by(DataLink.created_at, DataLink.id)
+    )
+    if entity_id is not None:
+        query = query.where(DataLink.subject_id == entity_id)
+    elif entity_ids is not None:
+        if not entity_ids:
+            return []
+        query = query.where(DataLink.subject_id.in_(entity_ids))
+    result = await db.execute(query)
+    return [(row[0], row[1]) for row in result.all()]
+
+
+async def _legacy_owner_ids(
+    db: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    org_id: uuid.UUID,
+    entity_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, uuid.UUID]:
+    """owns relationship (preferred) or managed_by link per entity."""
+    if not entity_ids:
+        return {}
+    owners: dict[uuid.UUID, uuid.UUID] = {}
+    link_result = await db.execute(
+        select(DataLink.subject_id, DataLink.entity_id).where(
+            DataLink.workspace_id == workspace_id,
+            DataLink.org_id == org_id,
+            DataLink.subject_type == "data_entity",
+            DataLink.subject_id.in_(entity_ids),
+            DataLink.link_kind == "managed_by",
+            DataLink.entity_kind == "application",
+        )
+    )
+    for subject_id, app_id in link_result.all():
+        owners.setdefault(subject_id, app_id)
+    rel_result = await db.execute(
+        select(Relationship.to_object_id, Relationship.from_object_id).where(
+            Relationship.workspace_id == workspace_id,
+            Relationship.org_id == org_id,
+            Relationship.type == "owns",
+            Relationship.from_type == "application",
+            Relationship.to_object_id.in_(entity_ids),
+            Relationship.to_type == "data_object",
+        )
+    )
+    for ent_id, app_id in rel_result.all():
+        owners[ent_id] = app_id
+    return owners
+
+
+async def load_entities_owner_system_ids(
+    db: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    org_id: uuid.UUID,
+    entities: list[MinEAObject],
+) -> dict[uuid.UUID, list[uuid.UUID]]:
+    """All Systems of Record per business object (bulk)."""
+    ids = [e.id for e in entities]
+    if not ids:
+        return {}
+    legacy = await _legacy_owner_ids(db, workspace_id=workspace_id, org_id=org_id, entity_ids=ids)
+    extra: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for subject_id, app_id in await _load_sor_link_ids(
+        db, workspace_id=workspace_id, org_id=org_id, entity_ids=ids
+    ):
+        extra.setdefault(subject_id, []).append(app_id)
+
+    out: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for ent in entities:
+        props = ent.properties or {}
+        stored = props.get("owner_system_ids")
+        if isinstance(stored, list):
+            # Written by set_entity_owner_systems: authoritative ordered set.
+            out[ent.id] = _dedupe_ids(stored)
+            continue
+        candidates: list = []
+        if ent.id in legacy:
+            candidates.append(legacy[ent.id])
+        candidates.append(props.get("owner_system_id"))
+        candidates.extend(extra.get(ent.id, []))
+        out[ent.id] = _dedupe_ids(candidates)
+    return out
+
+
+async def load_entity_owner_system_ids(
+    db: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    org_id: uuid.UUID,
+    entity_id: uuid.UUID,
+    entity: MinEAObject | None = None,
+) -> list[uuid.UUID]:
+    """Every System of Record application id for a business object (primary first)."""
+    if entity is None:
+        result = await db.execute(
+            select(MinEAObject).where(
+                MinEAObject.id == entity_id,
+                MinEAObject.workspace_id == workspace_id,
+                MinEAObject.org_id == org_id,
+            )
+        )
+        entity = result.scalar_one_or_none()
+    if entity is None:
+        return []
+    mapping = await load_entities_owner_system_ids(
+        db, workspace_id=workspace_id, org_id=org_id, entities=[entity]
+    )
+    return mapping.get(entity.id, [])
+
+
+async def set_entity_owner_systems(
+    db: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    org_id: uuid.UUID,
+    entity: MinEAObject,
+    system_ids: list[uuid.UUID],
+    user_id: uuid.UUID | None,
+) -> list[uuid.UUID]:
+    """Make the entity's Systems of Record exactly system_ids (deduplicated, order kept)."""
+    wanted = _dedupe_ids(system_ids)
+    if wanted:
+        valid = await db.execute(
+            select(MinEAObject.id).where(
+                MinEAObject.id.in_(wanted),
+                MinEAObject.workspace_id == workspace_id,
+                MinEAObject.org_id == org_id,
+                MinEAObject.type == "application",
+            )
+        )
+        valid_ids = set(valid.scalars().all())
+        missing = [s for s in wanted if s not in valid_ids]
+        if missing:
+            raise ValueError("Application not found")
+    entity_id = entity.id
+
+    # Legacy primary owner (owns relationship + managed_by link).
+    await clear_entity_owner_assignment(
+        db, workspace_id=workspace_id, org_id=org_id, entity_id=entity_id
+    )
+    if wanted:
+        db.add(
+            Relationship(
+                workspace_id=workspace_id,
+                org_id=org_id,
+                type="owns",
+                from_object_id=wanted[0],
+                from_type="application",
+                to_object_id=entity_id,
+                to_type="data_object",
+                created_by=user_id,
+            )
+        )
+
+    # system_of_record links: sync to the exact set.
+    await db.execute(
+        delete(DataLink).where(
+            DataLink.workspace_id == workspace_id,
+            DataLink.org_id == org_id,
+            DataLink.subject_type.in_(("data_entity", "data_object")),
+            DataLink.subject_id == entity_id,
+            DataLink.link_kind == SOR_LINK_KIND,
+        )
+    )
+    await db.flush()
+    if wanted:
+        db.add(
+            DataLink(
+                workspace_id=workspace_id,
+                org_id=org_id,
+                subject_type="data_entity",
+                subject_id=entity_id,
+                entity_kind="application",
+                entity_id=wanted[0],
+                link_kind="managed_by",
+            )
+        )
+    for sid in wanted:
+        db.add(
+            DataLink(
+                workspace_id=workspace_id,
+                org_id=org_id,
+                subject_type="data_entity",
+                subject_id=entity_id,
+                entity_kind="application",
+                entity_id=sid,
+                link_kind=SOR_LINK_KIND,
+            )
+        )
+
+    props = dict(entity.properties or {})
+    props["owner_system_ids"] = [str(s) for s in wanted]
+    if wanted:
+        props["owner_system_id"] = str(wanted[0])
+    else:
+        props.pop("owner_system_id", None)
+    entity.properties = props
+    await db.flush()
+    return wanted

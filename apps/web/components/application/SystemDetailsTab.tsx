@@ -93,7 +93,7 @@ export function SystemDetailsTab({
           ).length
         }
       >
-        <div className="rounded-lg overflow-hidden border border-transparent">
+        <div className="relative rounded-lg overflow-hidden border border-transparent">
           <DiagramSavingBar active={diagramRefreshing} label="Updating diagram…" />
           <SystemDiagramPreview
             system={object}

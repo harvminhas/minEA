@@ -47,7 +47,7 @@ export function FlowRelationshipsTab({
       relationships={relationships}
       relatedNameOverrides={flowRelatedNameOverrides(flow)}
       diagramPreview={
-        <div className="rounded-lg overflow-hidden border border-transparent">
+        <div className="relative rounded-lg overflow-hidden border border-transparent">
           <DiagramSavingBar active={diagramRefreshing} label="Updating diagram…" />
           <FlowDiagramPreview
             flow={flow}

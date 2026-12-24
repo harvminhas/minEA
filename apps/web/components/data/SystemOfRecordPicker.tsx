@@ -24,6 +24,9 @@ export function SystemOfRecordPicker({
   onClear,
   onClose,
   zIndexClass = "z-[95]",
+  multiple = false,
+  selectedIds,
+  onToggle,
 }: {
   entityName: string;
   applications: MinEAObject[];
@@ -34,6 +37,13 @@ export function SystemOfRecordPicker({
   onClose: () => void;
   /** Stacking class; raise it when the picker opens above a modal (Dialog is z-[110]). */
   zIndexClass?: string;
+  /**
+   * Multi-select: clicking an application toggles it and keeps the list open so several
+   * Systems of Record can be picked. Requires selectedIds + onToggle.
+   */
+  multiple?: boolean;
+  selectedIds?: string[];
+  onToggle?: (app: MinEAObject, nextSelected: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -141,6 +151,12 @@ export function SystemOfRecordPicker({
     };
   }, [onClose]);
 
+  const selectedSet = useMemo(
+    () => new Set(multiple ? selectedIds ?? [] : currentAppId ? [currentAppId] : []),
+    [multiple, selectedIds, currentAppId]
+  );
+  const hasSelection = selectedSet.size > 0;
+
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -183,7 +199,8 @@ export function SystemOfRecordPicker({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && shown.length > 0) {
                   e.preventDefault();
-                  onPick(shown[0]);
+                  if (multiple && onToggle) onToggle(shown[0], !selectedSet.has(shown[0].id));
+                  else onPick(shown[0]);
                 }
               }}
               placeholder="Search applications…"
@@ -192,9 +209,9 @@ export function SystemOfRecordPicker({
               className="h-8 w-full rounded-lg border border-[#e6e8ee] pl-7 pr-2 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#5b4ce6]/40"
             />
           </div>
-          <ul className="max-h-52 overflow-y-auto" role="listbox">
+          <ul className="max-h-52 overflow-y-auto" role="listbox" aria-multiselectable={multiple || undefined}>
             {shown.map((app) => {
-              const on = app.id === currentAppId;
+              const on = selectedSet.has(app.id);
               return (
                 <li key={app.id}>
                   <button
@@ -203,7 +220,10 @@ export function SystemOfRecordPicker({
                     aria-selected={on}
                     data-testid="sor-picker-option"
                     data-app-id={app.id}
-                    onClick={() => onPick(app)}
+                    onClick={() => {
+                      if (multiple && onToggle) onToggle(app, !on);
+                      else onPick(app);
+                    }}
                     className={cn(
                       "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-[#f4f3ff]",
                       on && "font-medium text-[#3f35b5]"
@@ -228,7 +248,7 @@ export function SystemOfRecordPicker({
           </ul>
       </>
 
-      {currentAppId && (
+      {hasSelection && (
         <button
           type="button"
           onClick={onClear}
@@ -236,8 +256,23 @@ export function SystemOfRecordPicker({
           className="mt-1.5 flex w-full items-center gap-1.5 rounded-lg border-t border-[#eef0f4] px-2 pt-2 pb-1 text-left text-[12px] font-medium text-rose-600 hover:bg-rose-50"
         >
           <X size={12} />
-          Clear System of Record
+          {multiple ? (selectedSet.size > 1 ? "Clear all" : "Clear System of Record") : "Clear System of Record"}
         </button>
+      )}
+      {multiple && (
+        <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[#eef0f4] pt-1.5">
+          <span className="text-[11px] text-[#8b90a0]" data-testid="sor-picker-count">
+            {selectedSet.size === 0 ? "Pick one or more" : selectedSet.size + " selected"}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            data-testid="sor-picker-done"
+            className="rounded-md bg-[#5b4ce6] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#4c3ed4]"
+          >
+            Done
+          </button>
+        </div>
       )}
     </div>,
     document.body

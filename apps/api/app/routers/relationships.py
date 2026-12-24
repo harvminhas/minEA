@@ -23,6 +23,7 @@ from app.services.relationship_rules import (
 from app.services.data_domain_rollup import (
     replace_entity_domain_assignment,
     replace_entity_owner_assignment,
+    set_entity_owner_systems,
     replace_system_domain_assignment,
     sync_entity_domain_property,
 )
@@ -192,24 +193,43 @@ async def create_relationship(
             owner_system_id=body.from_object_id,
         )
     if body.type == "owns" and body.from_type == "application" and body.to_type == "data_object":
-        await replace_entity_owner_assignment(
-            db,
-            workspace_id=ctx.workspace.id,
-            org_id=ctx.org_id,
-            entity_id=body.to_object_id,
-            system_id=body.from_object_id,
-            user_id=ctx.user_id,
+        # Legacy single-owner assignment: replaces the entity's Systems of Record with this one.
+        entity_result = await db.execute(
+            select(MinEAObject).where(
+                MinEAObject.id == body.to_object_id,
+                MinEAObject.workspace_id == ctx.workspace.id,
+                MinEAObject.org_id == ctx.org_id,
+            )
         )
-        await add_data_link(
-            db,
-            ctx.workspace.id,
-            ctx.org_id,
-            "data_entity",
-            body.to_object_id,
-            "application",
-            body.from_object_id,
-            "managed_by",
-        )
+        entity_obj = entity_result.scalar_one_or_none()
+        if entity_obj is not None:
+            await set_entity_owner_systems(
+                db,
+                workspace_id=ctx.workspace.id,
+                org_id=ctx.org_id,
+                entity=entity_obj,
+                system_ids=[body.from_object_id],
+                user_id=ctx.user_id,
+            )
+        else:
+            await replace_entity_owner_assignment(
+                db,
+                workspace_id=ctx.workspace.id,
+                org_id=ctx.org_id,
+                entity_id=body.to_object_id,
+                system_id=body.from_object_id,
+                user_id=ctx.user_id,
+            )
+            await add_data_link(
+                db,
+                ctx.workspace.id,
+                ctx.org_id,
+                "data_entity",
+                body.to_object_id,
+                "application",
+                body.from_object_id,
+                "managed_by",
+            )
         await db.flush()
         rel_result = await db.execute(
             select(Relationship).where(

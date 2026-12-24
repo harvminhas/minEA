@@ -39,6 +39,8 @@ from app.services.data_domain_rollup import (
     load_assigned_domain_id,
     load_domain_rollup,
     load_entity_owner_system_id,
+    load_entity_owner_system_ids,
+    set_entity_owner_systems,
     replace_entity_domain_assignment,
     replace_entity_owner_assignment,
     replace_store_domain_assignment,
@@ -141,6 +143,57 @@ async def _assign_entity_owner_system(
     )
 
 
+async def _set_entity_owner_systems(
+    db: AsyncSession,
+    ctx: TenancyContext,
+    obj: MinEAObject,
+    system_ids: list[UUID],
+) -> None:
+    assert ctx.workspace
+    try:
+        await set_entity_owner_systems(
+            db,
+            workspace_id=ctx.workspace.id,
+            org_id=ctx.org_id,
+            entity=obj,
+            system_ids=system_ids,
+            user_id=ctx.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+async def _owner_systems_payload(
+    db: AsyncSession,
+    ctx: TenancyContext,
+    obj: MinEAObject,
+) -> tuple[UUID | None, str | None, list[UUID], list[str]]:
+    """(primary id, primary name, all ids, all names) for the entity's Systems of Record."""
+    assert ctx.workspace
+    ids = await load_entity_owner_system_ids(
+        db,
+        workspace_id=ctx.workspace.id,
+        org_id=ctx.org_id,
+        entity_id=obj.id,
+        entity=obj,
+    )
+    if not ids:
+        return None, None, [], []
+    result = await db.execute(
+        select(MinEAObject.id, MinEAObject.name).where(
+            MinEAObject.id.in_(ids),
+            MinEAObject.workspace_id == ctx.workspace.id,
+            MinEAObject.org_id == ctx.org_id,
+            MinEAObject.type == "application",
+        )
+    )
+    names = {row[0]: row[1] for row in result.all()}
+    kept = [i for i in ids if i in names]
+    if not kept:
+        return None, None, [], []
+    return kept[0], names[kept[0]], kept, [names[i] for i in kept]
+
+
 async def _get_application_name(
     db: AsyncSession,
     workspace_id: UUID,
@@ -221,10 +274,26 @@ async def create_entity(
 
     if body.data_domain_id is not None:
         await _assign_entity_data_domain(db, ctx, obj, body.data_domain_id)
+    create_patch = body.model_dump(exclude_unset=True)
+    if create_patch.get("owner_system_ids") is not None:
+        await _set_entity_owner_systems(db, ctx, obj, list(create_patch["owner_system_ids"] or []))
+    elif create_patch.get("owner_system_id") is not None:
+        await _set_entity_owner_systems(db, ctx, obj, [create_patch["owner_system_id"]])
     obj.properties = _props(obj)
     await db.flush()
     await notify_workspace_data_changed(db, ctx.workspace.id, ctx.org_id)
-    return await _new_entity_detail(db, ctx, obj, body.data_domain_id)
+    detail = await _new_entity_detail(db, ctx, obj, body.data_domain_id)
+    if create_patch.get("owner_system_ids") is not None or create_patch.get("owner_system_id") is not None:
+        primary_id, primary_name, all_ids, all_names = await _owner_systems_payload(db, ctx, obj)
+        detail = detail.model_copy(
+            update={
+                "owner_system_id": primary_id,
+                "owner_system_name": primary_name,
+                "owner_system_ids": all_ids,
+                "owner_system_names": all_names,
+            }
+        )
+    return detail
 
 
 async def _new_entity_detail(
@@ -343,12 +412,7 @@ async def get_entity(
     )
     explicit_caps = await load_data_links(db, ctx.workspace.id, ctx.org_id, "data_entity", obj.id, ["uses"])
     explicit_procs = await load_data_links(db, ctx.workspace.id, ctx.org_id, "data_entity", obj.id, ["reads_writes"])
-    owner_uuid = await load_entity_owner_system_id(
-        db,
-        workspace_id=ctx.workspace.id,
-        org_id=ctx.org_id,
-        entity_id=obj.id,
-    )
+    owner_uuid, owner_name, owner_ids, owner_names = await _owner_systems_payload(db, ctx, obj)
 
     return DataObjectDetail(
         id=obj.id,
@@ -361,9 +425,9 @@ async def get_entity(
         data_domain_id=domain_uuid,
         data_domain_name=await get_domain_name(db, ctx.workspace.id, ctx.org_id, domain_uuid),
         owner_system_id=owner_uuid,
-        owner_system_name=await _get_application_name(
-            db, ctx.workspace.id, ctx.org_id, owner_uuid
-        ),
+        owner_system_name=owner_name,
+        owner_system_ids=owner_ids,
+        owner_system_names=owner_names,
         related_entities=related,
         links=links,
         inferred_capabilities=await infer_capabilities_for_entity(
@@ -409,16 +473,16 @@ async def update_entity(
         else:
             await _assign_entity_data_domain(db, ctx, obj, patch["data_domain_id"])
         props = _props(obj)
-    if "owner_system_id" in patch:
-        if patch["owner_system_id"] is None:
-            await clear_entity_owner_assignment(
-                db,
-                workspace_id=ctx.workspace.id,
-                org_id=ctx.org_id,
-                entity_id=obj.id,
-            )
-        else:
-            await _assign_entity_owner_system(db, ctx, obj, patch["owner_system_id"])
+    if patch.get("owner_system_ids") is not None:
+        # Full set replace: adds new Systems of Record and drops deselected ones.
+        await _set_entity_owner_systems(db, ctx, obj, list(patch["owner_system_ids"] or []))
+        props = _props(obj)
+    elif "owner_system_id" in patch:
+        # Legacy single-value callers replace the whole set with that one system (or clear it).
+        await _set_entity_owner_systems(
+            db, ctx, obj, [patch["owner_system_id"]] if patch["owner_system_id"] is not None else []
+        )
+        props = _props(obj)
     obj.properties = props
     await db.flush()
     await notify_workspace_data_changed(db, ctx.workspace.id, ctx.org_id)
@@ -442,6 +506,14 @@ async def add_entity_link(
 
     if body.link_kind == "managed_by" and body.entity_kind == "application":
         await _assign_entity_owner_system(db, ctx, obj, body.entity_id)
+        return
+
+    if body.link_kind == "system_of_record" and body.entity_kind == "application":
+        current = await load_entity_owner_system_ids(
+            db, workspace_id=ctx.workspace.id, org_id=ctx.org_id, entity_id=obj.id, entity=obj
+        )
+        await _set_entity_owner_systems(db, ctx, obj, [*current, body.entity_id])
+        await notify_workspace_data_changed(db, ctx.workspace.id, ctx.org_id)
         return
 
     await add_data_link(

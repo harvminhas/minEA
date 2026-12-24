@@ -78,7 +78,7 @@ export function SystemDiagramPreview({
           />
         </div>
       ) : (
-        <div className="h-[160px] bg-gray-50 flex items-center justify-center px-4">
+        <div className="h-[240px] bg-gray-50 flex items-center justify-center px-4">
           <p className="text-xs text-gray-400 text-center">{emptyHint}</p>
         </div>
       )}

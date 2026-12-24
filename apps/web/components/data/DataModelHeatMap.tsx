@@ -24,16 +24,17 @@ import {
   type PickerAnchor,
 } from "@/components/data/SystemOfRecordPicker";
 import {
-  applySorToCache,
+  applySorSetToCache,
   dataModelRelationshipsKey,
   dataObjectListKey,
   insertEntitiesIntoList,
   isOptimisticId,
-  reconcileSorFromDetail,
+  reconcileSorSetFromDetail,
   removeEntitiesFromList,
   restoreSorSnapshot,
   snapshotSor,
 } from "@/lib/data-model-cache";
+import { entitySorApps, type SorApp } from "@/lib/entity-sor";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { DomainDetailPanel } from "@/components/data/DomainDetailPanel";
 import { EntityDetailPanel } from "@/components/data/EntityDetailPanel";
@@ -54,7 +55,7 @@ import { cn } from "@/lib/utils";
 import type { MinEAObject, ObjectListResponse, Relationship } from "@minea/types";
 
 export type DataModelLens = "quality" | "sensitivity" | "governance" | "sor";
-export type DataModelFilter = "all" | "sensitive" | "at_risk" | "no_sor";
+export type DataModelFilter = "all" | "sensitive" | "at_risk" | "no_sor" | "multi_sor";
 export type DataModelViewMode = "heatmap" | "table";
 
 const UNASSIGNED_KEY = "__unassigned__";
@@ -67,6 +68,8 @@ interface EnrichedEntity {
   isSensitive: boolean;
   sorAppId: string | null;
   sorAppName: string | null;
+  /** All Systems of Record, primary first. */
+  sorApps: SorApp[];
   quality: DqOverallRating | null;
   gapCount: number;
 }
@@ -156,16 +159,22 @@ function entityCardSurface(entity: EnrichedEntity, lens: DataModelLens): {
     };
   }
 
-  // System of Record lens
-  if (entity.sorAppName) {
+  // System of Record lens (rationalization): 1 = clean, 2+ = fragmented, 0 = gap.
+  if (entity.sorApps.length >= 2) {
+    return {
+      card: "bg-[#fffbeb] border-[#fcd34d] hover:border-[#fbbf24]",
+      title: "text-[#92400e]",
+    };
+  }
+  if (entity.sorApps.length === 1) {
     return {
       card: "bg-[#ecfdf5] border-[#a7f3d0] hover:border-[#6ee7b7]",
       title: "text-[#065f46]",
     };
   }
   return {
-    card: "bg-[#fffbeb] border-[#fde68a] hover:border-[#fcd34d]",
-    title: "text-[#92400e]",
+    card: "bg-[#fff1f2] border-[#fecdd3] hover:border-[#fda4af]",
+    title: "text-[#9f1239]",
   };
 }
 
@@ -190,7 +199,9 @@ export function DataModelHeatMap({
         ? "at_risk"
         : urlFilter === "no_sor"
           ? "no_sor"
-          : initialFilter;
+          : urlFilter === "multi_sor"
+            ? "multi_sor"
+            : initialFilter;
 
   const [lens, setLens] = useState<DataModelLens>("quality");
   const [filter, setFilter] = useState<DataModelFilter>(resolvedInitialFilter);
@@ -210,6 +221,7 @@ export function DataModelHeatMap({
     entityId: string;
     entityName: string;
     currentAppId: string | null;
+    currentAppIds?: string[];
     anchor: PickerAnchor;
   } | null>(null);
   const [sorError, setSorError] = useState<string | null>(null);
@@ -287,21 +299,11 @@ export function DataModelHeatMap({
     const rels: Relationship[] = relsData ?? [];
 
     const relDomainByEntity = new Map<string, string>();
-    const relSorByEntity = new Map<string, string>();
 
     for (const rel of rels) {
       if (rel.type === "belongs_to" && rel.from_type === "data_object" && rel.to_type === "data_domain") {
         if (domainById.has(rel.to_object_id)) {
           relDomainByEntity.set(rel.from_object_id, rel.to_object_id);
-        }
-      } else if (rel.from_type === "application" && rel.to_type === "data_object") {
-        const rType = String(rel.type);
-        if (rType === "owns" || rType === "system_of_record" || rType === "managed_by" || rType === "creates") {
-          if (appById.has(rel.from_object_id)) {
-            if (!relSorByEntity.has(rel.to_object_id) || rType === "owns" || rType === "system_of_record") {
-              relSorByEntity.set(rel.to_object_id, rel.from_object_id);
-            }
-          }
         }
       }
     }
@@ -316,12 +318,9 @@ export function DataModelHeatMap({
           null;
         const domainName = domainId ? domainById.get(domainId)?.name ?? "Unassigned" : "Unassigned";
 
-        const rawSorId = typeof props.owner_system_id === "string" ? props.owner_system_id : "";
-        const sorAppId =
-          (rawSorId && appById.has(rawSorId) ? rawSorId : null) ??
-          relSorByEntity.get(obj.id) ??
-          null;
-        const sorAppName = sorAppId ? appById.get(sorAppId)?.name ?? null : null;
+        const sorApps = entitySorApps(obj, appById, rels);
+        const sorAppId = sorApps[0]?.id ?? null;
+        const sorAppName = sorApps[0] ? sorApps.map((a) => a.name).join(", ") : null;
 
         const dq = readDataQualityAssessment(props);
         const quality = effectiveDataQuality(dq);
@@ -335,6 +334,7 @@ export function DataModelHeatMap({
           isSensitive: isSensitiveEntity(props),
           sorAppId,
           sorAppName,
+          sorApps,
           quality,
           gapCount: dq.dq_gaps.length,
         };
@@ -347,7 +347,8 @@ export function DataModelHeatMap({
     const totalEntities = enrichedEntities.length;
     const sensitiveCount = enrichedEntities.filter((e) => e.isSensitive).length;
     const atRiskCount = enrichedEntities.filter((e) => e.quality === "at_risk").length;
-    const noSorCount = enrichedEntities.filter((e) => !e.sorAppName).length;
+    const noSorCount = enrichedEntities.filter((e) => e.sorApps.length === 0).length;
+    const multiSorCount = enrichedEntities.filter((e) => e.sorApps.length >= 2).length;
     const unassignedCount = enrichedEntities.filter((e) => !e.domainId).length;
     const rollup = domainQualityRollup(enrichedEntities.map((e) => e.obj));
     return {
@@ -356,6 +357,7 @@ export function DataModelHeatMap({
       sensitiveCount,
       atRiskCount,
       noSorCount,
+      multiSorCount,
       unassignedCount,
       strongPct: rollup.strongPct,
     };
@@ -364,7 +366,8 @@ export function DataModelHeatMap({
   const filteredEntities = useMemo(() => {
     if (filter === "sensitive") return enrichedEntities.filter((e) => e.isSensitive);
     if (filter === "at_risk") return enrichedEntities.filter((e) => e.quality === "at_risk");
-    if (filter === "no_sor") return enrichedEntities.filter((e) => !e.sorAppName);
+    if (filter === "no_sor") return enrichedEntities.filter((e) => e.sorApps.length === 0);
+    if (filter === "multi_sor") return enrichedEntities.filter((e) => e.sorApps.length >= 2);
     return enrichedEntities;
   }, [enrichedEntities, filter]);
 
@@ -402,42 +405,83 @@ export function DataModelHeatMap({
       entityId: entity.obj.id,
       entityName: entity.obj.name,
       currentAppId: entity.sorAppId,
+      currentAppIds: entity.sorApps.map((a) => a.id),
       anchor: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
     });
   };
 
   const handleSorChange = (entityId: string, app: MinEAObject | null) => {
-    setSorPicker(null);
+    handleSorSetChange(entityId, app ? [{ id: app.id, name: app.name }] : []);
+  };
+
+  /** Save the full set of Systems of Record for a business object (optimistic, with rollback). */
+  const handleSorSetChange = (
+    entityId: string,
+    apps: SorApp[],
+    opts: { closePicker?: boolean } = { closePicker: true }
+  ) => {
+    if (opts.closePicker !== false) setSorPicker(null);
     setSorError(null);
     const relKey = dataModelRelationshipsKey(orgSlug, workspaceSlug);
     const listKey = dataObjectListKey(orgSlug, workspaceSlug);
     const snap = snapshotSor(queryClient, relKey, listKey, entityId);
-    // Update chip, System of Record lens tint and KPI counts immediately.
-    applySorToCache(queryClient, relKey, listKey, entityId, app ? { id: app.id, name: app.name } : null);
+    // Update chips, System of Record lens tint and KPI counts immediately.
+    applySorSetToCache(queryClient, relKey, listKey, entityId, apps);
+    setSorPicker((prev) =>
+      prev && prev.entityId === entityId
+        ? { ...prev, currentAppId: apps[0]?.id ?? null, currentAppIds: apps.map((a) => a.id) }
+        : prev
+    );
 
     void (async () => {
       try {
         const token = await getToken();
-        // Same path the entity detail panel uses: replaces any previous owner link
-        // (owns relationship + managed_by link) or clears it when null.
+        // Full-set replace: adds newly picked Systems of Record and removes deselected ones.
         const saved = await dataApi.updateEntity(
           orgSlug,
           workspaceSlug,
           entityId,
-          { owner_system_id: app ? app.id : null },
+          { owner_system_ids: apps.map((a) => a.id) },
           token!
         );
-        reconcileSorFromDetail(queryClient, listKey, saved);
+        reconcileSorSetFromDetail(queryClient, listKey, saved);
       } catch (err) {
         restoreSorSnapshot(queryClient, relKey, listKey, entityId, snap);
         const reason = err instanceof Error ? err.message : "Please try again";
-        const message = app
-          ? `Couldn't set System of Record to ${app.name}: ${reason}`
-          : `Couldn't clear System of Record: ${reason}`;
+        const message =
+          apps.length > 0
+            ? "Couldn't set System of Record to " + apps.map((a) => a.name).join(", ") + ": " + reason
+            : "Couldn't clear System of Record: " + reason;
         setSorError(message);
         toast({ title: "System of Record not saved", description: message, variant: "destructive" });
       }
     })();
+  };
+
+  const sorAppsFor = (entityId: string): SorApp[] =>
+    enrichedEntities.find((e) => e.obj.id === entityId)?.sorApps ?? [];
+
+  const rememberApp = (app: MinEAObject) => {
+    // An app found only via the picker's server search may not be in the loaded
+    // applications cache; add it so the System of Record chip can resolve its name.
+    queryClient.setQueryData<ObjectListResponse>(
+      ["objects", orgSlug, workspaceSlug, "application"],
+      (old) =>
+        old && !old.items.some((a) => a.id === app.id)
+          ? { ...old, items: [...old.items, app], total: old.total + 1 }
+          : old
+    );
+  };
+
+  const toggleSor = (entityId: string, app: MinEAObject, nextSelected: boolean) => {
+    rememberApp(app);
+    const current = sorAppsFor(entityId);
+    const next = nextSelected
+      ? current.some((a) => a.id === app.id)
+        ? current
+        : [...current, { id: app.id, name: app.name }]
+      : current.filter((a) => a.id !== app.id);
+    handleSorSetChange(entityId, next, { closePicker: false });
   };
 
   const handleDeleteDomain = async () => {
@@ -581,7 +625,7 @@ export function DataModelHeatMap({
           )}
 
           <div>
-            {entity.sorAppName ? (
+            {entity.sorApps.length > 0 ? (
               canEdit ? (
                 <button
                   type="button"
@@ -589,17 +633,37 @@ export function DataModelHeatMap({
                     e.stopPropagation();
                     openSorPicker(entity, e.currentTarget);
                   }}
-                  title="Change System of Record"
-                  data-testid={`entity-sor-chip-${entity.obj.id}`}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-black/5 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-gray-700 hover:border-indigo-200 hover:bg-white"
+                  title={
+                    entity.sorApps.length > 1
+                      ? "Systems of Record: " + entity.sorApps.map((a) => a.name).join(", ")
+                      : "Change System of Record"
+                  }
+                  data-testid={"entity-sor-chip-" + entity.obj.id}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-black/5 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-gray-700 hover:border-indigo-200 hover:bg-white"
                 >
-                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
-                  {entity.sorAppName}
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" />
+                  <span className="truncate">{entity.sorApps[0].name}</span>
+                  {entity.sorApps.length > 1 && (
+                    <span
+                      data-testid={"entity-sor-more-" + entity.obj.id}
+                      className="shrink-0 rounded bg-amber-100 px-1 text-[10px] font-semibold leading-4 text-amber-800"
+                    >
+                      +{entity.sorApps.length - 1}
+                    </span>
+                  )}
                 </button>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-black/5 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-gray-700">
-                  <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
-                  {entity.sorAppName}
+                <span
+                  title={"Systems of Record: " + entity.sorApps.map((a) => a.name).join(", ")}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-black/5 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-gray-700"
+                >
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" />
+                  <span className="truncate">{entity.sorApps[0].name}</span>
+                  {entity.sorApps.length > 1 && (
+                    <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] font-semibold leading-4 text-amber-800">
+                      +{entity.sorApps.length - 1}
+                    </span>
+                  )}
                 </span>
               )
             ) : canEdit ? (
@@ -609,7 +673,7 @@ export function DataModelHeatMap({
                   e.stopPropagation();
                   openSorPicker(entity, e.currentTarget);
                 }}
-                data-testid={`entity-add-sor-${entity.obj.id}`}
+                data-testid={"entity-add-sor-" + entity.obj.id}
                 className="inline-flex items-center gap-1 rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100/70"
               >
                 + System of Record
@@ -624,7 +688,17 @@ export function DataModelHeatMap({
 
         <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/[0.04]">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-            Quality
+            {lens === "sor" && entity.sorApps.length >= 2 ? (
+              <span
+                data-testid={"entity-multi-sor-" + entity.obj.id}
+                className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-amber-800"
+                title="Mastered in several systems: consolidation candidate"
+              >
+                {entity.sorApps.length} SoRs · Multiple SoRs
+              </span>
+            ) : (
+              "Quality"
+            )}
           </span>
           <button
             type="button"
@@ -804,6 +878,7 @@ export function DataModelHeatMap({
                 { id: "sensitive", label: `Sensitive only (${kpi.sensitiveCount})` },
                 { id: "at_risk", label: `At risk (${kpi.atRiskCount})` },
                 { id: "no_sor", label: `No System of Record (${kpi.noSorCount})` },
+                { id: "multi_sor", label: `Multiple SoRs (${kpi.multiSorCount})` },
               ] as const
             ).map((chip) => (
               <button
@@ -823,6 +898,22 @@ export function DataModelHeatMap({
             ))}
           </div>
 
+          {lens === "sor" && (
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-500" data-testid="legend-sor">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs border border-emerald-300 bg-emerald-50" />
+                Single SoR
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs border border-amber-300 bg-amber-50" />
+                Multiple SoRs
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs border border-rose-300 bg-rose-50" />
+                No SoR
+              </span>
+            </div>
+          )}
           {lens === "quality" && (
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-500">
               <span className="inline-flex items-center gap-1.5">
@@ -953,10 +1044,43 @@ export function DataModelHeatMap({
                                 : "rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 py-0.5 text-xs font-medium text-amber-800 hover:bg-amber-100/70"
                             }
                           >
-                            {entity.sorAppName ?? "+ System of Record"}
+                            {entity.sorApps.length > 0 ? (
+                              <span className="flex flex-wrap items-center gap-1">
+                                {entity.sorApps.map((a) => (
+                                  <span
+                                    key={a.id}
+                                    className="inline-flex items-center gap-1 rounded-md border border-indigo-100 bg-indigo-50/70 px-1.5 py-0.5 text-xs font-medium text-indigo-800"
+                                  >
+                                    {a.name}
+                                    <span
+                                      role="button"
+                                      tabIndex={0}
+                                      aria-label={"Remove " + a.name + " as System of Record"}
+                                      data-testid={"table-sor-remove-" + entity.obj.id + "-" + a.id}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleSorSetChange(
+                                          entity.obj.id,
+                                          entity.sorApps.filter((x) => x.id !== a.id),
+                                          { closePicker: false }
+                                        );
+                                      }}
+                                      className="rounded text-indigo-400 hover:text-rose-600"
+                                    >
+                                      ×
+                                    </span>
+                                  </span>
+                                ))}
+                                <span className="text-xs font-medium text-[#5b4ce6]">+ Add</span>
+                              </span>
+                            ) : (
+                              "+ System of Record"
+                            )}
                           </button>
+                        ) : entity.sorApps.length > 0 ? (
+                          entity.sorApps.map((a) => a.name).join(", ")
                         ) : (
-                          entity.sorAppName ?? <span className="text-amber-700 text-xs">Not set</span>
+                          <span className="text-amber-700 text-xs">Not set</span>
                         )}
                       </td>
                       <td className="px-4 py-3">
@@ -1245,23 +1369,11 @@ export function DataModelHeatMap({
           applications={appsData?.items ?? []}
           currentAppId={sorPicker.currentAppId}
           anchor={sorPicker.anchor}
-          onPick={(app) => {
-            // An app found only via the picker's server search may not be in the loaded
-            // applications cache; add it so the System of Record chip can resolve its name.
-            queryClient.setQueryData<ObjectListResponse>(
-              ["objects", orgSlug, workspaceSlug, "application"],
-              (old) =>
-                old && !old.items.some((a) => a.id === app.id)
-                  ? { ...old, items: [...old.items, app], total: old.total + 1 }
-                  : old
-            );
-            if (app.id === sorPicker.currentAppId) {
-              setSorPicker(null);
-              return;
-            }
-            handleSorChange(sorPicker.entityId, app);
-          }}
-          onClear={() => handleSorChange(sorPicker.entityId, null)}
+          multiple
+          selectedIds={sorPicker.currentAppIds ?? (sorPicker.currentAppId ? [sorPicker.currentAppId] : [])}
+          onToggle={(app, next) => toggleSor(sorPicker.entityId, app, next)}
+          onPick={(app) => toggleSor(sorPicker.entityId, app, true)}
+          onClear={() => handleSorSetChange(sorPicker.entityId, [])}
           onClose={() => setSorPicker(null)}
         />
       )}

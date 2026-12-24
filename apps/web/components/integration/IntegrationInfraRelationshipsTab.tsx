@@ -62,7 +62,7 @@ export function IntegrationInfraRelationshipsTab({
       relationships={relationships}
       relatedNameOverrides={nameById}
       diagramPreview={
-        <div className="rounded-lg overflow-hidden border border-transparent">
+        <div className="relative rounded-lg overflow-hidden border border-transparent">
           <DiagramSavingBar active={diagramRefreshing} label="Updating diagram…" />
           <IntegrationInfraDiagramPreview
             infra={infra}

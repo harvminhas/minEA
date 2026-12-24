@@ -10,7 +10,8 @@ from app.models.views_graph import Process
 from app.schemas.data_layer import DataLinkRead
 
 
-SINGLE_LINK_KINDS = {"governed_by", "managed_by", "system_of_record", "hosts"}
+# "system_of_record" is intentionally not single: a business object may be mastered in several systems.
+SINGLE_LINK_KINDS = {"governed_by", "managed_by", "hosts"}
 
 
 async def _load_objects(
@@ -310,9 +311,19 @@ async def flow_endpoint_catalog(
     )
     managed_by = list(links_result.scalars().all())
     entity_to_system = {link.subject_id: link.entity_id for link in managed_by}
+    # Count every System of Record of each business object (multi-SoR aware), not just one.
+    from app.services.data_domain_rollup import load_entities_owner_system_ids
+
+    entity_to_systems = await load_entities_owner_system_ids(
+        db, workspace_id=workspace_id, org_id=org_id, entities=entities
+    )
+    for ent in entities:
+        if not entity_to_systems.get(ent.id) and ent.id in entity_to_system:
+            entity_to_systems[ent.id] = [entity_to_system[ent.id]]
     system_entity_counts: dict[UUID, int] = {}
-    for system_id in entity_to_system.values():
-        system_entity_counts[system_id] = system_entity_counts.get(system_id, 0) + 1
+    for system_ids in entity_to_systems.values():
+        for system_id in system_ids:
+            system_entity_counts[system_id] = system_entity_counts.get(system_id, 0) + 1
 
     systems_out = []
     for app in apps:
@@ -334,7 +345,8 @@ async def flow_endpoint_catalog(
     entities_out = []
     for ent in entities:
         props = ent.properties or {}
-        system_id = entity_to_system.get(ent.id)
+        sor_ids = entity_to_systems.get(ent.id) or []
+        system_id = sor_ids[0] if sor_ids else entity_to_system.get(ent.id)
         system = app_map.get(system_id) if system_id else None
         classification = props.get("classification")
         sensitivity = props.get("sensitivity")

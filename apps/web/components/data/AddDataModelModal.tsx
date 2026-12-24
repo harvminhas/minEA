@@ -13,13 +13,14 @@ import { useTenancy } from "@/lib/tenancy";
 import { dataApi, objectsApi } from "@/lib/api-client";
 import {
   addEntitiesToDomainRollup,
-  applySorToCache,
+  applySorSetToCache,
   dataModelRelationshipsKey,
   dataObjectListKey,
   entityDetailToObject,
   insertEntitiesIntoList,
 } from "@/lib/data-model-cache";
 import { parseBusinessObjectPaste, parseDomainPaste } from "@/lib/data-model-paste";
+import type { SorApp } from "@/lib/entity-sor";
 import { cn } from "@/lib/utils";
 
 export type AddDataModelStep = "domains" | "objects";
@@ -40,7 +41,8 @@ interface ObjectCard {
   /** "" = Unassigned, a domain id, or "new:<name>" for a domain named in the paste that doesn't exist yet. */
   domain: string;
   sensitivity: string;
-  sor: { id: string; name: string } | null;
+  /** Systems of Record (a business object can be mastered in several systems). */
+  sors: SorApp[];
   description: string;
   showDescription: boolean;
   duplicate: boolean;
@@ -100,7 +102,7 @@ export function AddDataModelModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [extraApps, setExtraApps] = useState<MinEAObject[]>([]);
-  const [sorPicker, setSorPicker] = useState<{ target: string; name: string; currentAppId: string | null; anchor: PickerAnchor } | null>(null);
+  const [sorPicker, setSorPicker] = useState<{ target: string; name: string; currentAppId: string | null; currentAppIds?: string[]; anchor: PickerAnchor } | null>(null);
   const [allDomain, setAllDomain] = useState<string>("__pick__");
   /** Domain pre-selected on new cards (from the opener, or the single domain just created in step 1). */
   const [preferredDomainId, setPreferredDomainId] = useState<string | null>(initialDomainId);
@@ -262,7 +264,7 @@ export function AddDataModelModal({
           // Domain-scoped mode: a Domain column in the paste is ignored; everything goes under the locked domain.
           domain: scoped ? lockedDomainId! : resolveDomainValue(p.domainName),
           sensitivity: "",
-          sor: null,
+          sors: [],
           description: p.description ?? "",
           showDescription: Boolean(p.description),
           duplicate: p.duplicateExisting,
@@ -364,8 +366,14 @@ export function AddDataModelModal({
             },
             token!
           );
-          if (c.sor) {
-            await dataApi.updateEntity(orgSlug, workspaceSlug, created.id, { owner_system_id: c.sor.id }, token!);
+          if (c.sors.length > 0) {
+            await dataApi.updateEntity(
+              orgSlug,
+              workspaceSlug,
+              created.id,
+              { owner_system_ids: c.sors.map((a) => a.id) },
+              token!
+            );
           }
           return { card: c, created, domainId };
         })
@@ -377,7 +385,7 @@ export function AddDataModelModal({
         ok.map(({ created, domainId }) => entityDetailToObject(created, domainId))
       );
       for (const { card, created } of ok) {
-        if (card.sor) applySorToCache(queryClient, relKey, listKey, created.id, card.sor);
+        if (card.sors.length > 0) applySorSetToCache(queryClient, relKey, listKey, created.id, card.sors);
       }
       // Keep each domain detail drawer's "Business objects in this domain" list in sync without refetching.
       const byDomain = new Map<string, { id: string; name: string }[]>();
@@ -405,18 +413,50 @@ export function AddDataModelModal({
     }
   };
 
-  const onSorPick = (app: MinEAObject | null) => {
+  const cardSors = (target: string): SorApp[] =>
+    target === "__all__" ? [] : objectCards.find((c) => c.key === target)?.sors ?? [];
+
+  const setCardSors = (target: string, sors: SorApp[]) => {
+    if (target === "__all__") {
+      setObjectCards((prev) => prev.map((c) => ({ ...c, sors })));
+    } else {
+      updateCard(target, { sors });
+    }
+  };
+
+  const onSorToggle = (app: MinEAObject, next: boolean) => {
     if (!sorPicker) return;
     const target = sorPicker.target;
-    setExtraApps((prev) => (app && !prev.some((a) => a.id === app.id) ? [...prev, app] : prev));
-    const sor = app ? { id: app.id, name: app.name } : null;
+    setExtraApps((prev) => (prev.some((a) => a.id === app.id) ? prev : [...prev, app]));
     if (target === "__all__") {
-      setObjectCards((prev) => prev.map((c) => ({ ...c, sor })));
-    } else {
-      updateCard(target, { sor });
+      // "Set for all": toggle within the union shown in the picker.
+      const union = sorPicker.currentAppIds ?? [];
+      const ids = next ? [...union.filter((id) => id !== app.id), app.id] : union.filter((id) => id !== app.id);
+      const nameOf = (id: string) =>
+        [...applications, ...extraApps, app].find((a) => a.id === id)?.name ?? "Selected application";
+      const sors = ids.map((id) => ({ id, name: nameOf(id) }));
+      setObjectCards((prev) => prev.map((c) => ({ ...c, sors })));
+      setSorPicker((prev) => (prev ? { ...prev, currentAppIds: ids } : prev));
+      return;
     }
-    setSorPicker(null);
+    const current = cardSors(target);
+    const sors = next
+      ? current.some((a) => a.id === app.id)
+        ? current
+        : [...current, { id: app.id, name: app.name }]
+      : current.filter((a) => a.id !== app.id);
+    setCardSors(target, sors);
+    setSorPicker((prev) => (prev ? { ...prev, currentAppIds: sors.map((a) => a.id) } : prev));
   };
+
+  const onSorClear = () => {
+    if (!sorPicker) return;
+    setCardSors(sorPicker.target, []);
+    setSorPicker((prev) => (prev ? { ...prev, currentAppIds: [] } : prev));
+  };
+
+  const openSor = (target: string, name: string, ids: string[], el: HTMLElement) =>
+    setSorPicker({ target, name, currentAppId: ids[0] ?? null, currentAppIds: ids, anchor: anchorOf(el) });
 
   const domainSelect = (value: string, onChange: (v: string) => void, testId: string, placeholder?: string) => (
     <select
@@ -444,29 +484,59 @@ export function AddDataModelModal({
       ))}
     </select>
   );
-
-  const sorChip = (sor: { id: string; name: string } | null, target: string, name: string, testId: string) =>
-    sor ? (
-      <button
-        type="button"
-        onClick={(e) => setSorPicker({ target, name, currentAppId: sor.id, anchor: anchorOf(e.currentTarget) })}
-        data-testid={testId}
-        title="Change System of Record"
-        className="inline-flex h-7 items-center gap-1.5 rounded-md border border-stone-200 bg-white px-2 text-[12px] font-medium text-gray-700 hover:border-indigo-200"
-      >
-        <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
-        <span className="max-w-[150px] truncate">{sor.name}</span>
-      </button>
-    ) : (
-      <button
-        type="button"
-        onClick={(e) => setSorPicker({ target, name, currentAppId: null, anchor: anchorOf(e.currentTarget) })}
-        data-testid={testId}
-        className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 text-[12px] font-medium text-amber-800 hover:bg-amber-100/70"
-      >
-        + System of Record
-      </button>
-    );
+  const sorChip = (sors: SorApp[], target: string, name: string, testId: string) => (
+    <div className="flex flex-wrap items-center justify-end gap-1" data-testid={testId + "-chips"}>
+      {sors.map((a) => (
+        <span
+          key={a.id}
+          data-testid={testId + "-chip-" + a.id}
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-stone-200 bg-white px-2 text-[12px] font-medium text-gray-700"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+          <button
+            type="button"
+            onClick={(e) => openSor(target, name, sors.map((x) => x.id), e.currentTarget)}
+            title="Change Systems of Record"
+            className="max-w-[150px] truncate hover:text-[#5b4ce6]"
+          >
+            {a.name}
+          </button>
+          <button
+            type="button"
+            aria-label={"Remove " + a.name}
+            data-testid={testId + "-remove-" + a.id}
+            onClick={() =>
+              target === "__all__"
+                ? setObjectCards((prev) => prev.map((c) => ({ ...c, sors: c.sors.filter((x) => x.id !== a.id) })))
+                : updateCard(target, { sors: sors.filter((x) => x.id !== a.id) })
+            }
+            className="rounded text-gray-400 hover:text-rose-600"
+          >
+            <X size={11} />
+          </button>
+        </span>
+      ))}
+      {sors.length > 0 ? (
+        <button
+          type="button"
+          onClick={(e) => openSor(target, name, sors.map((x) => x.id), e.currentTarget)}
+          data-testid={testId}
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-indigo-300 px-2 text-[12px] font-medium text-[#5b4ce6] hover:bg-indigo-50"
+        >
+          + Add
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={(e) => openSor(target, name, [], e.currentTarget)}
+          data-testid={testId}
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 text-[12px] font-medium text-amber-800 hover:bg-amber-100/70"
+        >
+          + System of Record
+        </button>
+      )}
+    </div>
+  );
 
   const enterStages = (e: KeyboardEvent<HTMLInputElement>, value: string, stage: (t: string) => void) => {
     if (e.key === "Enter") {
@@ -732,7 +802,7 @@ export function AddDataModelModal({
                   "add-dm-set-all-domain",
                   "Data domain…"
                 )}
-                {sorChip(null, "__all__", "all business objects", "add-dm-set-all-sor")}
+                {sorChip([], "__all__", "all business objects", "add-dm-set-all-sor")}
               </div>
             )}
 
@@ -784,7 +854,7 @@ export function AddDataModelModal({
                           <div data-testid={`add-dm-object-sensitivity-${card.key}`}>
                             <SensitivityTagPicker value={card.sensitivity} onChange={(next) => updateCard(card.key, { sensitivity: next })} />
                           </div>
-                          <div className="ml-auto">{sorChip(card.sor, card.key, card.name || "business object", `add-dm-object-sor-${card.key}`)}</div>
+                          <div className="ml-auto">{sorChip(card.sors, card.key, card.name || "business object", `add-dm-object-sor-${card.key}`)}</div>
                         </div>
                         <div className="mt-2 px-1">
                           {card.showDescription ? (
@@ -830,8 +900,11 @@ export function AddDataModelModal({
           currentAppId={sorPicker.currentAppId}
           anchor={sorPicker.anchor}
           zIndexClass="z-[130]"
-          onPick={(app) => onSorPick(app)}
-          onClear={() => onSorPick(null)}
+          multiple
+          selectedIds={sorPicker.currentAppIds ?? []}
+          onToggle={onSorToggle}
+          onPick={(app) => onSorToggle(app, true)}
+          onClear={onSorClear}
           onClose={() => setSorPicker(null)}
         />
       )}

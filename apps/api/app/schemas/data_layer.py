@@ -35,6 +35,8 @@ class DataObjectUpdate(BaseModel):
     sensitivity: str | None = None
     data_domain_id: UUID | None = None
     owner_system_id: UUID | None = None
+    # Multiple Systems of Record (takes precedence over owner_system_id when sent).
+    owner_system_ids: list[UUID] | None = None
 
 
 class DataStoreUpdate(BaseModel):
@@ -68,6 +70,8 @@ class DataObjectDetail(BaseModel):
     data_domain_name: str | None = None
     owner_system_id: UUID | None = None
     owner_system_name: str | None = None
+    owner_system_ids: list[UUID] = Field(default_factory=list)
+    owner_system_names: list[str] = Field(default_factory=list)
     related_entities: list[DataLinkRead] = Field(default_factory=list)
     links: list[DataLinkRead] = Field(default_factory=list)
     inferred_capabilities: list[DataLinkRead] = Field(default_factory=list)
@@ -117,6 +121,9 @@ class DataObjectCreate(BaseModel):
     classification: str | None = "core"
     sensitivity: str | None = None
     data_domain_id: UUID | None = None
+    owner_system_id: UUID | None = None
+    # Multiple Systems of Record (takes precedence over owner_system_id when sent).
+    owner_system_ids: list[UUID] | None = None
 
 
 class DataStoreCreate(BaseModel):

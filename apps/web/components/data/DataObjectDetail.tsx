@@ -28,6 +28,8 @@ import {
 } from "@/components/ui/DetailPanel";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { dataObjectListKey, removeEntitiesFromList } from "@/lib/data-model-cache";
+import { SystemOfRecordPicker, type PickerAnchor } from "@/components/data/SystemOfRecordPicker";
+import { detailSorIds, entitySorApps, type SorApp } from "@/lib/entity-sor";
 import { toast } from "@/hooks/use-toast";
 
 import { excludeTechDebtRelationships } from "@/lib/relationship-display";
@@ -80,7 +82,6 @@ export function buildCachedEntityDetail(
   const appById = new Map(apps.map((a) => [a.id, a]));
 
   let relDomainId: string | null = null;
-  let relSorId: string | null = null;
   for (const rel of rels) {
     if (
       rel.type === "belongs_to" &&
@@ -90,20 +91,13 @@ export function buildCachedEntityDetail(
       domainById.has(rel.to_object_id)
     ) {
       relDomainId = rel.to_object_id;
-    } else if (rel.from_type === "application" && rel.to_type === "data_object" && rel.to_object_id === obj.id) {
-      const rType = String(rel.type);
-      if (rType === "owns" || rType === "system_of_record" || rType === "managed_by" || rType === "creates") {
-        if (appById.has(rel.from_object_id) && (!relSorId || rType === "owns" || rType === "system_of_record")) {
-          relSorId = rel.from_object_id;
-        }
-      }
     }
   }
 
   const rawDomainId = typeof props.data_domain_id === "string" ? props.data_domain_id : "";
   const domainId = (rawDomainId && domainById.has(rawDomainId) ? rawDomainId : null) ?? relDomainId;
-  const rawSorId = typeof props.owner_system_id === "string" ? props.owner_system_id : "";
-  const sorId = (rawSorId && appById.has(rawSorId) ? rawSorId : null) ?? relSorId ?? (rawSorId || null);
+  const cachedSorApps = entitySorApps(obj, appById, rels);
+  const sorId = cachedSorApps[0]?.id ?? null;
 
   return {
     id: obj.id,
@@ -122,6 +116,8 @@ export function buildCachedEntityDetail(
     data_domain_name: domainId ? domainById.get(domainId)?.name ?? null : null,
     owner_system_id: sorId,
     owner_system_name: sorId ? appById.get(sorId)?.name ?? null : null,
+    owner_system_ids: cachedSorApps.map((a) => a.id),
+    owner_system_names: cachedSorApps.map((a) => a.name),
     related_entities: [],
     links: [],
     inferred_capabilities: [],
@@ -176,7 +172,9 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
   const [sensitivity, setSensitivity] = useState("");
   const [description, setDescription] = useState("");
   const [domainId, setDomainId] = useState("");
-  const [ownerSystemId, setOwnerSystemId] = useState("");
+  const [ownerSystems, setOwnerSystems] = useState<SorApp[]>([]);
+  const [sorPickerAnchor, setSorPickerAnchor] = useState<PickerAnchor | null>(null);
+  const [extraSorApps, setExtraSorApps] = useState<MinEAObject[]>([]);
   const [assignTarget, setAssignTarget] = useState<AssignTarget | null>(null);
   const [showAddRelated, setShowAddRelated] = useState(false);
   const [showRelForm, setShowRelForm] = useState(false);
@@ -320,7 +318,7 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
         sensitivity,
         description: description || null,
         data_domain_id: domainId || null,
-        owner_system_id: ownerSystemId || null,
+        owner_system_ids: ownerSystems.map((a) => a.id),
       }, token!);
     },
     onMutate: () => {
@@ -374,7 +372,18 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
     setSensitivity(serializeEntitySensitivityTags(parseEntitySensitivityTags({ sensitivity: entity.sensitivity })));
     setDescription(entity.description ?? "");
     setDomainId(normalizeDomainFormValue(entity.data_domain_id, entity.data_domain_name));
-    setOwnerSystemId(entity.owner_system_id ?? "");
+    const ids = detailSorIds(entity);
+    const names = entity.owner_system_names ?? [];
+    setOwnerSystems(
+      ids.map((id, i) => ({
+        id,
+        name:
+          (Array.isArray(entity.owner_system_ids) ? names[i] : entity.owner_system_name) ||
+          applicationOptions.find((o) => o.value === id)?.label ||
+          "Selected application",
+      }))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entity]);
 
   const dqMutation = useMutation({
@@ -584,22 +593,92 @@ export function DataObjectDetail({ entityId, initialTab = "details", onClose, on
             </DetailSection>
 
             <DetailSection
-              title="Owned by"
-              hint="Only one system can own this business object. Many business objects may share the same owner."
+              title="System of Record"
+              hint="A business object can be mastered in more than one system. Several Systems of Record flag a consolidation candidate."
             >
               {applicationsLoading ? (
                 <p className="text-sm text-gray-400">Loading systems…</p>
               ) : (
-                <DataSelect
-                  value={ownerSystemId}
-                  onChange={(v) => {
-                    markFormEdited();
-                    setOwnerSystemId(v);
-                  }}
-                  options={[
-                    { value: "", label: "None" },
-                    ...applicationOptions,
+                <div className="flex flex-wrap items-center gap-1.5" data-testid="detail-sor-chips">
+                  {ownerSystems.map((a) => (
+                    <span
+                      key={a.id}
+                      data-testid={"detail-sor-chip-" + a.id}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-indigo-100 bg-indigo-50/70 px-2 py-1 text-xs font-medium text-indigo-800"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                      {a.name}
+                      {canEdit && (
+                        <button
+                          type="button"
+                          aria-label={"Remove " + a.name + " as System of Record"}
+                          data-testid={"detail-sor-remove-" + a.id}
+                          onClick={() => {
+                            markFormEdited();
+                            setOwnerSystems((prev) => prev.filter((x) => x.id !== a.id));
+                          }}
+                          className="rounded text-indigo-400 hover:text-rose-600"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      data-testid="detail-sor-add"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setSorPickerAnchor((prev) =>
+                          prev ? null : { top: r.top, bottom: r.bottom, left: r.left, right: r.right }
+                        );
+                      }}
+                      className={
+                        ownerSystems.length > 0
+                          ? "inline-flex items-center gap-1 rounded-md border border-dashed border-indigo-300 px-2 py-1 text-xs font-medium text-[#5b4ce6] hover:bg-indigo-50"
+                          : "inline-flex items-center gap-1 rounded-md border border-dashed border-amber-400/90 bg-amber-50/70 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-100/70"
+                      }
+                    >
+                      {ownerSystems.length > 0 ? "+ Add" : "+ System of Record"}
+                    </button>
+                  )}
+                  {ownerSystems.length === 0 && !canEdit && (
+                    <span className="text-sm text-gray-400">None</span>
+                  )}
+                </div>
+              )}
+              {sorPickerAnchor && (
+                <SystemOfRecordPicker
+                  entityName={entity.name}
+                  applications={[
+                    ...applicationOptions.map(
+                      (o) => ({ id: o.value, name: o.label, type: "application" }) as unknown as MinEAObject
+                    ),
+                    ...extraSorApps.filter((a) => !applicationOptions.some((o) => o.value === a.id)),
                   ]}
+                  currentAppId={null}
+                  multiple
+                  selectedIds={ownerSystems.map((a) => a.id)}
+                  anchor={sorPickerAnchor}
+                  zIndexClass="z-[230]"
+                  onToggle={(app, next) => {
+                    markFormEdited();
+                    setExtraSorApps((prev) => (prev.some((a) => a.id === app.id) ? prev : [...prev, app]));
+                    setOwnerSystems((prev) =>
+                      next
+                        ? prev.some((a) => a.id === app.id)
+                          ? prev
+                          : [...prev, { id: app.id, name: app.name }]
+                        : prev.filter((a) => a.id !== app.id)
+                    );
+                  }}
+                  onPick={() => undefined}
+                  onClear={() => {
+                    markFormEdited();
+                    setOwnerSystems([]);
+                  }}
+                  onClose={() => setSorPickerAnchor(null)}
                 />
               )}
             </DetailSection>

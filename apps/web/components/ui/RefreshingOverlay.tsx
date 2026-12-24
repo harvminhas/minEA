@@ -20,9 +20,7 @@ export function RefreshingOverlay({
   return (
     <div className={cn("relative flex flex-col flex-1 min-h-0", className)}>
       {active && (
-        <div className="absolute inset-x-0 top-0 z-30 shadow-md">
-          <DiagramSavingBar active label={label} />
-        </div>
+        <DiagramSavingBar active label={label} />
       )}
       {children}
       {active && (
