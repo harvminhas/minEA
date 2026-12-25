@@ -26,7 +26,8 @@ test("first-run wizard stays available on Overview as a slim notice when setup i
 
 test("the sample-company gate was replaced by in-page map setup; the wizard card is unchanged on Reports and Views", () => {
   assert.doesNotMatch(screen, /<SetupProgressCard/);
-  assert.match(overview, /Start with what the business does/);
+  assert.match(overview, /data-testid="estate-snapshot"/);
+  assert.doesNotMatch(overview, /EmptyOverview/);
   assert.doesNotMatch(overview, /Setting up your map/);
   assert.match(card, /Sample company<\/span>\s*Sample data: not your apps/);
 });

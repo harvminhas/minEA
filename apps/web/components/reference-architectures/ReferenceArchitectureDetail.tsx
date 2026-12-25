@@ -14,7 +14,6 @@ import {
   Download,
   GitBranch,
   GripVertical,
-  Layers,
   Link2,
   Loader2,
   Plus,
@@ -200,14 +199,11 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     width: number;
     maxHeight: number;
   } | null>(null);
-  const [addingLayer, setAddingLayer] = useState(false);
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
   const [layerNameDraft, setLayerNameDraft] = useState("");
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [roleNameDraft, setRoleNameDraft] = useState("");
   const cancelRenameRef = useRef(false);
-  const [newLayerName, setNewLayerName] = useState("");
-  const [newLayerKind, setNewLayerKind] = useState<"layer" | "pillar">("layer");
   const [addingRoleLayerId, setAddingRoleLayerId] = useState<string | null>(null);
   const [newRoleName, setNewRoleName] = useState("");
   const [addingFlow, setAddingFlow] = useState(false);
@@ -894,38 +890,18 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     saveSpec({ ...spec, layers: nextLayers });
   };
 
-  const handleAddLayer = () => {
-    const name = newLayerName.trim();
-    if (!name) return;
-    const nextLayer: RefArchLayer = {
-      id: makeId("layer"),
-      name,
-      kind: newLayerKind,
-      roles: [
-        {
-          id: makeId("role"),
-          name: "New role",
-          object_ids: [],
-        },
-      ],
-    };
-    saveSpec({ ...spec, layers: [...spec.layers, nextLayer] });
-    setNewLayerName("");
-    setAddingLayer(false);
-  };
-
   /** "+ Add layer" under the stack: add a horizontal layer right away and focus its name for inline rename. */
-  const handleQuickAddLayer = () => {
+  const handleQuickAddLayer = (kind: "layer" | "pillar" = "layer") => {
     const id = makeId("layer");
     const nextLayer: RefArchLayer = {
       id,
-      name: "New layer",
-      kind: "layer",
+      name: kind === "pillar" ? "New cross-cutting layer" : "New layer",
+      kind,
       roles: [{ id: makeId("role"), name: "New role", object_ids: [] }],
     };
     saveSpec({ ...spec, layers: [...spec.layers, nextLayer] });
     cancelRenameRef.current = false;
-    setLayerNameDraft("New layer");
+    setLayerNameDraft(nextLayer.name);
     setEditingLayerId(id);
   };
 
@@ -2352,16 +2328,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 New version (v{(blueprintFamily?.maxVersion ?? versionMeta?.version ?? 1) + 1})
               </button>
             )}
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => setAddingLayer((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add layer
-              </button>
-            )}
             <button
               type="button"
               data-testid="export-png-btn"
@@ -2474,45 +2440,6 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 </div>
               </div>
             </div>
-
-            {/* Inline Add Layer bar */}
-            {addingLayer && (
-              <div className="px-5 py-3 bg-indigo-50/40 border-b border-indigo-100 flex flex-wrap items-center gap-2.5">
-                <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
-                <input
-                  type="text"
-                  autoFocus
-                  value={newLayerName}
-                  onChange={(e) => setNewLayerName(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleAddLayer()}
-                  placeholder="Layer name (e.g. Observability & Monitoring)"
-                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-indigo-400"
-                />
-                <select
-                  value={newLayerKind}
-                  onChange={(e) => setNewLayerKind(e.target.value as "layer" | "pillar")}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
-                >
-                  <option value="layer">Horizontal layer</option>
-                  <option value="pillar">Cross-cutting pillar</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={handleAddLayer}
-                  disabled={!newLayerName.trim()}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  Add
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAddingLayer(false)}
-                  className="p-1 text-slate-400 hover:text-slate-700"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
 
             {/* Inline Add Flow bar */}
             {addingFlow && (
@@ -3151,15 +3078,27 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                     );
                   })}
                   {canEdit && (
-                    <button
-                      type="button"
-                      data-testid="add-layer-below-stack"
-                      onClick={handleQuickAddLayer}
-                      className="w-full py-2.5 rounded-2xl border border-dashed border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50/70 transition-colors inline-flex items-center justify-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Add layer
-                    </button>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="add-layer-row">
+                      <button
+                        type="button"
+                        data-testid="add-layer-below-stack"
+                        onClick={() => handleQuickAddLayer("layer")}
+                        className="w-full py-2.5 rounded-2xl border border-dashed border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50/70 transition-colors inline-flex items-center justify-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add layer
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="add-cross-cutting-layer-below-stack"
+                        onClick={() => handleQuickAddLayer("pillar")}
+                        title="Add a vertical cross-cutting layer on the left rail"
+                        className="w-full py-2.5 rounded-2xl border border-dashed border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50/70 transition-colors inline-flex items-center justify-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add cross-cutting layer
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>

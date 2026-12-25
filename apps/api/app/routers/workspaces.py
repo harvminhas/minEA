@@ -40,7 +40,12 @@ from app.services.member_guardrails import (
 from app.services.share_access import validate_share_create
 from app.services.roles import ORG_ADMIN_ROLES, effective_workspace_role
 from app.services.tenancy import TenancyContext, get_org_context, get_workspace_context
-from app.services.workspace_settings import read_workspace_settings, write_workspace_settings
+from app.services.workspace_settings import (
+    read_company_context,
+    read_workspace_settings,
+    write_company_context,
+    write_workspace_settings,
+)
 
 router = APIRouter(prefix="/orgs/{org_slug}/workspaces", tags=["workspaces"])
 
@@ -310,6 +315,44 @@ async def write_settings(
     if not stored:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Workspace settings aren't available yet")
     return WorkspaceSettingsRead(**data, stored=True)
+
+
+class CompanyContextRead(BaseModel):
+    companyContext: str = ""
+    companyWebsite: str = ""
+    # False when workspaces.settings is unavailable; the web app then keeps a browser copy.
+    stored: bool = True
+
+
+class CompanyContextWrite(BaseModel):
+    companyContext: str | None = Field(default=None, max_length=20000)
+    companyWebsite: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/{workspace_slug}/company-context", response_model=CompanyContextRead)
+async def read_company_context_route(
+    ctx: TenancyContext = Depends(get_workspace_context),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyContextRead:
+    await ctx.require_read(db)
+    assert ctx.workspace
+    data, _stored = await read_company_context(db, ctx.workspace.id)
+    return CompanyContextRead(**data)
+
+
+@router.patch("/{workspace_slug}/company-context", response_model=CompanyContextRead)
+async def write_company_context_route(
+    body: CompanyContextWrite,
+    ctx: TenancyContext = Depends(get_workspace_context),
+    db: AsyncSession = Depends(get_db),
+) -> CompanyContextRead:
+    # Anyone who can edit the model can keep the company context up to date.
+    await ctx.require_permission(db, "object.edit")
+    assert ctx.workspace
+    data, stored = await write_company_context(db, ctx.workspace.id, body.model_dump(exclude_unset=True))
+    if not stored:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Company context can't be saved yet")
+    return CompanyContextRead(**data)
 
 
 @router.get("/{workspace_slug}/copy-preview", response_model=WorkspaceCopyPreview)

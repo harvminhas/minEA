@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.ask.graph import load_graph_cached
+from app.services.workspace_settings import attach_company_context
 from app.ai.ask.loop import _fallback, answer_with_model, error_detail, reason_step
 from app.ai.ask.stream import ask_events, stream_ask
 from app.ai.ask.timing import AskTiming
@@ -96,6 +97,7 @@ async def _load_for_ask(db: AsyncSession, ctx: TenancyContext, question: str, ti
         return None
     started = timing.clock()
     graph, timing.cache_hit = await load_graph_cached(db, ctx.workspace.id, ctx.org_id, info=timing.cache)
+    await attach_company_context(db, graph, ctx.workspace.id)
     timing.add("workspace", timing.clock() - started)
     return graph
 

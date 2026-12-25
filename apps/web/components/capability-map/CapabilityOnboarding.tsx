@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useCompanyContext } from "@/lib/use-company-context";
 import type { SuggestedDomain } from "@minea/types";
 import { useTenancy } from "@/lib/tenancy";
 import { useAuth } from "@/lib/auth-context";
@@ -20,7 +21,15 @@ export function CapabilityOnboarding({ onSaved }: { onSaved: () => void }) {
   const { orgSlug, workspaceSlug } = useTenancy();
   const { getToken } = useAuth();
   const [step, setStep] = useState<"describe" | "review">("describe");
+  const saved = useCompanyContext();
   const [values, setValues] = useState<InterviewValues>({ about: "", website: "" });
+  const started = useRef(false);
+  // Pre-fill from the company context saved on Model > Overview (until the person has suggested a map).
+  const savedValues: InterviewValues = {
+    about: saved.data.companyContext,
+    website: saved.data.companyWebsite,
+  };
+  const interviewInitial = started.current ? values : { about: values.about || savedValues.about, website: values.website || savedValues.website };
   const [suggestion, setSuggestion] = useState<SuggestedDomain[]>([]);
   const [warning, setWarning] = useState<string | null>(null);
   const [noSuggestion, setNoSuggestion] = useState(false);
@@ -34,6 +43,7 @@ export function CapabilityOnboarding({ onSaved }: { onSaved: () => void }) {
   };
 
   const next = async (input: InterviewValues) => {
+    started.current = true;
     setValues(input);
     setError("");
     setBusy(true);
@@ -95,5 +105,5 @@ export function CapabilityOnboarding({ onSaved }: { onSaved: () => void }) {
     );
   }
 
-  return <CapabilityInterview busy={busy} error={error} initialValues={values} onSuggest={(input) => void next(input)} />;
+  return <CapabilityInterview key={saved.loaded ? "context-loaded" : "context-loading"} busy={busy} error={error} initialValues={interviewInitial} onSuggest={(input) => void next(input)} />;
 }

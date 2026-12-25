@@ -15,6 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 ALLOWED_KEYS = {"architectureAdvanced"}
 
+# Company context (Model > Overview): free text + optional website, saved in the same JSON column.
+COMPANY_CONTEXT_MAX = 20000
+COMPANY_WEBSITE_MAX = 500
+CONTEXT_KEYS = ("companyContext", "companyWebsite")
+
 
 def clean_settings(raw: object) -> dict:
     """Only known keys with the right types survive."""
@@ -23,13 +28,17 @@ def clean_settings(raw: object) -> dict:
     value = data.get("architectureAdvanced")
     if isinstance(value, bool):
         out["architectureAdvanced"] = value
+    for key, limit in (("companyContext", COMPANY_CONTEXT_MAX), ("companyWebsite", COMPANY_WEBSITE_MAX)):
+        text_value = data.get(key)
+        if isinstance(text_value, str) and text_value.strip():
+            out[key] = text_value.strip()[:limit]
     return out
 
 
 def merge_settings(current: object, patch: dict) -> dict:
     merged = clean_settings(current)
     for key, value in patch.items():
-        if key not in ALLOWED_KEYS:
+        if key not in ALLOWED_KEYS and key not in CONTEXT_KEYS:
             continue
         if value is None:
             merged.pop(key, None)
@@ -62,3 +71,39 @@ async def write_workspace_settings(db: AsyncSession, workspace_id: UUID, patch: 
             {"settings": json.dumps(merged), "id": workspace_id},
         )
     return merged, True
+
+
+def company_context_payload(settings: dict, stored: bool) -> dict:
+    return {
+        "companyContext": settings.get("companyContext") or "",
+        "companyWebsite": settings.get("companyWebsite") or "",
+        "stored": stored,
+    }
+
+
+async def read_company_context(db: AsyncSession, workspace_id: UUID) -> tuple[dict, bool]:
+    data, stored = await read_workspace_settings(db, workspace_id)
+    return company_context_payload(data, stored), stored
+
+
+async def write_company_context(db: AsyncSession, workspace_id: UUID, patch: dict) -> tuple[dict, bool]:
+    """Merge companyContext / companyWebsite; an empty string clears that value. Other keys are kept."""
+    clean_patch = {k: v for k, v in patch.items() if k in CONTEXT_KEYS}
+    data, stored = await write_workspace_settings(db, workspace_id, clean_patch)
+    return company_context_payload(data, stored), stored
+
+
+async def attach_company_context(db: AsyncSession, graph: object, workspace_id: UUID) -> None:
+    """Read the saved company context while the DB session is open and hang it on this request's graph.
+
+    Ask streams after the request session closes, so the text is read up front."""
+    if graph is None:
+        return
+    try:
+        data, _stored = await read_company_context(db, workspace_id)
+    except Exception:  # context is optional; never break Ask
+        return
+    try:
+        graph._company_context = data  # type: ignore[attr-defined]
+    except Exception:
+        pass

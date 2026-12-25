@@ -6,11 +6,9 @@ from collections import defaultdict
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.models.objects import MinEAObject
 from app.models.relationships import Relationship
-from app.models.views_graph import Product
 from app.services.capability_map import load_capability_map
 
 SYSTEM_TYPES = ("application", "solution", "technical_capability")
@@ -80,25 +78,6 @@ async def compute_architecture_gaps(
                 "examples": [c.name for c in caps_without_owner[:5]],
                 "impact_note": "Accountability reporting will be incomplete.",
                 "affected_object_ids": [str(c.id) for c in caps_without_owner],
-            }
-        )
-
-    products_result = await db.execute(
-        select(Product)
-        .where(Product.workspace_id == workspace_id, Product.org_id == org_id)
-        .options(selectinload(Product.capabilities))
-    )
-    products = list(products_result.scalars().all())
-    products_no_caps = [p for p in products if not p.capabilities]
-    if products_no_caps:
-        gaps.append(
-            {
-                "type": "gap",
-                "severity": "medium",
-                "title": f"{len(products_no_caps)} product{'s' if len(products_no_caps) != 1 else ''} reference no capabilities",
-                "examples": [p.name for p in products_no_caps[:5]],
-                "impact_note": "Product portfolio health signals will be incomplete.",
-                "affected_object_ids": [str(p.id) for p in products_no_caps],
             }
         )
 

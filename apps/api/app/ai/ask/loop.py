@@ -19,7 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.ask.ai_landscape import is_ai_question
 from app.ai.ask.graph import load_graph, load_graph_cached
-from app.ai.ask.context import build_context, log_size
+from app.services.workspace_settings import attach_company_context
+from app.ai.ask.context import build_context, company_context_preamble, log_size
 from app.ai.ask.timing import AskTiming
 from app.ai.ask.steps import checking_step, estate_step, same_step, step, tool_step
 from app.ai.ask.tools import ToolBag, run_tool, tool_specs
@@ -610,6 +611,8 @@ async def run_ask_inner(
     if graph is None:
         loaded = tick()
         graph, timing.cache_hit = await load_graph_cached(db, ctx.workspace.id, ctx.org_id, loader=load_graph, info=timing.cache)
+        if db is not None:
+            await attach_company_context(db, graph, ctx.workspace.id)
         timing.add("workspace", tick() - loaded)
     built = tick()
     estate = estate_step(graph)
@@ -626,7 +629,8 @@ async def run_ask_inner(
         except Exception:  # a test double that refuses attributes
             pass
     log_size(workspace, len(graph.records))
-    prompt = f"{workspace}\n\n{prompt}"
+    preamble = company_context_preamble(graph)
+    prompt = f"{preamble}\n\n{workspace}\n\n{prompt}" if preamble else f"{workspace}\n\n{prompt}"
     bag.seen_ids.update(graph.records)  # every item is in the context, so any can be cited
     timing.context_chars = len(prompt)
     timing.add("context", tick() - built)

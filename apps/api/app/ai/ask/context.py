@@ -139,3 +139,21 @@ def build_context(graph: WorkspaceGraph) -> str:
 def log_size(text: str, items: int) -> None:
     # No threshold for now (SMB workspaces); the size is logged so it can be watched.
     log.info("ask context items=%s chars=%s approx_tokens=%s", items, len(text), len(text) // 4)
+
+
+
+def company_context_preamble(graph: object) -> str:
+    """Saved Model > Overview company context, as a short block placed before the workspace listing."""
+    data = getattr(graph, "_company_context", None)
+    if not isinstance(data, dict):
+        return ""
+    about = str(data.get("companyContext") or "").strip()
+    website = str(data.get("companyWebsite") or "").strip()
+    if not about and not website:
+        return ""
+    lines = ["COMPANY CONTEXT (saved by this workspace on Model > Overview; use it to tailor answers):"]
+    if about:
+        lines.append(about[:4000])
+    if website:
+        lines.append(f"Website: {website}")
+    return "\n".join(lines)

@@ -382,6 +382,25 @@ export const workspaceSettingsApi = {
     apiFetch<WorkspaceSettings>(`${wsBase(orgSlug, workspaceSlug)}/settings`, { method: "PATCH", token, body: JSON.stringify(body) }),
 };
 
+export type CompanyContext = { companyContext: string; companyWebsite: string; stored: boolean };
+
+/** Model > Overview company context, stored in the existing workspaces.settings JSON (no migration). */
+export const companyContextApi = {
+  get: (orgSlug: string, workspaceSlug: string, token: string) =>
+    apiFetch<CompanyContext>(`${wsBase(orgSlug, workspaceSlug)}/company-context`, { token }),
+  save: (
+    orgSlug: string,
+    workspaceSlug: string,
+    body: { companyContext?: string; companyWebsite?: string },
+    token: string,
+  ) =>
+    apiFetch<CompanyContext>(`${wsBase(orgSlug, workspaceSlug)}/company-context`, {
+      method: "PATCH",
+      token,
+      body: JSON.stringify(body),
+    }),
+};
+
 export type CatalogEntry = import("@/lib/setup/match-tools").ToolRecord & { id: string };
 export type CatalogMiss = { key: string; name: string; count: number; lastSeen: string; suggestion: { name?: string; vendor?: string; category?: string; hosting?: string; kind?: string; confidence?: number } | null };
 

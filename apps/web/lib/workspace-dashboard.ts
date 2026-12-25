@@ -353,17 +353,6 @@ export function buildStructuralGaps(metrics: WorkspaceMetrics): StructuralGap[] 
     });
   }
 
-  if (metrics.productsWithoutCapabilitiesCount > 0) {
-    gaps.push({
-      id: "products-without-capabilities",
-      key: "products-without-capabilities",
-      title: `${metrics.productsWithoutCapabilitiesCount} ${plural(metrics.productsWithoutCapabilitiesCount, "product")} reference no capabilities`,
-      subtitle: "Product · operations risk",
-      severity: "high",
-      badgeLabel: metrics.productsWithoutCapabilitiesCount === 1 ? "At risk" : `${metrics.productsWithoutCapabilitiesCount} products`,
-    });
-  }
-
   if (metrics.shadowSystemCount > 0) {
     gaps.push({
       id: "shadow-systems",
@@ -397,11 +386,6 @@ export function buildStructuralSummary(metrics: WorkspaceMetrics): string | null
   if (metrics.incompleteDomainCount > 0) {
     parts.push(
       `${metrics.incompleteDomainCount} ${plural(metrics.incompleteDomainCount, "domain")} without capabilities`
-    );
-  }
-  if (metrics.productsWithoutCapabilitiesCount > 0) {
-    parts.push(
-      `${metrics.productsWithoutCapabilitiesCount} ${plural(metrics.productsWithoutCapabilitiesCount, "product")} without capability links`
     );
   }
   if (metrics.shadowSystemCount > 0) {
