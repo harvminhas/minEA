@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -90,7 +91,15 @@ export function ModelSidebarView({
           {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>
       </div>
-      <nav className={cn("min-h-0 flex-1", collapsed ? "overflow-visible px-0 py-2" : "space-y-4 overflow-y-auto px-2 pb-2 pt-2")}>
+      <nav
+        data-testid="model-sidebar-nav"
+        className={cn(
+          "min-h-0 flex-1",
+          collapsed
+            ? "overflow-y-auto overflow-x-hidden px-0 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            : "space-y-4 overflow-y-auto px-2 pb-2 pt-2"
+        )}
+      >
         {sections.map((section) => (
           <Section
             key={section.id}
@@ -139,18 +148,76 @@ export function ModelSidebarView({
   );
 }
 
+/**
+ * Hover/focus label for a collapsed rail icon.
+ *
+ * Rendered in a portal on document.body with position: fixed, placed from the
+ * anchor's getBoundingClientRect(). The rail's <aside> clips overflow and the
+ * collapsed <nav> scrolls, so an absolutely positioned label inside the rail
+ * would be cut off at the rail's right edge.
+ */
 function RailTip({ label, show }: { label: string; show?: boolean }) {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const visible = Boolean(show) || open;
+
+  useEffect(() => {
+    const anchor = anchorRef.current?.parentElement;
+    if (!anchor) return;
+    const enter = () => setOpen(true);
+    const leave = () => setOpen(false);
+    anchor.addEventListener("mouseenter", enter);
+    anchor.addEventListener("mouseleave", leave);
+    anchor.addEventListener("focusin", enter);
+    anchor.addEventListener("focusout", leave);
+    return () => {
+      anchor.removeEventListener("mouseenter", enter);
+      anchor.removeEventListener("mouseleave", leave);
+      anchor.removeEventListener("focusin", enter);
+      anchor.removeEventListener("focusout", leave);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const place = () => {
+      const anchor = anchorRef.current?.parentElement;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      // Start past the rail's right edge (not just the icon button) so the label
+      // and its arrow sit fully over the page content.
+      const railRight = anchor.closest("aside")?.getBoundingClientRect().right ?? rect.right;
+      setPos({ left: Math.max(rect.right, railRight) + 8, top: rect.top + rect.height / 2 });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [visible]);
+
   return (
-    <span
-      role="tooltip"
-      className={cn(
-        "pointer-events-none absolute left-[calc(100%+8px)] top-1/2 z-30 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#111827] px-2 py-1 text-[11px] font-medium text-white shadow-[0_8px_20px_rgba(17,24,39,0.18)]",
-        show ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
-      )}
-    >
-      {label}
-      <span className="absolute right-full top-1/2 -translate-y-1/2 border-[5px] border-transparent border-r-[#111827]" />
-    </span>
+    <>
+      <span ref={anchorRef} hidden aria-hidden="true" />
+      {visible &&
+        pos &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <span
+            role="tooltip"
+            data-testid="rail-tip"
+            className="pointer-events-none fixed z-50 -translate-y-1/2 whitespace-nowrap rounded-md bg-[#111827] px-2 py-1 text-[11px] font-medium text-white shadow-[0_8px_20px_rgba(17,24,39,0.18)]"
+            style={{ left: pos.left, top: pos.top }}
+          >
+            {label}
+            <span className="absolute right-full top-1/2 -translate-y-1/2 border-[5px] border-transparent border-r-[#111827]" />
+          </span>,
+          document.body
+        )}
+    </>
   );
 }
 
@@ -177,7 +244,7 @@ function Section({
     <div
       className={cn(
         collapsed && "flex flex-col items-center gap-0.5",
-        collapsed && hairline && "mt-2.5 w-9 border-t border-[#e7e8ee] pt-2.5"
+        collapsed && hairline && "mx-auto mt-2 w-9 border-t border-[#e7e8ee] pt-2"
       )}
     >
       {!collapsed && label && (
