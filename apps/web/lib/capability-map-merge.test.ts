@@ -8,10 +8,10 @@ import { capabilityViewFrom } from "./capabilities.ts";
 const B = "/orgs/o/workspaces/w";
 const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("one 'Capabilities' item, default, highlighted on domain pages; no classic item", () => {
+test("one 'Capability map' item, default, highlighted on domain pages; no classic item", () => {
   const items = architectureItems(B);
   const maps = items.filter((item) => /capabilit/i.test(item.label) && !/heatmap/i.test(item.label));
-  assert.deepEqual(maps.map((item) => [item.label, item.href, Boolean(item.advanced)]), [["Capabilities", `${B}/model/capabilities`, false]]);
+  assert.deepEqual(maps.map((item) => [item.label, item.href, Boolean(item.advanced)]), [["Capability map", `${B}/model/capabilities`, false]]);
   assert.ok(maps[0]!.match.includes("/business/capabilities"));
   assert.ok(!visibleArchitectureItems(items).some((item) => /classic/i.test(item.label)));
 });

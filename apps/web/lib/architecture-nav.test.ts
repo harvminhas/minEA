@@ -14,7 +14,7 @@ test("Overview sits alone, then Business, Technology, Blueprints, Plan, Organisa
   const groups = modelNavGroups(B);
   assert.deepEqual(groups.map((group) => group.label), [null, "Business", "Technology", "Blueprints", "Plan", "Organisation"]);
   assert.deepEqual(groups[0]!.items.map((item) => item.label), ["Overview"]);
-  assert.deepEqual(groups[1]!.items.map((item) => item.label), ["Capabilities", "Data model"]);
+  assert.deepEqual(groups[1]!.items.map((item) => item.label), ["Capability map", "Data model"]);
   assert.deepEqual(groups[2]!.items.map((item) => item.label), [
     "Applications", "AI Agents", "Platforms & cloud", "Servers & devices", "Data stores", "Connections",
   ]);

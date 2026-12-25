@@ -38,7 +38,7 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
       id: "business",
       label: "Business",
       items: [
-        { key: "capabilities", label: "Capabilities", href: `${basePath}/model/capabilities`, match: ["/model/capabilities", "/business/capabilities"] },
+        { key: "capabilities", label: "Capability map", href: `${basePath}/model/capabilities`, match: ["/model/capabilities", "/business/capabilities"] },
         {
           key: "data-model",
           label: "Data model",

@@ -65,6 +65,8 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   });
   // A domain saved without capabilities yet still shows on the map and in the list.
   const groups = useMemo(() => withEmptyDomains(groupByDomain(rows), objects), [rows, objects]);
+  // Domains shown on the map, including domains saved without capabilities yet; the synthetic "No domain" bucket is not a domain.
+  const domainCount = useMemo(() => groups.filter((group) => group.domain !== NO_DOMAIN).length, [groups]);
   const hasDomains = useMemo(() => objects.some((object) => object.type === "business_domain"), [objects]);
   const gaps = rows.filter((row) => row.gap).length;
   const [mode, setMode] = useState<Mode>("none");
@@ -155,6 +157,9 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
   };
 
   const hasMap = rows.length > 0 || hasDomains;
+  const countSummary = hasMap
+    ? `${domainCount} ${domainCount === 1 ? "domain" : "domains"} · ${l2Count} ${l2Count === 1 ? "capability" : "capabilities"}`
+    : String(l2Count);
   const empty = !catalog.isLoading && !hasMap;
   const domainGroups = focusDomainName ? groups.filter((group) => group.domain === focusDomainName) : groups;
   const shownGroups = gapsOnly ? domainGroups.map((group) => ({ ...group, rows: group.rows.filter((row) => row.gap) })).filter((group) => group.rows.length) : domainGroups;
@@ -177,7 +182,7 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
         <div>
           <p className="text-[11px] font-semibold tracking-[0.14em] text-[#8b90a0]">WHAT THE BUSINESS DOES</p>
           <h1 className="text-[22px] font-semibold text-[#1c2230]">
-            Capabilities <span className="text-[14px] font-normal text-[#8b90a0]" data-testid="capability-map-count">{l2Count}</span>
+            Capability map <span className="text-[14px] font-normal text-[#8b90a0]" data-testid="capability-map-count">{countSummary}</span>
           </h1>
           {!empty && !focused ? (
             <p className="mt-0.5 text-[13.5px] text-[#6b7289]">Domains, capabilities, activities and the apps that support them</p>
@@ -204,9 +209,6 @@ export function CapabilitiesSection({ selectedId }: { selectedId?: string }) {
           <div className="flex items-center gap-2">
             {!empty ? (
               <>
-            <button type="button" onClick={() => { setError(""); setMode("interview"); }} className="rounded-lg border border-[#e6e8ee] px-3 py-1.5 text-[13px] font-medium text-[#3f35b5]">
-              Suggest activities
-            </button>
             <button type="button" onClick={() => setMode("mapping")} className="rounded-lg border border-[#e6e8ee] px-3 py-1.5 text-[13px] font-medium text-[#3f35b5]">
               Map apps
             </button>

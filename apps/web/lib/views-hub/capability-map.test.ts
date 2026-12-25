@@ -88,7 +88,10 @@ test("Model › Capabilities: no Executive/Architect toggle, Map/List follows th
   const section = src("components/mvp/CapabilitiesSection.tsx");
   assert.doesNotMatch(section, /Architect workspace/);
   assert.doesNotMatch(section, /capability-workspace-/);
-  assert.match(section, />\s*Capabilities <span/);
+  assert.match(section, />\s*Capability map <span/);
+  assert.match(section, /data-testid="capability-map-count">\{countSummary\}<\/span>/);
+  assert.match(section, /domainCount === 1 \? "domain" : "domains"/);
+  assert.match(section, /l2Count === 1 \? "capability" : "capabilities"/);
   // Derived from searchParams on every render (no mount-only state), so Back/Forward updates the toggle.
   assert.match(section, /const view = capabilityViewFrom\(search\);/);
   assert.doesNotMatch(section, /useState<CapabilityView>/);
@@ -96,7 +99,8 @@ test("Model › Capabilities: no Executive/Architect toggle, Map/List follows th
   assert.match(section, /onClick=\{\(\) => pushMap\(mapQuery\(\{ view: item \}\)\)\}/);
   assert.match(section, /Executive view ↗/);
   assert.match(section, /executiveMapHref\(basePath, \{ domain: focusDomainId \}\)/);
-  for (const keep of ["Suggest activities", "Map apps", "Edit structure", "<CapabilityHeatMap", "<CapabilityAddPanel", "InlineCreate", "InlineRename"]) {
+  assert.doesNotMatch(section, /Suggest activities/);
+  for (const keep of ["Map apps", "Edit structure", "+ Add", "<CapabilityHeatMap", "<CapabilityAddPanel", "InlineCreate", "InlineRename"]) {
     assert.ok(section.includes(keep), keep);
   }
   const overview = src("components/mvp/ModelOverview.tsx");
