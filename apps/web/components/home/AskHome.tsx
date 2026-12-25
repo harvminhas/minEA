@@ -11,6 +11,8 @@ import { HomePulseBar } from "@/components/home/HomePulseBar";
 import { AskComposer } from "@/components/home/AskComposer";
 import { PromptLinks } from "@/components/home/PromptLinks";
 import { HomeFavorites } from "@/components/home/HomeFavorites";
+import { isEmptyEstate } from "@/lib/empty-estate";
+import Link from "next/link";
 
 /**
  * The Ask home page for a workspace that is set up: pulse bar, centred composer with prompt links,
@@ -51,6 +53,8 @@ export function AskHome({
   const stats = catalogStats(rows);
   const infra = rows.filter((row) => row.kind !== "application").length;
   const pulse = useMemo(() => (loaded ? homePulse(rows) : null), [loaded, rows]);
+  // Brand-new workspace: nothing to ask about yet, so offer a start panel instead of renewal prompts.
+  const emptyEstate = loaded && isEmptyEstate(objects);
   const context = useMemo(
     () => (loaded ? homeFavoritesContext({ rows, edges, objects, effective, relationships }) : null),
     [loaded, rows, edges, objects, effective, relationships],
@@ -83,10 +87,38 @@ export function AskHome({
           </p>
           <div className="mt-7 flex w-full flex-col items-center">
             <AskComposer draft={draft} onDraft={onDraft} onSubmit={onSubmit} onAdd={onAdd} />
-            <PromptLinks prompts={prompts} onPick={onSubmit} />
+            {!emptyEstate && <PromptLinks prompts={prompts} onPick={onSubmit} />}
           </div>
           {children}
-          <HomeFavorites basePath={basePath} context={context} />
+          {emptyEstate ? (
+            <section
+              data-testid="ask-empty-start"
+              className="mt-10 w-full max-w-[720px] rounded-2xl border border-[#e6e8ee] bg-white px-6 py-6 text-center shadow-sm"
+            >
+              <h2 className="text-[17px] font-semibold text-slate-900">Set up your workspace</h2>
+              <p className="mt-1 text-[13.5px] text-slate-500">
+                Add your apps first. Once they are in, Ask can answer questions about renewals, cost and owners.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <Link
+                  href={modelPath(basePath, "applications")}
+                  data-testid="ask-empty-add-apps"
+                  className="inline-flex h-9 items-center rounded-lg bg-[#5b4ce6] px-4 text-[13px] font-semibold text-white hover:bg-[#4c3ed4]"
+                >
+                  Add your apps
+                </Link>
+                <Link
+                  href={modelPath(basePath, "overview")}
+                  data-testid="ask-empty-overview"
+                  className="inline-flex h-9 items-center rounded-lg border border-[#e6e8ee] bg-white px-4 text-[13px] font-medium text-[#3c4254] hover:bg-[#f7f8fa]"
+                >
+                  Go to Model overview
+                </Link>
+              </div>
+            </section>
+          ) : (
+            <HomeFavorites basePath={basePath} context={context} />
+          )}
         </div>
       </div>
     </div>

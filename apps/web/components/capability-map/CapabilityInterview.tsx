@@ -18,12 +18,15 @@ export function CapabilityInterview({
   error,
   initialValues,
   onSuggest,
+  onSkipAi,
 }: {
   existing?: boolean;
   busy?: boolean;
   error?: string;
   initialValues?: InterviewValues;
   onSuggest: (values: InterviewValues) => void;
+  /** Empty map only: switch to adding domains and capabilities by hand. */
+  onSkipAi?: () => void;
 }) {
   const [about, setAbout] = useState(initialValues?.about ?? "");
   const [website, setWebsite] = useState(initialValues?.website ?? "");
@@ -87,6 +90,17 @@ export function CapabilityInterview({
         >
           {busy ? "Suggesting…" : existing ? "Suggest activities" : "Next"}
         </button>
+        {onSkipAi && !existing && (
+          <button
+            type="button"
+            data-testid="capability-skip-ai"
+            disabled={busy}
+            onClick={onSkipAi}
+            className="ml-2 inline-flex h-8 items-center rounded-md border border-[#e6e8ee] bg-white px-3 text-[12.5px] font-medium text-[#3c4254] hover:bg-[#f7f8fa] disabled:opacity-50"
+          >
+            Skip AI — add manually
+          </button>
+        )}
       </form>
       <p className="mt-4 text-[12px] text-[#8b90a0]">
         {existing ? "Nothing is saved until you use the suggestion." : "Nothing is saved until you confirm the map on the last step."}

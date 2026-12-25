@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth-context";
 import { capabilityMapApi } from "@/lib/api-client";
 import { CapabilityInterview, type InterviewValues } from "@/components/capability-map/CapabilityInterview";
 import { CapabilityReview } from "@/components/capability-map/CapabilityReview";
+import { CapabilityManualSetup } from "@/components/capability-map/CapabilityManualSetup";
 
 /**
  * The one first-time path for an empty capability map, shared by Model › Overview,
@@ -20,7 +21,7 @@ import { CapabilityReview } from "@/components/capability-map/CapabilityReview";
 export function CapabilityOnboarding({ onSaved }: { onSaved: () => void }) {
   const { orgSlug, workspaceSlug } = useTenancy();
   const { getToken } = useAuth();
-  const [step, setStep] = useState<"describe" | "review">("describe");
+  const [step, setStep] = useState<"describe" | "review" | "manual">("describe");
   const saved = useCompanyContext();
   const [values, setValues] = useState<InterviewValues>({ about: "", website: "" });
   const started = useRef(false);
@@ -85,6 +86,39 @@ export function CapabilityOnboarding({ onSaved }: { onSaved: () => void }) {
     }
   };
 
+  const createManually = async (domain: string, capabilities: string[]) => {
+    setError("");
+    setBusy(true);
+    try {
+      await capabilityMapApi.accept(
+        orgSlug,
+        workspaceSlug,
+        [{ name: domain, capabilities: capabilities.map((name) => ({ name, activities: [] })) }],
+        await token(),
+      );
+      setStep("describe");
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't add the domain");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (step === "manual") {
+    return (
+      <CapabilityManualSetup
+        busy={busy}
+        error={error}
+        onCreate={(domain, capabilities) => void createManually(domain, capabilities)}
+        onUseAi={() => {
+          setError("");
+          setStep("describe");
+        }}
+      />
+    );
+  }
+
   if (step === "review") {
     return (
       <CapabilityReview
@@ -105,5 +139,5 @@ export function CapabilityOnboarding({ onSaved }: { onSaved: () => void }) {
     );
   }
 
-  return <CapabilityInterview key={saved.loaded ? "context-loaded" : "context-loading"} busy={busy} error={error} initialValues={interviewInitial} onSuggest={(input) => void next(input)} />;
+  return <CapabilityInterview key={saved.loaded ? "context-loaded" : "context-loading"} busy={busy} error={error} initialValues={interviewInitial} onSuggest={(input) => void next(input)} onSkipAi={() => { setError(""); setStep("manual"); }} />;
 }

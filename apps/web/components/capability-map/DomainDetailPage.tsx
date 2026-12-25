@@ -33,7 +33,7 @@ import { useObjectTechDebtSummary } from "@/lib/use-object-tech-debt";
 import { EntityOwnerLine } from "@/components/people/EntityOwnerLine";
 import { applyCatalogWrite, useModelCatalog } from "@/lib/use-model-catalog";
 import { EditableTitle } from "@/components/capability-map/EditableTitle";
-import { capabilityMapHref, capabilityOriginFrom } from "@/lib/capability-detail";
+import { capabilityDetailPath, capabilityMapHref, capabilityOriginFrom } from "@/lib/capability-detail";
 import { useCapabilityMappedLinks } from "@/lib/use-capability-mapped-links";
 import { isActivity } from "@/lib/capability-tree";
 import type { MappedScope } from "@/lib/capability-mapping";
@@ -323,6 +323,7 @@ export function DomainDetailPage({ domainId }: Props) {
               domain={domain}
               onSwitchTab={onSwitchOverview}
               onEditCapability={canEdit ? setEditCapability : undefined}
+              capabilityHref={(cap) => capabilityDetailPath(basePath, cap.id, { from: "model", domain: domain.id })}
               onRefresh={refreshDomain}
             />
             <div id="domain-section-mapping" className="border-t border-gray-100">

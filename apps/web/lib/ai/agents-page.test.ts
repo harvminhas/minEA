@@ -162,3 +162,38 @@ test("resolves AI Agent business domain from domain_id, capability, legacy busin
   const fin = groups.find((g) => g.label === "Finance");
   assert.deepEqual(fin?.agents.map((a) => a.id), ["a-cap"]);
 });
+
+test("agents without a recorded review are Not reviewed, and default-active agents are not Live", async () => {
+  const { resolveAgentReviewStatus, resolveAgentStatus } = await import("./agents-page.ts");
+  const fresh = obj("a-new", "agent", "New agent", { status: "active", properties: {} });
+  assert.equal(resolveAgentStatus(fresh), "shadow");
+  assert.equal(resolveAgentReviewStatus(fresh, resolveAgentStatus(fresh)), "not_reviewed");
+
+  const explicitLive = obj("a-live", "agent", "Live agent", { properties: { agent_status: "live" } });
+  assert.equal(resolveAgentStatus(explicitLive), "live");
+  assert.equal(resolveAgentReviewStatus(explicitLive, "live"), "not_reviewed");
+
+  const approved = obj("a-ok", "agent", "Approved agent", { properties: { review_status: "approved" } });
+  assert.equal(resolveAgentStatus(approved), "live");
+  assert.equal(resolveAgentReviewStatus(approved, "live"), "approved");
+
+  const vms = buildAgentViewModels([fresh, explicitLive], []);
+  assert.equal(computeAgentKpis(vms).shadowCount, 2);
+});
+
+test("no approved blueprint means no off-pattern / drift count", async () => {
+  const { workspaceHasApprovedBlueprint } = await import("./agents-page.ts");
+  const agent = obj("a-1", "agent", "Agent", { properties: { agent_status: "live", review_status: "approved" } });
+  const draft = obj("bp-draft", "reference_architecture", "Draft blueprint", {
+    properties: { lifecycle_status: "draft", version: 1 },
+  });
+  assert.equal(workspaceHasApprovedBlueprint([agent, draft]), false);
+  assert.equal(computeAgentKpis(buildAgentViewModels([agent, draft], [])).offPatternCount, 0);
+
+  const approvedBp = obj("bp-ok", "reference_architecture", "Approved blueprint", {
+    properties: { lifecycle_status: "approved", version: 1 },
+  });
+  assert.equal(workspaceHasApprovedBlueprint([agent, approvedBp]), true);
+  // With an approved blueprint to compare against, an unlinked agent is still flagged.
+  assert.equal(computeAgentKpis(buildAgentViewModels([agent, approvedBp], [])).offPatternCount, 1);
+});

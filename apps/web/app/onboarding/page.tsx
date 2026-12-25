@@ -46,14 +46,14 @@ export default function OnboardingPage() {
     <RequireAuth>
       <div className="min-h-screen flex items-center justify-center bg-slate-900 px-4">
       <div className="w-full max-w-md bg-white rounded-xl p-8 shadow-xl">
-        <h1 className="text-xl font-bold text-gray-900 mb-1">Create your organisation</h1>
+        <h1 className="text-xl font-bold text-gray-900 mb-1">Set up your company workspace</h1>
         <p className="text-sm text-gray-500 mb-6">
-          BuboMap is multi-tenant. Your org is the boundary for data, members, and billing.
+          Enter your company name. You can invite your team and add your systems next.
         </p>
 
         <div className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">Organisation name</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Company name</label>
             <input
               value={name}
               onChange={(e) => {
@@ -64,8 +64,9 @@ export default function OnboardingPage() {
               placeholder="Acme Corp"
             />
           </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1">URL slug</label>
+          <details className="text-sm">
+            <summary className="cursor-pointer text-xs font-medium text-gray-500">Change web address (optional)</summary>
+            <div className="mt-2">
             <div className="flex items-center gap-1 text-sm text-gray-400 mb-1">
               <span>/orgs/</span>
               <input
@@ -80,6 +81,7 @@ export default function OnboardingPage() {
             </div>
             <p className="text-xs text-gray-400">Lowercase letters, numbers, and hyphens only.</p>
           </div>
+          </details>
         </div>
 
         <button
@@ -87,7 +89,7 @@ export default function OnboardingPage() {
           disabled={!name.trim() || mutation.isPending}
           className="mt-6 w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-md py-2.5 text-sm font-medium transition-colors"
         >
-          {mutation.isPending ? "Creating..." : "Create organisation"}
+          {mutation.isPending ? "Creating..." : "Create workspace"}
         </button>
 
         {mutation.isError && (

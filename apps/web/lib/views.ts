@@ -149,7 +149,6 @@ const NAV_VIEW_IDS: ViewId[] = [
   "foundations",
   "integration-health",
   "tech-debt",
-  "products",
   "journeys",
   "investments",
 ];

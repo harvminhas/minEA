@@ -6,6 +6,7 @@ import {
   computeSlotMappingSummary,
   type BlueprintAlignmentSummary,
 } from "../reference-architectures/slot-mapping";
+import { readBlueprintVersionMeta } from "../reference-architectures/versioning";
 
 export type AgentStatusKey = "live" | "pilot" | "shadow" | "retired";
 export type AgentAutonomyKey = "assists" | "human_in_loop" | "autonomous";
@@ -118,9 +119,11 @@ export function resolveAgentStatus(obj: MinEAObject): AgentStatusKey {
   if (raw === "under_evaluation" || raw === "pilot" || raw === "planned") return "pilot";
   if (raw === "shadow" || raw === "unreviewed" || raw === "draft") return "shadow";
   if (raw === "active" || raw === "live") {
+    // "active" is the default record status, not a deliberate "Live" choice. Without an
+    // explicit agent_status, only an approved review makes the agent count as Live.
     const rev = typeof props.review_status === "string" ? props.review_status.toLowerCase() : "";
-    if (rev === "not_reviewed") return "shadow";
-    return "live";
+    if (rev === "approved") return "live";
+    return "shadow";
   }
   return "shadow";
 }
@@ -135,7 +138,8 @@ export function resolveAgentAutonomy(obj: MinEAObject): AgentAutonomyKey {
 export function resolveAgentReviewStatus(obj: MinEAObject, status: AgentStatusKey): AgentReviewKey {
   const raw = String((obj.properties ?? {}).review_status ?? "").toLowerCase();
   if (raw === "approved" || raw === "in_review" || raw === "not_reviewed") return raw;
-  return status === "live" ? "approved" : "not_reviewed";
+  // No review recorded: the agent has not been reviewed, whatever its status.
+  return "not_reviewed";
 }
 
 function resolveAgentMonthlyCost(obj: MinEAObject): { monthly: number; annual: number } {
@@ -167,11 +171,20 @@ function targetSensitivity(obj: MinEAObject): { isPii: boolean; label: string | 
   return { isPii: true, label: "Sensitive" };
 }
 
+/** True when the workspace has at least one approved blueprint version to compare agents against. */
+export function workspaceHasApprovedBlueprint(objects: readonly MinEAObject[]): boolean {
+  return objects.some(
+    (o) => o.type === "reference_architecture" && readBlueprintVersionMeta(o).lifecycleStatus === "approved",
+  );
+}
+
 export function buildAgentViewModels(
   objects: readonly MinEAObject[],
   relationships: readonly Relationship[]
 ): AgentViewModel[] {
   const byId = new Map(objects.map((o) => [o.id, o]));
+  // Without an approved blueprint there is nothing to drift from.
+  const hasApprovedBlueprint = workspaceHasApprovedBlueprint(objects);
 
   return objects
     .filter((o) => o.type === "agent")
@@ -282,9 +295,10 @@ export function buildAgentViewModels(
         (autonomy === "autonomous" && writesData) ||
         (writesData && touchesPii);
       const isOffPatternOrDrift =
-        !blueprint ||
+        hasApprovedBlueprint &&
+        (!blueprint ||
         blueprint.driftStatus !== "aligned" ||
-        Boolean(blueprint.newerApprovedVersion);
+        Boolean(blueprint.newerApprovedVersion));
 
       const governanceGaps: string[] = [];
       if (isUnowned) governanceGaps.push("No owner");

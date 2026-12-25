@@ -240,7 +240,7 @@ function EstateOverview({
       {/* Estate snapshot */}
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-testid="estate-snapshot">
         <KpiCard href={appsHref} label="Applications" value={String(snapshot.applications)} testId="kpi-applications">
-          {snapshot.activeApplications} active · {snapshot.unownedApplications} unowned
+          {snapshot.activeApplications} active · {snapshot.unownedApplications} unowned apps
         </KpiCard>
         <KpiCard
           href={agentsHref}
@@ -389,7 +389,7 @@ function EstateOverview({
                   </span>
                 </div>
                 <p className="mt-1 text-[12.5px] leading-snug text-[#5b6170]">
-                  Drop strategy decks, ARB standards, vendor contracts, or diagrams to enrich AI guidance across your model.
+                  Drop strategy decks, architecture standards, vendor contracts, or diagrams to enrich AI guidance across your model.
                 </p>
                 {isBusiness && (
                   <p className="mt-1 text-[12px] text-[#6b7289]" data-testid="documents-business-ready">

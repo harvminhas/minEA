@@ -3,7 +3,7 @@
  * Pure logic (no React) so the gallery stars, the home grid and the picker share one source of truth.
  * Stored in localStorage only (no server state); missing or broken storage falls back to the defaults.
  */
-import { REPORT_REGISTRY } from "@/lib/reports/home";
+import { REPORT_REGISTRY, reportCardBody } from "@/lib/reports/home";
 
 export type HomeFavoriteKind = "view" | "report";
 export type HomeFavoriteRef = { kind: HomeFavoriteKind; id: string };
@@ -26,7 +26,7 @@ export const HOME_FAVORITE_VIEWS = [
 
 export const HOME_FAVORITE_REGISTRY: HomeFavoriteEntry[] = [
   ...HOME_FAVORITE_VIEWS.map((view) => ({ kind: "view" as const, id: view.id, key: homeFavoriteKey({ kind: "view", id: view.id }), title: view.title, body: view.body })),
-  ...REPORT_REGISTRY.map((report) => ({ kind: "report" as const, id: report.id, key: homeFavoriteKey({ kind: "report", id: report.id }), title: report.title, body: report.body })),
+  ...REPORT_REGISTRY.map((report) => ({ kind: "report" as const, id: report.id, key: homeFavoriteKey({ kind: "report", id: report.id }), title: report.title, body: reportCardBody(report) })),
 ];
 
 /** Out of the box (until the user changes anything): Capability map, Spend, Single points of failure, AI landscape. */

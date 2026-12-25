@@ -22,7 +22,7 @@ export type SpofHost = {
 };
 
 export const REPORT_REGISTRY = [
-  { id: "renewals", category: "cost", title: "Renewals next 90 days", body: "What contracts come up before Dec 24, and what do they cost?" },
+  { id: "renewals", category: "cost", title: "Renewals next 90 days", body: "What contracts come up in the next 90 days, and what do they cost?" },
   { id: "spend", category: "cost", title: "Spend by vendor & category", body: "Where is our money going, and to whom?" },
   { id: "infrastructure-cost", category: "cost", title: "Infrastructure cost", body: "What do our platforms, servers and devices cost a year?" },
   { id: "impact", category: "risk", title: "Impact analysis", body: "What breaks if a system or vendor fails?" },
@@ -192,7 +192,9 @@ export function popularCards(
     ? { value: moneyLabel(stats.spend), detail: `/ yr · ${stats.vendorCount} vendors`, alert: false }
     : { value: "No costs tracked yet", detail: "Add", alert: false };
 
-  const ownership: CardCopy = ownersMissing.length
+  const ownership: CardCopy = rows.length === 0 && !emptyPreview
+    ? { value: "No systems yet", detail: "add apps to track ownership", alert: false }
+    : ownersMissing.length
     ? { value: String(ownersMissing.length), detail: `with no owner · ${ownersMissing.slice(0, 3).map((row) => row.name).join(", ")}`, alert: false }
     : { value: "Every record has an owner", detail: "nothing to fill in", alert: false };
 
@@ -218,4 +220,16 @@ export function topHostLine(rows: CatalogRow[], edges: HomeEdge[]): string {
   const count = hostSourceIds(top.id, edges).length;
   if (!count) return "From your relationships";
   return `${top.name} → ${countLabel(count, "app runs on it", "apps run on it")}`;
+}
+
+/** Renewals card text with the real end of the 90-day window (today + 90 days, local calendar). */
+export function renewalsNext90Body(today = new Date()): string {
+  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 90);
+  const label = end.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return `What contracts come up between today and ${label}, and what do they cost?`;
+}
+
+/** Card text for a report, filling in dates that depend on today. */
+export function reportCardBody(card: { id: string; body: string }, today = new Date()): string {
+  return card.id === "renewals" ? renewalsNext90Body(today) : card.body;
 }

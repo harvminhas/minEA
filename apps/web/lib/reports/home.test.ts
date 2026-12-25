@@ -65,7 +65,8 @@ test("empty cards do not use zero or a dash", () => {
   const cards = popularCards([], [], new Date("2026-09-28T00:00:00Z"));
   const text = JSON.stringify(cards);
   assert.equal(cards.renewals.value, "No renewal dates yet");
-  assert.equal(cards.ownership.value, "Every record has an owner");
+  assert.equal(cards.ownership.value, "No systems yet");
+  assert.equal(cards.ownership.detail, "add apps to track ownership");
   assert.equal(cards.aging.value, "Nothing out of support");
   assert.equal(cards.spend.value, "No costs tracked yet");
   assert.equal(text.includes('"0"'), false);
@@ -138,4 +139,17 @@ test("infrastructure cost is the platform run total plus the server run total", 
     object: { id: "app", name: "App", type: "application", properties: { annual_cost: 5000 } } as CatalogRow["object"],
   });
   assert.deepEqual(infraCost([platform, server, app]), { platforms: 18600, servers: 71000, total: 89600 });
+});
+
+test("renewals card shows the real end of the 90-day window", async () => {
+  const { renewalsNext90Body, reportCardBody, REPORT_REGISTRY } = await import("./home.ts");
+  assert.equal(
+    renewalsNext90Body(new Date(2026, 11, 25)),
+    "What contracts come up between today and Mar 25, 2027, and what do they cost?",
+  );
+  const renewals = REPORT_REGISTRY.find((item) => item.id === "renewals")!;
+  assert.equal(renewals.body.includes("Dec 24"), false);
+  assert.equal(reportCardBody(renewals, new Date(2026, 11, 25)).includes("Mar 25, 2027"), true);
+  const spend = REPORT_REGISTRY.find((item) => item.id === "spend")!;
+  assert.equal(reportCardBody(spend), spend.body);
 });

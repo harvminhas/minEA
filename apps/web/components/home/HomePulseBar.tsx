@@ -51,7 +51,7 @@ export function HomePulseBar({ pulse, links }: { pulse: HomePulse | null; links:
         <Sep />
         <Link href={links.owners} className={item} data-pulse="owners">
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-          <span className={strong}>{v(String(pulse?.unowned ?? 0))}</span> unowned
+          <span className={strong}>{v(String(pulse?.unowned ?? 0))}</span> unowned apps &amp; infrastructure
         </Link>
         <Sep />
         <Link href={links.health} className={item} data-pulse="health" title={pulse ? pulse.missing + " fields missing. Fill them to get better answers." : undefined}>

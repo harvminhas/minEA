@@ -25,6 +25,7 @@ import { AgentDetailDrawer } from "@/components/ai/AgentDetailDrawer";
 import {
   buildAgentViewModels,
   computeAgentKpis,
+  workspaceHasApprovedBlueprint,
   groupAgents,
   matchesAgentQuickFilter,
   type AgentGroupBy,
@@ -95,6 +96,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
     [objects]
   );
   const kpis = useMemo(() => computeAgentKpis(agents), [agents]);
+  const hasApprovedBlueprint = useMemo(() => workspaceHasApprovedBlueprint(objects), [objects]);
 
   const filteredAgents = useMemo(
     () => agents.filter((a) => matchesAgentQuickFilter(a, quickFilter)),
@@ -255,7 +257,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
                 {kpis.shadowCount}
               </p>
               <p className="text-[11.5px] font-medium text-amber-800/90 mt-1">
-                {kpis.shadowCount > 0 ? "Need ARB review" : "All reviewed"}
+                {kpis.shadowCount > 0 ? "Need review" : agents.length === 0 ? "No agents yet" : "All reviewed"}
               </p>
             </button>
 
@@ -413,7 +415,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
                   ["unowned", "Unowned (" + counts.unowned + ")"],
                   ["writes", "Writes data (" + counts.writes + ")"],
                   ["pii", "Touches PII (" + counts.pii + ")"],
-                  ["drift", "Off-pattern / Drift (" + counts.drift + ")"],
+                  ["drift", hasApprovedBlueprint ? "Off-pattern / Drift (" + counts.drift + ")" : "No blueprint to compare"],
                 ] as [AgentQuickFilter, string][]
               ).map(([key, label]) => (
                 <button
@@ -456,7 +458,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
               </div>
               <h2 className="text-[15px] font-semibold text-[#1c2230]">No AI agents mapped yet</h2>
               <p className="text-[13px] text-[#6b7289] max-w-md mx-auto mt-1">
-                Track live, pilot, and shadow AI agents across business areas, map them to your Reference AI Harness blueprint, and spot governance gaps.
+                Add the AI agents and copilots in use; link them to a blueprint later.
               </p>
               {canEdit && (
                 <button

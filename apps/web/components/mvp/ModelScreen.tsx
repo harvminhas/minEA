@@ -17,6 +17,7 @@ import { AiAgentsPage } from "@/components/ai/AiAgentsPage";
 import { ModelOverview } from "@/components/mvp/ModelOverview";
 import { platformsPath } from "@/lib/model-legacy-paths";
 import { describeTypes } from "@/lib/ask/deterministic";
+import { sectionCountLabel } from "@/lib/section-count-label";
 import { VendorsHub } from "@/components/vendors/VendorsHub";
 import { moneyLabel, rowForPanel, vendorPanelRow, vendorRollup, type CatalogRow } from "@/lib/model-catalog";
 import { applyCatalogWrite, useModelCatalog } from "@/lib/use-model-catalog";
@@ -300,7 +301,7 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
               </p>
                 <h1 className="text-[22px] font-semibold text-[#1c2230]">
                   {SECTION_TITLE[section]}{" "}
-                  <span className="text-[14px] font-normal text-[#8b90a0]">{filtered.length ? describeTypes(filtered.map((row) => row.typeLabel)) : "none"}</span>
+                  <span className="text-[14px] font-normal text-[#8b90a0]">{filtered.length ? sectionCountLabel(SECTION_TITLE[section], describeTypes(filtered.map((row) => row.typeLabel))) : "none"}</span>
                   {section === "applications" && <AppPlatformHelp />}
                 </h1>
               </div>
@@ -436,7 +437,9 @@ export function ModelScreen({ section, selectedId }: { section: ModelSection; se
             {!hideList && catalog.isLoading && <p className="text-[13px] text-[#8b90a0]">Loading…</p>}
             {!hideList && !catalog.isLoading && filtered.length === 0 && (
               <p className="rounded-xl border border-dashed border-[#e6e8ee] px-4 py-10 text-center text-[13px] text-[#8b90a0]">
-                Nothing matches. Add one, or clear the filters.
+                {section === "applications" && source.length === 0
+                  ? "No applications yet — add or paste your apps."
+                  : "Nothing matches. Add one, or clear the filters."}
               </p>
             )}
 

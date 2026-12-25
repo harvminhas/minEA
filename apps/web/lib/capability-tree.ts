@@ -296,6 +296,11 @@ export function flatten(nodes: readonly TreeNode[], depth: HeatDepth): TreeNode[
   return nodes.flatMap((d) => d.children.flatMap((c) => (c.children.length ? c.children : [c])));
 }
 
+/** Real activities (level 3) in the tree. Capabilities with no activities are not counted. */
+export function countActivities(tree: readonly TreeNode[]): number {
+  return flatten(tree, "l3").filter((node) => node.level === 3).length;
+}
+
 export function heatClass(node: TreeNode, metric: HeatMetric): string {
   if (metric === "coverage") {
     return { gap: "c-gap", partial: "c-fair", mostly: "c-ok", covered: "c-good" }[node.coverage];

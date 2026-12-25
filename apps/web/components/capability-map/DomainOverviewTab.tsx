@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
+import { Pencil } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import type { CapabilityMapCapability, DomainDetail, MinEAObject } from "@minea/types";
@@ -29,6 +31,8 @@ interface Props {
   domain: DomainDetail;
   onSwitchTab: (tab: DomainTab) => void;
   onEditCapability?: (capability: CapabilityMapCapability) => void;
+  /** Detail page for a capability in this domain. */
+  capabilityHref: (capability: CapabilityMapCapability) => string;
   onRefresh: () => void;
 }
 
@@ -87,9 +91,11 @@ function TabLinkButton({ label, onClick }: { label: string; onClick: () => void 
 
 function CapabilityRow({
   capability,
+  href,
   onEdit,
 }: {
   capability: CapabilityMapCapability;
+  href: string;
   onEdit?: () => void;
 }) {
   const coverage = capabilityCoverageDisplay(capability);
@@ -113,14 +119,31 @@ function CapabilityRow({
     </>
   );
 
-  if (!onEdit) {
-    return <div className={className}>{content}</div>;
-  }
-
   return (
-    <button type="button" onClick={onEdit} className={cn(className, "hover:bg-gray-50")}>
-      {content}
-    </button>
+    <div className="group flex items-center gap-1">
+      <Link
+        href={href}
+        data-testid="domain-capability-link"
+        className={cn(className, "min-w-0 flex-1 hover:bg-gray-50")}
+      >
+        {content}
+      </Link>
+      {onEdit && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onEdit();
+          }}
+          aria-label={"Rename " + capability.name}
+          title="Rename"
+          data-testid="domain-capability-rename"
+          className="flex-shrink-0 rounded-md p-1.5 text-gray-400 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-700 focus:opacity-100 group-hover:opacity-100"
+        >
+          <Pencil size={13} />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -166,7 +189,7 @@ function RoadmapPreview({ item, onOpen }: { item: MinEAObject; onOpen: () => voi
   );
 }
 
-export function DomainOverviewTab({ domain, onSwitchTab, onEditCapability, onRefresh }: Props) {
+export function DomainOverviewTab({ domain, onSwitchTab, onEditCapability, capabilityHref, onRefresh }: Props) {
   const { canEdit } = usePermissions();
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug } = useTenancy();
@@ -310,6 +333,7 @@ export function DomainOverviewTab({ domain, onSwitchTab, onEditCapability, onRef
                     <CapabilityRow
                       key={cap.id}
                       capability={cap}
+                      href={capabilityHref(cap)}
                       onEdit={onEditCapability ? () => onEditCapability(cap) : undefined}
                     />
                   ))

@@ -10,7 +10,7 @@ import { useWorkspaceSetup } from "@/lib/setup/use-setup";
 import { useModelCatalog } from "@/lib/use-model-catalog";
 import { useImpactGraph } from "@/lib/impact/use-impact-graph";
 import { aiLandscape } from "@/lib/ai/landscape";
-import { EXAMPLE_REPORT_STATS, REPORT_REGISTRY } from "@/lib/reports/home";
+import { EXAMPLE_REPORT_STATS, REPORT_REGISTRY, reportCardBody } from "@/lib/reports/home";
 import { reportHref, reportStat, reportStatsContext, type ReportStat } from "@/lib/reports/report-stats";
 import { useHomeFavorites } from "@/lib/use-home-favorites";
 import { FavoriteHint, FavoriteStar } from "@/components/home/FavoriteStar";
@@ -74,7 +74,7 @@ export function ReportsScreen() {
                 <div className="min-w-0 flex-1 text-[14px] font-semibold text-[#1c2230]">{card.title}</div>
                 <FavoriteStar pinned={pinned} disabled={favorites.full} onToggle={() => favorites.toggle(ref)} className="-mr-2 -mt-1.5" />
               </div>
-              <p className="mt-1 min-h-[40px] text-[12px] leading-5 text-[#6b7289]">{card.body}</p>
+              <p className="mt-1 min-h-[40px] text-[12px] leading-5 text-[#6b7289]">{reportCardBody(card)}</p>
               <div className={`mt-3 text-[18px] font-semibold ${stat.alert ? "text-[#b42318]" : "text-[#1c2230]"}`}>{stat.value}</div>
               {stat.detail && <div className="text-[12px] text-[#8b90a0]">{stat.detail}</div>}
             </Link>

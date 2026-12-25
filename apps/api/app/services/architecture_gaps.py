@@ -61,7 +61,7 @@ async def compute_architecture_gaps(
             {
                 "type": "gap",
                 "severity": "high",
-                "title": f"{len(caps_without_system)} capabilit{'ies' if len(caps_without_system) != 1 else 'y'} have no system",
+                "title": f"{len(caps_without_system)} capabilit{'ies have' if len(caps_without_system) != 1 else 'y has'} no system",
                 "examples": [c.name for c in caps_without_system[:5]],
                 "impact_note": "These may be manual or unmapped — worth reviewing.",
                 "affected_object_ids": [str(c.id) for c in caps_without_system],

@@ -264,3 +264,14 @@ test("tilesInDomain keeps a domain and the capabilities or activities under it",
   const l3 = tilesInDomain(flatten(tree, "l3"), "fin");
   assert.deepEqual(l3.map((n) => n.id), ["inv"]);
 });
+
+test("header activities count counts real activities only, not capabilities", async () => {
+  const { countActivities } = await import("./capability-tree");
+  const objects = [o("d", "business_domain", "Finance")];
+  for (let i = 0; i < 33; i++) objects.push(o("c" + i, "capability", "Capability " + i, { domain_id: "d" }));
+  const tree = buildCapabilityTree(objects, []);
+  assert.equal(flatten(tree, "l3").length, 33);
+  assert.equal(countActivities(tree), 0);
+  const withActs = [...objects, o("a1", "capability", "Act 1", { domain_id: "d", parent_id: "c0" }), o("a2", "capability", "Act 2", { domain_id: "d", parent_id: "c1" })];
+  assert.equal(countActivities(buildCapabilityTree(withActs, [])), 2);
+});

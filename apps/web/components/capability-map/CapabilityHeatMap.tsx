@@ -7,6 +7,7 @@ import type { MinEAObject, Relationship } from "@minea/types";
 import type { CatalogRow } from "@/lib/model-catalog";
 import {
   buildCapabilityTree,
+  countActivities,
   flatten,
   heatClass,
   heatMeta,
@@ -211,6 +212,8 @@ export function CapabilityHeatMap({
     edges.filter((e) => e.type === "supported_by" && appIds.has(e.to_object_id)).map((e) => e.to_object_id),
   );
   const leaves = flatten(tree, "l3");
+  // Real activities only (level 3). A capability with no activities is a leaf for coverage, but not an activity.
+  const activityCount = countActivities(tree);
   const gaps = leaves.filter((n) => n.uniqueAppIds.length === 0).length;
   const spend = rows.filter((row) => linked.has(row.id)).reduce((sum, row) => sum + (row.annualCostNumber ?? 0), 0);
   const capCount = flatten(tree, "l2").length;
@@ -221,7 +224,7 @@ export function CapabilityHeatMap({
         data-testid="heat-kpi-strip"
         className="mb-3 flex flex-wrap items-center gap-y-1.5 rounded-[10px] border border-[#e2e8f0] bg-white px-4 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
       >
-        <Kpi value={String(leaves.length)} label="activities" extra={<><span className="text-[#cbd5e1]">·</span> <b className="text-[15px] font-bold text-[#0f172a]">{capCount}</b> capabilities</>} />
+        <Kpi value={String(activityCount)} label="activities" extra={<><span className="text-[#cbd5e1]">·</span> <b className="text-[15px] font-bold text-[#0f172a]">{capCount}</b> capabilities</>} />
         <Sep />
         <Kpi value={linked.size + " / " + appIds.size} label="apps linked" />
         <Sep />

@@ -62,6 +62,7 @@ export function useOwnershipData() {
     teams: teams.data?.items ?? [],
     contacts: contacts.data?.items ?? [],
     loading: ownership.isPending,
+    listsLoaded: Boolean(teams.data) && Boolean(contacts.data),
     failed: ownership.isError,
   };
 }

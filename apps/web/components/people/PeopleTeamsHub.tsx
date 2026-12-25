@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { Plus, Search } from "lucide-react";
@@ -28,8 +29,18 @@ const th = "px-4 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.
 export function PeopleTeamsHub({ tab }: { tab: PeopleTab }) {
   const { basePath } = useTenancy();
   const data = useOwnershipData();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  // Landing on People & teams with teams but no people yet: open Teams instead of "No people yet".
+  // Clicking the People tab (?people=1) still shows People.
+  const explicitPeople = searchParams.get("people") === "1";
+  const preferTeams =
+    tab === "people" && !explicitPeople && data.listsLoaded && data.contacts.length === 0 && data.teams.length > 0;
+  useEffect(() => {
+    if (preferTeams) router.replace(`${basePath}/people/teams`);
+  }, [preferTeams, router, basePath]);
   const tabs: { key: PeopleTab; label: string; href: string }[] = [
-    { key: "people", label: `People (${data.contacts.length})`, href: `${basePath}/people/contacts` },
+    { key: "people", label: `People (${data.contacts.length})`, href: `${basePath}/people/contacts?people=1` },
     { key: "teams", label: `Teams (${data.teams.length})`, href: `${basePath}/people/teams` },
     { key: "roles", label: "Ownership roles", href: `${basePath}/people/roles` },
   ];
@@ -38,7 +49,7 @@ export function PeopleTeamsHub({ tab }: { tab: PeopleTab }) {
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-[22px] font-semibold">People &amp; teams</h1>
         <span className={cn("rounded-full px-2.5 py-1 text-[12px] font-medium", data.unowned ? "bg-amber-50 text-amber-700" : "bg-[#f4f5f8] text-[#8b90a0]")}>
-          {data.unowned} unowned
+          {data.unowned} unowned records
         </span>
       </div>
       <nav className="mb-4 flex gap-5 border-b border-[#e6e8ee] text-[13px]">
