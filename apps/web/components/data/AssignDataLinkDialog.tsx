@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
 import { useTenancy } from "@/lib/tenancy";
-import { objectsApi, processesApi } from "@/lib/api-client";
+import { objectsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import type { DataLinkSection } from "@/lib/data-utils";
 
@@ -71,28 +71,6 @@ function useEntityOptions(entityKind: string) {
     enabled: enabled && OBJECT_KINDS.has(entityKind),
   });
 
-  const processesQuery = useQuery({
-    queryKey: ["processes", orgSlug, workspaceSlug],
-    queryFn: async () => {
-      const token = await getToken();
-      if (!token) throw new Error("Not signed in");
-      return processesApi.list(orgSlug, workspaceSlug, token);
-    },
-    enabled: enabled && entityKind === "process",
-  });
-
-  if (entityKind === "process") {
-    return {
-      options: (processesQuery.data?.items ?? []).map((p) => ({
-        id: p.id,
-        name: p.name,
-        subtitle: p.status,
-      })),
-      isLoading: processesQuery.isLoading,
-      isError: processesQuery.isError,
-      error: processesQuery.error,
-    };
-  }
 
   return {
     options: (objectsQuery.data?.items ?? []).map((o) => ({

@@ -179,7 +179,6 @@ def _empty_metrics() -> WorkspaceSummaryRead:
         capability_count=0,
         system_count=0,
         product_count=0,
-        process_count=0,
         journey_count=0,
         investment_count=0,
         map_initialized=False,

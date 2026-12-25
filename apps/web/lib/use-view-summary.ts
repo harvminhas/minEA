@@ -23,14 +23,12 @@ export function useWorkspaceSummaryInContext() {
 
 /** Whether a view has enough repository data to load its heavy endpoint. */
 export function viewHasRepositoryData(
-  viewId: ViewId | "processes",
+  viewId: ViewId,
   metrics: WorkspaceMetrics
 ): boolean {
   switch (viewId) {
     case "products":
       return metrics.productCount > 0;
-    case "processes":
-      return metrics.processCount > 0;
     case "journeys":
       return metrics.journeyCount > 0;
     case "investments":
@@ -49,7 +47,7 @@ export function viewHasRepositoryData(
 /**
  * Gate view pages on workspace summary — skip list/heatmap fetches when counts are zero.
  */
-export function useViewDataGate(viewId: ViewId | "processes") {
+export function useViewDataGate(viewId: ViewId) {
   const { orgSlug, workspaceSlug } = useTenancy();
   const shareSession = useShareSession();
   const { data: metrics, isPending: summaryPending, isFetching: summaryFetching } =

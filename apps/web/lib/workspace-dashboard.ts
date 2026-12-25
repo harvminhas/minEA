@@ -1,14 +1,13 @@
 import type { LucideIcon } from "lucide-react";
 import type { AiInsight } from "@minea/types";
 import type { ViewConfig, ViewId } from "@/lib/views";
-import { NAV_VIEWS, PROCESSES_VIEW } from "@/lib/views";
+import { NAV_VIEWS } from "@/lib/views";
 
 export interface WorkspaceMetrics {
   domainCount: number;
   capabilityCount: number;
   systemCount: number;
   productCount: number;
-  processCount: number;
   journeyCount: number;
   investmentCount: number;
   mapInitialized: boolean;
@@ -66,9 +65,8 @@ export function buildViewRequirements(
 ): ViewRequirement[] {
   const capMap = `${basePath}/business/capabilities`;
   const products = `${basePath}/strategy/products`;
-  const processes = `${basePath}/views/processes`;
   const journeys = `${basePath}/views/journeys`;
-  const investments = `${basePath}/views/investments`;
+  const investments = `${basePath}/strategy/roadmaps?tab=investments`;
 
   switch (viewId) {
     case "products":
@@ -84,15 +82,6 @@ export function buildViewRequirements(
           met: metrics.capabilityCount > 0,
           actionLabel: "Add",
           actionHref: capMap,
-        },
-      ];
-    case "processes":
-      return [
-        {
-          label: "At least one process",
-          met: metrics.processCount > 0,
-          actionLabel: "Add",
-          actionHref: processes,
         },
       ];
     case "journeys":
@@ -148,7 +137,6 @@ export function isWorkspaceEmpty(metrics: WorkspaceMetrics): boolean {
     metrics.capabilityCount === 0 &&
     metrics.systemCount === 0 &&
     metrics.productCount === 0 &&
-    metrics.processCount === 0 &&
     metrics.journeyCount === 0 &&
     metrics.investmentCount === 0
   );
@@ -456,7 +444,6 @@ export function dashboardPrimaryCta(
   return null;
 }
 
-const DASHBOARD_EXTRA_VIEWS: ViewConfig[] = [PROCESSES_VIEW];
 
 export function buildZeroStateViewCards(
   basePath: string,
@@ -492,7 +479,7 @@ export function buildDashboardViewCards(
   basePath: string,
   metrics: WorkspaceMetrics
 ): DashboardViewCard[] {
-  const allViews = [...NAV_VIEWS, ...DASHBOARD_EXTRA_VIEWS];
+  const allViews = NAV_VIEWS;
   const galleryHref = `${basePath}/views`;
 
   return allViews.map((view) => {
@@ -514,7 +501,7 @@ export function buildDashboardViewCards(
 }
 
 export function viewReadiness(
-  viewId: ViewId | "processes",
+  viewId: ViewId,
   metrics: WorkspaceMetrics
 ): { ready: boolean; statusLabel: string; statusTone: ViewStatusTone } {
   switch (viewId) {
@@ -534,14 +521,6 @@ export function viewReadiness(
         statusLabel: `${metrics.productCount} product${metrics.productCount === 1 ? "" : "s"} · all mapped`,
         statusTone: "healthy",
       };
-    case "processes":
-      return metrics.processCount > 0
-        ? {
-            ready: true,
-            statusLabel: `${metrics.processCount} process${metrics.processCount === 1 ? "" : "es"} mapped`,
-            statusTone: "healthy",
-          }
-        : { ready: false, statusLabel: "Needs processes", statusTone: "needs" };
     case "journeys":
       return metrics.journeyCount > 0
         ? {

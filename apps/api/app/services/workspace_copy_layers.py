@@ -4,7 +4,7 @@ from __future__ import annotations
 
 WORKSPACE_COPY_LAYERS: list[dict[str, str]] = [
     {"id": "strategy", "label": "Strategy", "subtitle": "Products, Roadmaps"},
-    {"id": "business", "label": "Business", "subtitle": "Capabilities, Processes"},
+    {"id": "business", "label": "Business", "subtitle": "Capabilities"},
     {"id": "application", "label": "Application", "subtitle": "Systems, Components"},
     {"id": "integration", "label": "Integration", "subtitle": "APIs, Events"},
     {"id": "data", "label": "Data", "subtitle": "Entities, Stores, Domains"},

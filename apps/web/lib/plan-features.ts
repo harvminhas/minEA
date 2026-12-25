@@ -168,7 +168,6 @@ export function planAllowsShareResource(
       "views/tech-debt",
       "views/journeys",
       "views/investments",
-      "views/processes",
     ]);
     return !!resourceKey && shareable.has(resourceKey);
   }

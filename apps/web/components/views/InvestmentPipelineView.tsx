@@ -134,7 +134,7 @@ function InitiativeRow({
 
 const investmentsView = getView("investments");
 
-export function InvestmentPipelineView() {
+export function InvestmentPipelineView({ onSwitchToInitiatives }: { onSwitchToInitiatives?: () => void } = {}) {
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug, summaryPending, showEmptyFromSummary, skipHeavyFetch } =
     useViewDataGate("investments");
@@ -171,8 +171,17 @@ export function InvestmentPipelineView() {
         <h2 className="font-semibold text-gray-900 mb-2">{investmentsView.emptyTitle}</h2>
         <p className="text-sm text-gray-500 mb-2">{investmentsView.emptyDescription}</p>
         <p className="text-xs text-gray-400">
-          Add initiatives in Strategy → Roadmap to populate the investment pipeline.
+          Add initiatives in the Initiatives tab to populate the investment pipeline.
         </p>
+        {onSwitchToInitiatives && (
+          <button
+            type="button"
+            onClick={onSwitchToInitiatives}
+            className="mt-3 text-sm text-indigo-600 hover:underline"
+          >
+            Go to Initiatives →
+          </button>
+        )}
       </div>
     );
   }
@@ -195,8 +204,17 @@ export function InvestmentPipelineView() {
       <div className="rounded-xl border border-gray-200 bg-white p-10 text-center max-w-lg">
         <p className="text-sm text-gray-500 mb-2">No roadmap items yet.</p>
         <p className="text-xs text-gray-400">
-          Add initiatives in Strategy → Roadmap to populate the investment pipeline.
+          Add initiatives in the Initiatives tab to populate the investment pipeline.
         </p>
+        {onSwitchToInitiatives && (
+          <button
+            type="button"
+            onClick={onSwitchToInitiatives}
+            className="mt-3 text-sm text-indigo-600 hover:underline"
+          >
+            Go to Initiatives →
+          </button>
+        )}
       </div>
     );
   }
@@ -208,8 +226,8 @@ export function InvestmentPipelineView() {
           {items.length} roadmap item{items.length === 1 ? "" : "s"}, none in the active pipeline.
         </p>
         <p className="text-xs text-gray-400">
-          Items marked delivered (prior years), deferred, or cancelled are excluded. Update status on
-          Strategy → Roadmap to include them here.
+          Items marked delivered (prior years), deferred, or cancelled are excluded. Update their
+          status in the Initiatives tab to include them here.
         </p>
       </div>
     );

@@ -8,7 +8,6 @@ import {
   journeysApi,
   objectsApi,
   peopleApi,
-  processesApi,
   productsApi,
 } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
@@ -69,7 +68,6 @@ async function resolveCount(
   cache: {
     capabilityMap?: { domains: number; capabilities: number };
     products?: number;
-    processes?: number;
     roles?: number;
     teams?: number;
     contacts?: number;
@@ -84,13 +82,6 @@ async function resolveCount(
         cache.products = res.total;
       }
       return cache.products;
-    }
-    case "processes": {
-      if (cache.processes === undefined) {
-        const res = await processesApi.list(orgSlug, workspaceSlug, token);
-        cache.processes = res.total;
-      }
-      return cache.processes;
     }
     case "capability-map": {
       if (!cache.capabilityMap) {
@@ -184,7 +175,7 @@ async function fetchNavCounts(
   return counts;
 }
 
-/** People, products, processes, and the capability map stay on SQL. Object totals come from the catalog. */
+/** People, products, and the capability map stay on SQL. Object totals come from the catalog. */
 export function useModelNavExtras(orgSlug: string, workspaceSlug: string) {
   const { getToken } = useAuth();
   const enabled = useAuthQueryEnabled(orgSlug, workspaceSlug);
@@ -195,12 +186,11 @@ export function useModelNavExtras(orgSlug: string, workspaceSlug: string) {
     queryFn: async () => {
       const token = await getToken();
       if (!token) throw new Error("Not authenticated");
-      const [roles, teams, contacts, products, processes, capability, journeys] = await Promise.all([
+      const [roles, teams, contacts, products, capability, journeys] = await Promise.all([
         peopleApi.listRoles(orgSlug, workspaceSlug, token),
         peopleApi.listTeams(orgSlug, workspaceSlug, token),
         peopleApi.listContacts(orgSlug, workspaceSlug, token),
         productsApi.list(orgSlug, workspaceSlug, token),
-        processesApi.list(orgSlug, workspaceSlug, token),
         capabilityMapApi.getStatus(orgSlug, workspaceSlug, token),
         journeysApi.list(orgSlug, workspaceSlug, token).catch(() => ({ total: 0 })),
       ]);
@@ -209,7 +199,6 @@ export function useModelNavExtras(orgSlug: string, workspaceSlug: string) {
         "people/teams": teams.total,
         "people/contacts": contacts.total,
         "strategy/products": products.total,
-        "views/processes": processes.total,
         "views/journeys": journeys.total,
         "business/capabilities": capability.domain_count + capability.capability_count,
       } as Record<string, number>;

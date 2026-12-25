@@ -23,8 +23,8 @@ test("the old view pages keep the Views sidebar on purpose", () => {
   assert.equal(orgShellFor(`${ws}/embed/x`, "views"), "embed");
 });
 
-test("Processes and Investments use the Model layout and sidebar", () => {
-  for (const page of ["processes", "investments"]) {
+test("Investments uses the Model layout and sidebar; Processes redirects from it", () => {
+  for (const page of ["investments"]) {
     assert.equal(orgShellFor(`${ws}/views/${page}`, "views"), "mvp", page);
   }
   assert.equal(orgShellFor(`${ws}/views/journeys`, "views"), "legacy");

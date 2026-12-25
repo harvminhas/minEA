@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
 import { usePermissions } from "@/lib/use-permissions";
-import { peopleApi, processesApi, productsApi, relationshipsApi } from "@/lib/api-client";
+import { peopleApi, productsApi, relationshipsApi } from "@/lib/api-client";
 import { applyCatalogWrite, catalogQueryKey } from "@/lib/use-model-catalog";
 import { useQueryClient } from "@tanstack/react-query";
 import type { MappedLink } from "@/lib/capability-mapping";
@@ -39,7 +39,6 @@ export function CapabilityRelationshipsSection({
     void queryClient.invalidateQueries({ queryKey: ["capability-map", orgSlug, workspaceSlug] });
     void queryClient.invalidateQueries({ queryKey: ["capability-mapping-lists", orgSlug, workspaceSlug] });
     void queryClient.invalidateQueries({ queryKey: ["entity-accountabilities"] });
-    void queryClient.invalidateQueries({ queryKey: ["processes"] });
     void queryClient.invalidateQueries({ queryKey: ["products"] });
     void queryClient.invalidateQueries({ queryKey: ["relationships"] });
   };
@@ -54,8 +53,6 @@ export function CapabilityRelationshipsSection({
       if (link.kind === "relationship") {
         await relationshipsApi.delete(orgSlug, workspaceSlug, link.id, token);
         applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { removeRelationshipId: link.id });
-      } else if (link.kind === "process") {
-        await processesApi.removeCapability(orgSlug, workspaceSlug, link.targetId, link.scopeId, token);
       } else if (link.kind === "product") {
         const product = queryClient.getQueryData<{ items: Product[] }>(["products", orgSlug, workspaceSlug]);
         // Fall back to a get if the list cache is a different shape.

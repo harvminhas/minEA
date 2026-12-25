@@ -10,7 +10,6 @@ import {
   Calendar,
   Cloud,
   Database,
-  Landmark,
   Layers,
   LayoutGrid,
   Lock,
@@ -19,7 +18,6 @@ import {
   Shield,
   Sparkles,
   Users,
-  Workflow,
 } from "lucide-react";
 import { useTenancy } from "@/lib/tenancy";
 import { type ModelSection } from "@/lib/mvp-paths";
@@ -31,10 +29,7 @@ import {
   BLUEPRINTS_HUB_PATH,
   modelNavGroups,
   platformsCloudCount,
-  visibleModelNavGroups,
-  type HiddenCounts,
 } from "@/lib/architecture-nav";
-import { useArchitectureAdvanced } from "@/lib/use-architecture-advanced";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { readSidebarCollapsed, writeSidebarCollapsed } from "@/lib/model-sidebar-collapsed";
 import { groupBlueprintFamilies } from "@/lib/reference-architectures/versioning";
@@ -49,7 +44,6 @@ const ICONS: Record<string, SidebarIcon> = {
   "data-model": Layers,
   "data-domains": Layers,
   "sensitive-data": Lock,
-  processes: Workflow,
   applications: Boxes,
   "ai-agents": Bot,
   platforms: Cloud,
@@ -60,7 +54,6 @@ const ICONS: Record<string, SidebarIcon> = {
   people: Users,
   "blueprints-draw": Sparkles,
   roadmap: Calendar,
-  investments: Landmark,
 };
 
 function useSubnavOpen() {
@@ -123,7 +116,6 @@ export function ModelSidebar({
     const wanted = new Set(types);
     return objects.filter((object) => wanted.has(object.type)).length;
   };
-  const extra = (segment: string) => (extras ? extras[segment] ?? 0 : undefined);
 
   const connections = countTypes(["integration_flow", "api", "event", "tool"]);
   const people = extras
@@ -131,11 +123,6 @@ export function ModelSidebar({
     : undefined;
   const locations = catalog.data ? catalog.data.locations?.length ?? 0 : undefined;
   const platforms = countTypes(["cloud_service"]);
-
-  const hidden: HiddenCounts = {
-    processes: extra("views/processes"),
-  };
-  const arch = useArchitectureAdvanced(orgSlug ?? "", workspaceSlug ?? "", hidden);
 
   const counts: Record<string, number | undefined> = {
     applications: countTypes(["application"]),
@@ -150,7 +137,6 @@ export function ModelSidebar({
     "sensitive-data": countTypes(["data_object"]),
     "data-stores": countTypes(["data_store"]),
     "data-domains": countTypes(["data_domain"]),
-    processes: hidden.processes,
     roadmap: countTypes(["roadmap_item"]),
   };
 
@@ -158,7 +144,7 @@ export function ModelSidebar({
   const blueprintFamilies = groupBlueprintFamilies(objects ?? []);
   const hubHref = `${basePath}${BLUEPRINTS_HUB_PATH}`;
 
-  const sections = visibleModelNavGroups(modelNavGroups(basePath), arch.advanced, pathname).map((group) => {
+  const sections = modelNavGroups(basePath).map((group) => {
     const items = group.items.map((item): SidebarNavItem => ({
       label: item.label,
       href: item.href,
@@ -206,9 +192,6 @@ export function ModelSidebar({
       collapsed={collapsed}
       onToggle={() => setCollapsed(!collapsed)}
       sections={sections}
-      advanced={arch.advanced}
-      onAdvanced={arch.setAdvanced}
-      advancedError={arch.error}
       subnav={subnav}
       completeness={catalog.data ? stats.completeness : null}
       completenessLabel={completenessLabel}

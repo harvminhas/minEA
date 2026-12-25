@@ -85,7 +85,7 @@ export function entityPath(
     case "product":
       return `${basePath}/strategy/products`;
     case "process":
-      return `${basePath}/views/processes`;
+      return null;
     case "capability":
     case "business_domain":
       return `${basePath}/business/capabilities`;
@@ -152,14 +152,6 @@ export function groupAccountabilities(
   }
 
   sections.push(
-    {
-      key: "processes",
-      title: "Processes",
-      subtitle: sectionSubtitle(LINK_KINDS_BY_ENTITY.process),
-      entityKind: "process",
-      linkKinds: LINK_KINDS_BY_ENTITY.process,
-      items: byEntity("process"),
-    },
     {
       key: "systems",
       title: "Systems",

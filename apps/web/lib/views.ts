@@ -1,10 +1,9 @@
 import type { LucideIcon } from "lucide-react";
-import { AlertTriangle, ArrowLeftRight, GitBranch, Layers, Map, Package, TrendingUp } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Layers, Map, Package, TrendingUp } from "lucide-react";
 
 /** v1 fixed views — not user-defined (spec §2). */
 export type ViewId =
   | "products"
-  | "processes"
   | "journeys"
   | "investments"
   | "tech-debt"
@@ -45,23 +44,6 @@ export const PRODUCTS_VIEW: ViewConfig = {
   emptyCta: "Add your first product",
 };
 
-/** Processes lives under Repository → Business in the sidebar, not under Views. */
-export const PROCESSES_VIEW: ViewConfig = {
-  id: "processes",
-  label: "Processes",
-  description: "End-to-end process flows",
-  drawerDescription:
-    "End-to-end flows with stages and cycle times — spot bottlenecks and link each stage to the capabilities it needs.",
-  segment: "views/processes",
-  icon: GitBranch,
-  color: "#0ea5e9",
-  anchorQuestion: "Show me our end-to-end processes with cycle time per stage.",
-  emptyTitle: "No processes yet",
-  emptyDescription:
-    "A process is an end-to-end flow with stages — like Order to cash, Hiring a new employee or Handling a support ticket. Add stages, link required capabilities, and enter cycle times to spot bottlenecks.",
-  emptyCta: "Add your first process",
-};
-
 /** Product portfolio + v1 views — used in Views sidebar and split panel picker. */
 export const VIEWS_V1: ViewConfig[] = [
   {
@@ -91,7 +73,7 @@ export const VIEWS_V1: ViewConfig[] = [
     anchorQuestion: "Show me our active and proposed investments, ranked by impact.",
     emptyTitle: "No investments yet",
     emptyDescription:
-      "An investment targets a realization with a hypothesis and expected impact. Start from a bottleneck in Processes or the Capability map, or create one here.",
+      "An investment targets a realization with a hypothesis and expected impact. Start from a bottleneck in the Capability map, or create one here.",
     emptyCta: "Propose an investment",
   },
   {
@@ -142,7 +124,7 @@ export const VIEWS_V1: ViewConfig[] = [
   },
 ];
 
-const ALL_VIEWS_LIST: ViewConfig[] = [PRODUCTS_VIEW, PROCESSES_VIEW, ...VIEWS_V1];
+const ALL_VIEWS_LIST: ViewConfig[] = [PRODUCTS_VIEW, ...VIEWS_V1];
 
 /** Sidebar / Views mode nav order */
 const NAV_VIEW_IDS: ViewId[] = [
@@ -159,21 +141,21 @@ export const NAV_VIEWS: ViewConfig[] = NAV_VIEW_IDS.map(
 
 const ALL_VIEWS: ViewConfig[] = ALL_VIEWS_LIST;
 
-/** All views that can render in the split panel (includes Processes). */
-export const SPLIT_PANEL_VIEWS: ViewConfig[] = [...NAV_VIEWS, PROCESSES_VIEW];
+/** All views that can render in the split panel. */
+export const SPLIT_PANEL_VIEWS: ViewConfig[] = [...NAV_VIEWS];
 
 export function isViewsAreaPath(pathname: string): boolean {
   return /\/views(\/|$)/.test(pathname);
 }
 
 /** Views pages that render in the Model layout and sidebar, not the old Views shell. */
-export const MODEL_LAYOUT_VIEWS = ["processes", "investments"] as const;
+export const MODEL_LAYOUT_VIEWS = ["investments"] as const;
 const MODEL_LAYOUT_VIEW_RE = new RegExp(`/views/(${MODEL_LAYOUT_VIEWS.join("|")})(/|$)`);
 export function isModelLayoutViewPath(pathname: string): boolean {
   return MODEL_LAYOUT_VIEW_RE.test(pathname);
 }
 
-/** Views tab routes. Processes and Investments stay with Model, not this nav. */
+/** Views tab routes. Investments stays with Model, not this nav. */
 export function isViewsModePath(pathname: string): boolean {
   return isViewsAreaPath(pathname) && !isModelLayoutViewPath(pathname);
 }

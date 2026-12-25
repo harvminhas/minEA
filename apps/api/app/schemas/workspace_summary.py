@@ -10,7 +10,6 @@ class WorkspaceSummaryRead(BaseModel):
     capability_count: int
     system_count: int
     product_count: int
-    process_count: int
     journey_count: int
     investment_count: int
     map_initialized: bool

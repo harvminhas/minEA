@@ -12,7 +12,6 @@ export type NavCountSource =
   | { kind: "objects"; type: ObjectType }
   | { kind: "objects-multi"; types: ObjectType[] }
   | { kind: "products" }
-  | { kind: "processes" }
   | { kind: "capability-map" }
   | { kind: "people-roles" }
   | { kind: "people-teams" }
@@ -151,7 +150,6 @@ export const REPOSITORY_LAYERS: RepositoryLayer[] = [
         segment: "business/capabilities",
         countSource: { kind: "capability-map" },
       },
-      { label: "Processes", segment: "views/processes", countSource: { kind: "processes" } },
     ],
   },
   {

@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X, Search } from "lucide-react";
 import { type MinEAObject, type ObjectListResponse, type ObjectType, type Relationship, type RelationshipType, ALLOWED_TRIPLES, relationshipLabelFor } from "@minea/types";
-import { objectsApi, peopleApi, processesApi, productsApi, relationshipsApi } from "@/lib/api-client";
+import { objectsApi, peopleApi, productsApi, relationshipsApi } from "@/lib/api-client";
 import { tripleKey } from "@/lib/allowed-triples";
 import { appendComponentSystemRef } from "@/lib/component-relationship-utils";
 import { applyPatch, type FieldEdge, type FieldRecord } from "@/lib/fields/save";
@@ -157,10 +157,6 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
       if (!token) return [];
       const q = targetSearch.trim().toLowerCase();
       const match = (name: string) => !q || name.toLowerCase().includes(q);
-      if (typeFilter === "process") {
-        const list = await processesApi.list(orgSlug, workspaceSlug, token);
-        return list.items.filter((item) => item.id !== source.id && match(item.name)).map((item) => asLinkRecord(item, "process"));
-      }
       if (typeFilter === "product") {
         const list = await productsApi.list(orgSlug, workspaceSlug, token);
         return list.items.filter((item) => item.id !== source.id && match(item.name)).map((item) => asLinkRecord(item, "product"));
@@ -242,9 +238,7 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
 
       const targetType = String(selectedTarget.type);
       if (isSideLinkType(targetType)) {
-        if (targetType === "process") {
-          await processesApi.addCapability(orgSlug, workspaceSlug, selectedTarget.id, source.id, token);
-        } else if (targetType === "product") {
+        if (targetType === "product") {
           const product = (await productsApi.list(orgSlug, workspaceSlug, token)).items.find((item) => item.id === selectedTarget.id);
           const current = product?.capability_ids ?? [];
           await productsApi.update(
@@ -431,10 +425,6 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
       if (!canEdit || !name || !NAME_ONLY_LINK_TYPES.has(type)) return;
       const token = await getToken();
       if (!token) throw new Error("Not authenticated");
-      if (type === "process") {
-        const created = await processesApi.create(orgSlug, workspaceSlug, { name }, token);
-        return asLinkRecord(created, "process");
-      }
       if (type === "product") {
         const created = await productsApi.create(orgSlug, workspaceSlug, { name }, token);
         return asLinkRecord(created, "product");

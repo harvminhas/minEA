@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Sparkles, Trash2, X } from "lucide-react";
-import type { Process } from "@minea/types";
 import type { MinEAObject } from "@minea/types";
 import { formFieldClass } from "@/components/ui/FormDrawer";
 import { OwnershipFields } from "@/components/ownership/OwnershipFields";
@@ -17,7 +16,6 @@ interface DerivedSystem {
 
 interface Props {
   step: StepDraft;
-  processes: Process[];
   systems: MinEAObject[];
   derivedSystems: DerivedSystem[];
   onSave: (step: StepDraft) => void;
@@ -27,7 +25,6 @@ interface Props {
 
 export function StepDetailPanel({
   step,
-  processes,
   systems,
   derivedSystems,
   onSave,
@@ -45,13 +42,6 @@ export function StepDetailPanel({
   const derivedIds = useMemo(() => new Set(derivedSystems.map((s) => s.id)), [derivedSystems]);
   const inferredSystems = systems.filter((s) => derivedIds.has(s.id));
   const otherSystems = systems.filter((s) => !derivedIds.has(s.id));
-
-  const toggleProcess = (id: string, checked: boolean) => {
-    setDraft((prev) => ({
-      ...prev,
-      process_ids: checked ? [...prev.process_ids, id] : prev.process_ids.filter((x) => x !== id),
-    }));
-  };
 
   const toggleSystem = (id: string, checked: boolean) => {
     setDraft((prev) => ({
@@ -126,33 +116,12 @@ export function StepDetailPanel({
         </label>
 
         <div>
-          <span className="text-xs font-medium text-gray-600 mb-2 block">Linked processes</span>
-          <div className="space-y-1.5 max-h-32 overflow-y-auto border border-gray-100 rounded-lg p-2">
-            {processes.length === 0 ? (
-              <p className="text-xs text-gray-400 px-1">No processes yet. Add some under Repository → Business.</p>
-            ) : (
-              processes.map((process) => (
-                <label key={process.id} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer px-1">
-                  <input
-                    type="checkbox"
-                    checked={draft.process_ids.includes(process.id)}
-                    onChange={(e) => toggleProcess(process.id, e.target.checked)}
-                    className="rounded border-gray-300"
-                  />
-                  <span className="truncate">{process.name}</span>
-                </label>
-              ))
-            )}
-          </div>
-        </div>
-
-        <div>
           <div className="flex items-center gap-1.5 mb-2">
             <span className="text-xs font-medium text-gray-600">Systems involved</span>
             {derivedSystems.length > 0 && (
               <span className="inline-flex items-center gap-1 text-[10px] text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
                 <Sparkles size={10} />
-                Inferred from processes
+                Inferred from linked steps
               </span>
             )}
           </div>

@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-OWNABLE_TABLES = ("objects", "products", "processes", "stages", "customer_journeys", "journey_moments")
+OWNABLE_TABLES = ("objects", "products", "customer_journeys", "journey_moments")
 KINDS = ("team", "person", "role")
 ROLE_KINDS = ("owner", "performer", "steward")
 

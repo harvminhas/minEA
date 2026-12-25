@@ -6,7 +6,7 @@ import { useTenancy } from "@/lib/tenancy";
 import { buildDashboardViewCards, type ViewStatusTone } from "@/lib/workspace-dashboard";
 import { useWorkspaceDashboard } from "@/lib/use-workspace-dashboard";
 import { WorkspaceSnapshotRefreshBar } from "@/components/dashboard/WorkspaceSnapshotRefreshBar";
-import { PROCESSES_VIEW, NAV_VIEWS } from "@/lib/views";
+import { NAV_VIEWS } from "@/lib/views";
 import type { ViewConfig } from "@/lib/views";
 import { cn } from "@/lib/utils";
 
@@ -238,7 +238,7 @@ export function ViewsGallery() {
     metrics && !isPending
       ? buildDashboardViewCards(basePath, metrics)
       : null;
-  const galleryViews = [...NAV_VIEWS, PROCESSES_VIEW];
+  const galleryViews = NAV_VIEWS;
 
   return (
     <div className="min-h-full px-10 py-10 max-w-5xl">
@@ -266,7 +266,7 @@ export function ViewsGallery() {
             <GalleryCard
               key={view.id}
               view={view}
-              href={`${basePath}/${view.segment}`}
+              href={view.id === "investments" ? `${basePath}/strategy/roadmaps?tab=investments` : `${basePath}/${view.segment}`}
               statusLabel={card?.statusLabel}
               statusTone={card?.statusTone}
               locked={false}

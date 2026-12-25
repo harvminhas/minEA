@@ -287,7 +287,7 @@ export function entityPath(
     case "business_domain":
       return `${basePath}/business/capabilities`;
     case "process":
-      return `${basePath}/views/processes`;
+      return null;
     default:
       return null;
   }

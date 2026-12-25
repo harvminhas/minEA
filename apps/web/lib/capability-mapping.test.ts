@@ -18,7 +18,6 @@ test("grouped Relationships section lists every approved type with apps first", 
     CAPABILITY_MAPPING_TYPES.map((item) => item.key),
     [
       "application",
-      "process",
       "data_object",
       "people",
       "agent",
@@ -92,10 +91,10 @@ test("links group by type and name the scope", () => {
     scopes,
     "cap"
   );
-  const groups = groupMappedLinks([...rels, ...processes, ...products, ...people]);
+  const groups = groupMappedLinks([...rels, ...products, ...people]);
   assert.deepEqual(
     groups.map((group) => group.key),
-    ["application", "process", "data_object", "people", "product"]
+    ["application", "data_object", "people", "product"]
   );
   assert.equal(scopePhrase("capability", "Onboarding", "cap", "cap"), "on this capability");
   assert.equal(scopePhrase("activity", "Collect KYC", "cap", "kyc"), "on Collect KYC");

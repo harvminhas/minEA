@@ -11,7 +11,6 @@ import { fetchDomainDetail } from "@/lib/domain-detail";
 import { capabilityMapApi, objectsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { DomainMappingTab } from "@/components/capability-map/DomainMappingTab";
-import { DomainProcessesTab } from "@/components/capability-map/DomainProcessesTab";
 import { DomainHistoryTab } from "@/components/capability-map/DomainHistoryTab";
 import { capabilityMapPath, executiveMapPathFor } from "@/lib/capability-map-paths";
 import { cameFromViews } from "@/lib/views-hub/routes";
@@ -333,9 +332,6 @@ export function DomainDetailPage({ domainId }: Props) {
                 onEditCapability={canEdit ? setEditCapability : undefined}
                 onRefresh={refreshDomain}
               />
-            </div>
-            <div id="domain-section-processes" className="border-t border-gray-100">
-              <DomainProcessesTab domain={domain} />
             </div>
           </div>
         )}

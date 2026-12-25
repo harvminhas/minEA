@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.objects import MinEAObject
 from app.models.relationships import Relationship
-from app.models.views_graph import CustomerJourney, Process, Product
+from app.models.views_graph import CustomerJourney, Product
 from app.schemas.workspace_summary import WorkspaceSummaryRead
 from app.services.capability_map import load_capability_map
 
@@ -44,7 +44,7 @@ async def _count_objects(
 
 async def _count_table(
     db: AsyncSession,
-    model: type[Product] | type[Process] | type[CustomerJourney],
+    model: type[Product] | type[CustomerJourney],
     workspace_id: UUID,
     org_id: UUID,
 ) -> int:
@@ -131,7 +131,6 @@ async def fetch_workspace_summary(
         system_count,
         investment_count,
         product_count,
-        process_count,
         journey_count,
         gap_counts,
         shadow_system_count,
@@ -141,7 +140,6 @@ async def fetch_workspace_summary(
         _count_objects(db, workspace_id, org_id, object_types=SYSTEM_TYPES),
         _count_objects(db, workspace_id, org_id, object_type="roadmap_item"),
         _count_table(db, Product, workspace_id, org_id),
-        _count_table(db, Process, workspace_id, org_id),
         _count_table(db, CustomerJourney, workspace_id, org_id),
         _gap_counts(db, workspace_id, org_id),
         _count_shadow_systems(db, workspace_id, org_id),
@@ -159,7 +157,6 @@ async def fetch_workspace_summary(
         capability_count=capability_count,
         system_count=system_count,
         product_count=product_count,
-        process_count=process_count,
         journey_count=journey_count,
         investment_count=investment_count,
         map_initialized=domain_count > 0,

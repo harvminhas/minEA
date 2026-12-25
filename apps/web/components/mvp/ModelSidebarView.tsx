@@ -2,11 +2,10 @@
 
 import Link from "next/link";
 import { useEffect } from "react";
-import { ChevronRight, PanelLeftClose, PanelLeftOpen, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { modelPath, type ModelSection } from "@/lib/mvp-paths";
-import { ADVANCED_TOOLTIP } from "@/lib/architecture-nav";
 
 export type SidebarIcon = LucideIcon;
 
@@ -51,9 +50,6 @@ export function ModelSidebarView({
   collapsed,
   onToggle,
   sections,
-  advanced,
-  onAdvanced,
-  advancedError,
   subnav,
   completeness,
   completenessLabel,
@@ -66,9 +62,6 @@ export function ModelSidebarView({
   collapsed: boolean;
   onToggle: () => void;
   sections: SidebarSection[];
-  advanced: boolean;
-  onAdvanced: (next: boolean) => void;
-  advancedError?: string | null;
   subnav: { open: Record<string, boolean>; toggle: (key: string, next: boolean) => void };
   completeness: number | null;
   completenessLabel: string;
@@ -112,40 +105,6 @@ export function ModelSidebarView({
           />
         ))}
       </nav>
-      {collapsed ? (
-        <div className="mt-1 flex shrink-0 justify-center pb-1">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={advanced}
-            data-testid="arch-advanced-toggle"
-            aria-label="Show advanced"
-            title={ADVANCED_TOOLTIP}
-            onClick={() => onAdvanced(!advanced)}
-            className={cn(
-              "group relative inline-flex h-9 w-9 items-center justify-center rounded-lg",
-              advanced ? "bg-[#ece9ff] text-[#5b4ce6]" : "text-[#8b90a0] hover:bg-[#eceef3] hover:text-[#3c4254]"
-            )}
-          >
-            <SlidersHorizontal size={16} />
-            <RailTip label="Show advanced" show={showcaseTooltip === "Show advanced"} />
-          </button>
-        </div>
-      ) : (
-        <label className="mx-2 mb-1 flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[12px] text-[#6b7289] hover:bg-[#eceef3]">
-          <span title={ADVANCED_TOOLTIP}>Show advanced</span>
-          <input
-            type="checkbox"
-            role="switch"
-            data-testid="arch-advanced-toggle"
-            aria-label="Show advanced"
-            checked={advanced}
-            onChange={(event) => onAdvanced(event.target.checked)}
-            className="h-3.5 w-3.5 accent-[#5b4ce6]"
-          />
-        </label>
-      )}
-      {advancedError && !collapsed ? <p className="shrink-0 px-4 pb-1 text-[11px] text-[#b42318]">{advancedError}</p> : null}
       <div className={cn("shrink-0 border-t border-[#e7e8ee]", collapsed ? "flex justify-center px-0 py-3" : "px-4 py-3")}>
         {collapsed ? (
           <div className="group relative">

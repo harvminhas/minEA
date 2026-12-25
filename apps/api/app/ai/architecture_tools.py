@@ -54,7 +54,6 @@ async def get_workspace_summary(db: AsyncSession, workspace_id: uuid.UUID, org_i
         "capability_count": summary.capability_count,
         "system_count": summary.system_count,
         "product_count": summary.product_count,
-        "process_count": summary.process_count,
         "journey_count": summary.journey_count,
         "investment_count": summary.investment_count,
         "map_initialized": summary.map_initialized,

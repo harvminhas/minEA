@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.objects import MinEAObject
 from app.models.people import PeopleAccountability
-from app.models.views_graph import Process, Product
+from app.models.views_graph import Product
 from app.services.relationship_labels import ACCOUNTABILITY_OWNER_LEGACY
 
 # Accountability row written when an entity's owner team is set in forms: the team "Owns" it and the
@@ -54,8 +54,6 @@ def owner_accountability_target(entity: Any) -> tuple[str, uuid.UUID, str] | Non
         return None
     if isinstance(entity, Product):
         return "product", entity.id, "owns"
-    if isinstance(entity, Process):
-        return "process", entity.id, "owns"
     return None
 
 

@@ -1,7 +1,7 @@
 /** Hub path for Blueprints (stored as reference architectures; route kept for compatibility). */
 export const BLUEPRINTS_HUB_PATH = "/strategy/reference-architectures";
 
-/** Model sidebar groups. Only Processes sits behind Show advanced. */
+/** Model sidebar groups. */
 
 import { modelPath } from "@/lib/mvp-paths";
 
@@ -12,9 +12,6 @@ export type ModelNavItem = {
   label: string;
   href: string;
   match: string[];
-  advanced?: boolean;
-  /** Counted toward "this workspace already uses it" (auto-enables Advanced). */
-  countKey?: HiddenCountKey;
 };
 
 export type ModelNavGroup = {
@@ -24,12 +21,9 @@ export type ModelNavGroup = {
   items: ModelNavItem[];
 };
 
-export type HiddenCountKey = "processes";
-export type HiddenCounts = Partial<Record<HiddenCountKey, number | undefined>>;
-
 /**
- * Products, Journeys and the retired product-capability heatmap are not listed at all
- * (not even with Advanced on). Their direct URLs still render.
+ * Products, Journeys and the retired product-capability heatmap are not listed.
+ * Their direct URLs still render.
  */
 export function modelNavGroups(basePath: string): ModelNavGroup[] {
   return [
@@ -51,7 +45,6 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
           href: `${basePath}/data/data-domains`,
           match: ["/data/data-domains", "/data/data-objects", "/data/model", "/data/domains", "/data/sensitive-data"],
         },
-        { key: "processes", label: "Processes", href: `${basePath}/views/processes`, match: ["/views/processes"], advanced: true, countKey: "processes" },
       ],
     },
     {
@@ -98,8 +91,7 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
       id: "plan",
       label: "Plan",
       items: [
-        { key: "roadmap", label: "Roadmap & renewals", href: `${basePath}/strategy/roadmaps`, match: ["/strategy/roadmaps"] },
-        { key: "investments", label: "Investments", href: `${basePath}/views/investments`, match: ["/views/investments"] },
+        { key: "roadmap", label: "Roadmaps", href: `${basePath}/strategy/roadmaps`, match: ["/strategy/roadmaps"] },
       ],
     },
     {
@@ -113,43 +105,17 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
   ];
 }
 
-/** Only Processes remains behind Advanced; auto-on follows Processes records only. */
-export function hasAdvancedRecords(counts: HiddenCounts): boolean {
-  return (counts.processes ?? 0) > 0;
-}
-
-/** An explicit choice wins; otherwise Advanced follows whether the workspace already has processes. */
-export function advancedEnabled(stored: boolean | null | undefined, counts: HiddenCounts): boolean {
-  if (typeof stored === "boolean") return stored;
-  return hasAdvancedRecords(counts);
-}
-
-/** Items to show. An advanced page you are on stays listed even with Advanced off (direct URL). */
-export function visibleItems(items: ModelNavItem[], advanced: boolean, pathname = ""): ModelNavItem[] {
-  return items.filter((item) => !item.advanced || advanced || item.match.some((fragment) => pathname.includes(fragment)));
-}
-
-export function visibleModelNavGroups(groups: ModelNavGroup[], advanced: boolean, pathname = ""): ModelNavGroup[] {
-  return groups
-    .map((group) => ({ ...group, items: visibleItems(group.items, advanced, pathname) }))
-    .filter((group) => group.items.length > 0);
-}
-
 /** Platforms & cloud badge is platforms plus locations (locations are folded into that page). */
 export function platformsCloudCount(platformCount: number, locationCount: number): number {
   return platformCount + locationCount;
 }
-
-export const ADVANCED_TOOLTIP = "Processes";
-
-export const ADVANCED_LOCAL_KEY = (orgSlug: string, workspaceSlug: string) => `bubomap-arch-advanced:${orgSlug}/${workspaceSlug}`;
 
 /** @deprecated Use modelNavGroups. Kept for any leftover imports during the cutover. */
 export function architectureItems(basePath: string): ModelNavItem[] {
   return modelNavGroups(basePath).flatMap((group) => group.items).filter((item) => item.key !== "overview");
 }
 
-/** @deprecated Use visibleItems. */
-export function visibleArchitectureItems(items: ModelNavItem[], advanced: boolean, pathname = ""): ModelNavItem[] {
-  return visibleItems(items, advanced, pathname);
+/** @deprecated Use modelNavGroups. */
+export function visibleArchitectureItems(items: ModelNavItem[]): ModelNavItem[] {
+  return items;
 }

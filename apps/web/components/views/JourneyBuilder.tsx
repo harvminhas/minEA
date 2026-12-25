@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles, X } from "lucide-react";
 import { useTenancy } from "@/lib/tenancy";
 import { usePermissions } from "@/lib/use-permissions";
-import { journeysApi, objectsApi, processesApi } from "@/lib/api-client";
+import { journeysApi, objectsApi } from "@/lib/api-client";
 import {
   JourneyFlowCanvas,
   type SelectedEdge,
@@ -116,14 +116,6 @@ export function JourneyBuilder({ initialValues, onClose }: Props) {
   });
   draftRef.current = { name, owner: ownerLabel, customerSegment, steps, graphEdges, nodeLayout, edgeLabelLayout };
 
-  const { data: processesData } = useQuery({
-    queryKey: ["processes", orgSlug, workspaceSlug],
-    queryFn: async () => {
-      const token = await getToken();
-      return processesApi.list(orgSlug, workspaceSlug, token!);
-    },
-  });
-
   const { data: systemsData } = useQuery({
     queryKey: ["objects", orgSlug, workspaceSlug, "application"],
     queryFn: async () => {
@@ -132,12 +124,10 @@ export function JourneyBuilder({ initialValues, onClose }: Props) {
     },
   });
 
-  const processes = processesData?.items ?? [];
   const systems = systemsData?.items ?? [];
   const selectedStep = steps.find((s) => s.id === selectedStepId) ?? null;
   const addPathSourceStep = steps.find((s) => s.id === addPathSourceId) ?? null;
   const addPathSourceIndex = addPathSourceStep ? steps.indexOf(addPathSourceStep) : -1;
-  const totalProcesses = new Set(steps.flatMap((s) => s.process_ids)).size;
 
   const selectedProcessIds = selectedStep?.process_ids ?? [];
   const { data: derivedSystemsData } = useQuery({
@@ -431,7 +421,7 @@ export function JourneyBuilder({ initialValues, onClose }: Props) {
               className="text-xl font-semibold text-gray-900 w-full border border-transparent hover:border-gray-200 focus:border-indigo-300 rounded-md px-2 -mx-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-gray-300"
             />
             <p className="text-sm text-gray-400 mt-0.5 px-2 -mx-2">
-              Map a journey as connected steps linked to underlying processes
+              Map a journey as connected steps
             </p>
             <div className="flex flex-wrap items-center gap-2 mt-3 px-2 -mx-2">
               {!isReadOnly ? (
@@ -472,13 +462,6 @@ export function JourneyBuilder({ initialValues, onClose }: Props) {
                   )}
                 >
                   {saveIndicator}
-                </span>
-              )}
-              {totalProcesses > 0 && (
-                <span className="inline-flex items-center gap-1 text-xs border border-indigo-200 bg-indigo-50 text-indigo-700 rounded-full px-3 py-1">
-                  <Sparkles size={11} />
-                  {steps.length} step{steps.length === 1 ? "" : "s"} · {totalProcesses} linked process
-                  {totalProcesses === 1 ? "" : "es"}
                 </span>
               )}
             </div>
@@ -563,7 +546,6 @@ export function JourneyBuilder({ initialValues, onClose }: Props) {
           {selectedStep && (
             <StepDetailPanel
               step={selectedStep}
-              processes={processes}
               systems={systems}
               derivedSystems={derivedSystems}
               onSave={updateStep}

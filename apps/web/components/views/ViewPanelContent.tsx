@@ -5,7 +5,6 @@ import { ViewEmbedProvider } from "@/lib/view-embed-context";
 import {
   InvestmentsViewPanel,
   JourneysViewPanel,
-  ProcessesViewPanel,
   ProductsViewPanel,
   TechDebtViewPanel,
   IntegrationHealthViewPanel,
@@ -15,7 +14,6 @@ import {
 const VIEW_PANELS: Record<ViewId, React.ComponentType> = {
   products: ProductsViewPanel,
   journeys: JourneysViewPanel,
-  processes: ProcessesViewPanel,
   investments: InvestmentsViewPanel,
   "tech-debt": TechDebtViewPanel,
   "integration-health": IntegrationHealthViewPanel,

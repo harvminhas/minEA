@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.objects import MinEAObject
-from app.models.views_graph import CustomerJourney, Process, Product
+from app.models.views_graph import CustomerJourney, Product
 from app.schemas.people import ContactAssignmentRead
 
 _OBJECT_ENTITY_KIND: dict[str, str] = {
@@ -70,25 +70,6 @@ async def load_contact_assignments(
                 entity_id=product.id,
                 entity_name=product.name,
                 subtitle=product.product_line,
-            )
-        )
-
-    process_result = await db.execute(
-        select(Process)
-        .where(
-            Process.workspace_id == workspace_id,
-            Process.org_id == org_id,
-            Process.point_of_contact_id == contact_id,
-        )
-        .order_by(Process.name)
-    )
-    for process in process_result.scalars():
-        items.append(
-            ContactAssignmentRead(
-                entity_kind="process",
-                entity_id=process.id,
-                entity_name=process.name,
-                subtitle=process.owner,
             )
         )
 

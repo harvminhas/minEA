@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
 import { useTenancy } from "@/lib/tenancy";
-import { objectsApi, peopleApi, processesApi, productsApi } from "@/lib/api-client";
+import { objectsApi, peopleApi, productsApi } from "@/lib/api-client";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import {
   ACCOUNTABILITY_LINK_OPTIONS,
@@ -50,15 +50,6 @@ function useEntityOptions(entityKind: string): { options: EntityOption[]; isLoad
     enabled: enabled && entityKind === "product",
   });
 
-  const processesQuery = useQuery({
-    queryKey: ["processes", orgSlug, workspaceSlug],
-    queryFn: async () => {
-      const token = await getToken();
-      return processesApi.list(orgSlug, workspaceSlug, token!);
-    },
-    enabled: enabled && entityKind === "process",
-  });
-
   const objectsQuery = useQuery({
     queryKey: ["objects", orgSlug, workspaceSlug, entityKind],
     queryFn: async () => {
@@ -83,16 +74,6 @@ function useEntityOptions(entityKind: string): { options: EntityOption[]; isLoad
         subtitle: p.product_line ?? undefined,
       })),
       isLoading: productsQuery.isLoading,
-    };
-  }
-  if (entityKind === "process") {
-    return {
-      options: (processesQuery.data?.items ?? []).map((p) => ({
-        id: p.id,
-        name: p.name,
-        subtitle: p.status,
-      })),
-      isLoading: processesQuery.isLoading,
     };
   }
   return {

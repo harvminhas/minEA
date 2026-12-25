@@ -37,7 +37,6 @@ from app.routers import (
     objects,
     orgs,
     people,
-    processes,
     products,
     relationships,
     share_data,
@@ -114,7 +113,6 @@ app.include_router(share_data.router, prefix="/api/v1")
 app.include_router(workspaces.router, prefix="/api/v1")
 app.include_router(objects.router, prefix="/api/v1")
 app.include_router(products.router, prefix="/api/v1")
-app.include_router(processes.router, prefix="/api/v1")
 app.include_router(people.router, prefix="/api/v1")
 app.include_router(ownership_roles.router, prefix="/api/v1")
 app.include_router(contracts.router, prefix="/api/v1")

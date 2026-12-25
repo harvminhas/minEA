@@ -28,7 +28,6 @@ ALL_VIEW_KEYS = frozenset(
         "views/journeys",
         "views/investments",
         "views/tech-debt",
-        "views/processes",
     }
 )
 

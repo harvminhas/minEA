@@ -233,8 +233,7 @@ function StepNode({ data }: { data: StepNodeData }) {
       </p>
       <p className="text-sm font-semibold text-gray-900 truncate">{label}</p>
       <p className="text-xs text-gray-400 mt-1">
-        {step.process_ids.length} process{step.process_ids.length === 1 ? "" : "es"}
-        {step.channel && <> · {step.channel}</>}
+        {step.channel}
       </p>
       <div className="flex items-center mt-2 pt-2 border-t border-gray-100">
         <button

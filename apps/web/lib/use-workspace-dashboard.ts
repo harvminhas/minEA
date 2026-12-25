@@ -42,7 +42,6 @@ function mapSnapshotToState(snapshot: {
     capability_count: number;
     system_count: number;
     product_count: number;
-    process_count: number;
     journey_count: number;
     investment_count: number;
     map_initialized: boolean;
@@ -63,7 +62,6 @@ function mapSnapshotToState(snapshot: {
       capabilityCount: m.capability_count,
       systemCount: m.system_count,
       productCount: m.product_count,
-      processCount: m.process_count,
       journeyCount: m.journey_count,
       investmentCount: m.investment_count,
       mapInitialized: m.map_initialized,

@@ -35,6 +35,8 @@ async def resolve_accountability_labels(
     org_id: UUID,
     rows: list[PeopleAccountability],
 ) -> list[AccountabilityRead]:
+    # Processes were removed from the product; hide any leftover process links.
+    rows = [r for r in rows if r.entity_kind != "process"]
     if not rows:
         return []
 
@@ -45,7 +47,6 @@ async def resolve_accountability_labels(
         if r.entity_kind
         in ("capability", "business_domain", "application", "data_domain", "data_store")
     ]
-    process_ids = [r.entity_id for r in rows if r.entity_kind == "process"]
 
     products: dict[UUID, Product] = {}
     if product_ids:
@@ -69,17 +70,6 @@ async def resolve_accountability_labels(
         )
         objects = {o.id: o for o in result.scalars().all()}
 
-    processes: dict[UUID, Process] = {}
-    if process_ids:
-        result = await db.execute(
-            select(Process).where(
-                Process.id.in_(process_ids),
-                Process.workspace_id == workspace_id,
-                Process.org_id == org_id,
-            )
-        )
-        processes = {p.id: p for p in result.scalars().all()}
-
     reads: list[AccountabilityRead] = []
     for row in rows:
         name = "Unknown"
@@ -87,8 +77,6 @@ async def resolve_accountability_labels(
         owner_entity = (
             products.get(row.entity_id)
             if row.entity_kind == "product"
-            else processes.get(row.entity_id)
-            if row.entity_kind == "process"
             else objects.get(row.entity_id)
         )
         is_owner = is_owner_row(row, getattr(owner_entity, "owner_team_id", None))
@@ -97,10 +85,6 @@ async def resolve_accountability_labels(
             if product:
                 name = product.name
                 subtitle = product.product_line
-        elif row.entity_kind == "process":
-            process = processes.get(row.entity_id)
-            if process:
-                name = process.name
         elif row.entity_kind in ("capability", "business_domain", "application", "data_domain", "data_store"):
             obj = objects.get(row.entity_id)
             if obj:
@@ -317,16 +301,7 @@ async def validate_accountability_entity(
         return
 
     if entity_kind == "process":
-        result = await db.execute(
-            select(Process.id).where(
-                Process.id == entity_id,
-                Process.workspace_id == workspace_id,
-                Process.org_id == org_id,
-            )
-        )
-        if not result.scalar_one_or_none():
-            raise ValueError("Process not found")
-        return
+        raise ValueError("Processes are no longer supported")
 
     expected_type = {
         "capability": "capability",

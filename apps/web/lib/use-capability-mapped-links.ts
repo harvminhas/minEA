@@ -1,15 +1,14 @@
 "use client";
 
 import { useMemo } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
-import { peopleApi, processesApi } from "@/lib/api-client";
+import { peopleApi } from "@/lib/api-client";
 import { useModelCatalog } from "@/lib/use-model-catalog";
 import {
   groupMappedLinks,
   mappedLinksFromPeople,
-  mappedLinksFromProcesses,
   mappedLinksFromRelationships,
   type MappedLink,
   type MappedScope,
@@ -20,17 +19,6 @@ export function useCapabilityMappedLinks(scopes: MappedScope[], currentCapabilit
   const { orgSlug, workspaceSlug } = useTenancy();
   const catalog = useModelCatalog();
   const enabled = Boolean(orgSlug && workspaceSlug && scopes.length);
-
-  const lists = useQuery({
-    queryKey: ["capability-mapping-lists", orgSlug, workspaceSlug],
-    enabled,
-    queryFn: async () => {
-      const token = await getToken();
-      if (!token || !orgSlug || !workspaceSlug) return { processes: [] };
-      const processes = await processesApi.list(orgSlug, workspaceSlug, token);
-      return { processes: processes.items };
-    },
-  });
 
   const peopleQueries = useQueries({
     queries: scopes.map((scope) => ({
@@ -52,7 +40,6 @@ export function useCapabilityMappedLinks(scopes: MappedScope[], currentCapabilit
       type: object.type,
     }));
     const rels = mappedLinksFromRelationships(catalog.data?.relationships ?? [], scopes, records, currentCapabilityId);
-    const processes = mappedLinksFromProcesses(lists.data?.processes ?? [], scopes, currentCapabilityId);
     const people = mappedLinksFromPeople(
       peopleQueries.flatMap((query, index) =>
         (query.data?.items ?? []).map((item) => ({
@@ -65,16 +52,16 @@ export function useCapabilityMappedLinks(scopes: MappedScope[], currentCapabilit
       scopes,
       currentCapabilityId
     );
-    return [...rels, ...processes, ...people];
-  }, [catalog.data, lists.data, peopleQueries, scopes, currentCapabilityId]);
+    return [...rels, ...people];
+  }, [catalog.data, peopleQueries, scopes, currentCapabilityId]);
 
   const groups = useMemo(() => groupMappedLinks(links), [links]);
 
   return {
     links,
     groups,
-    processes: lists.data?.processes ?? [],
-    pending: lists.isPending || peopleQueries.some((query) => query.isPending),
+    processes: [] as import("@/lib/capability-mapping").ProcessLike[],
+    pending: peopleQueries.some((query) => query.isPending),
   };
 }
 

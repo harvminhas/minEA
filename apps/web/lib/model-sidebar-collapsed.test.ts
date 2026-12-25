@@ -29,7 +29,7 @@ test("the model sidebar has a collapse control, icon rail and tooltips", () => {
   assert.match(src, /w-\[232px\]/);
   assert.match(src, /PanelLeftClose/);
   assert.match(src, /PanelLeftOpen/);
-  assert.match(src, /SlidersHorizontal/);
+  assert.doesNotMatch(src, /SlidersHorizontal|Show advanced/);
   assert.match(sidebar, /writeSidebarCollapsed/);
   assert.match(src, /showcaseTooltip/);
   assert.match(src, /data-testid="model-sidebar"/);

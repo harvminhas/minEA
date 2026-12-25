@@ -847,61 +847,6 @@ export const productsApi = {
     }),
 };
 
-// ─── Processes ───────────────────────────────────────────────────────────────
-
-export const processesApi = {
-  list: (orgSlug: string, workspaceSlug: string, token: string) =>
-    apiFetch<ProcessListResponse>(`${wsBase(orgSlug, workspaceSlug)}/processes`, { token }),
-
-  get: (orgSlug: string, workspaceSlug: string, processId: string, token: string) =>
-    apiFetch<Process>(`${wsBase(orgSlug, workspaceSlug)}/processes/${processId}`, { token }),
-
-  create: (orgSlug: string, workspaceSlug: string, body: ProcessCreate, token: string) =>
-    apiFetch<Process>(`${wsBase(orgSlug, workspaceSlug)}/processes`, {
-      method: "POST",
-      body: JSON.stringify(body),
-      token,
-    }),
-
-  update: (
-    orgSlug: string,
-    workspaceSlug: string,
-    processId: string,
-    body: Partial<ProcessCreate>,
-    token: string
-  ) =>
-    apiFetch<Process>(`${wsBase(orgSlug, workspaceSlug)}/processes/${processId}`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
-      token,
-    }),
-
-  addCapability: (
-    orgSlug: string,
-    workspaceSlug: string,
-    processId: string,
-    capabilityId: string,
-    token: string
-  ) =>
-    apiFetch<void>(`${wsBase(orgSlug, workspaceSlug)}/processes/${processId}/capabilities`, {
-      method: "POST",
-      body: JSON.stringify({ capability_id: capabilityId }),
-      token,
-    }),
-
-  removeCapability: (
-    orgSlug: string,
-    workspaceSlug: string,
-    processId: string,
-    capabilityId: string,
-    token: string
-  ) =>
-    apiFetch<void>(
-      `${wsBase(orgSlug, workspaceSlug)}/processes/${processId}/capabilities/${capabilityId}`,
-      { method: "DELETE", token }
-    ),
-};
-
 // ─── Journeys ────────────────────────────────────────────────────────────────
 
 export const journeysApi = {

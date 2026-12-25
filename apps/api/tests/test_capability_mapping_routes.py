@@ -2,7 +2,7 @@ import unittest
 
 
 class CapabilityMappingRouteTests(unittest.TestCase):
-    def test_process_and_contact_link_routes_are_registered(self):
+    def test_contact_link_routes_are_registered_and_process_routes_are_gone(self):
         from app.main import app
 
         paths = {getattr(route, "path", "") for route in app.routes}
@@ -18,17 +18,9 @@ class CapabilityMappingRouteTests(unittest.TestCase):
         add_contact = (
             "/api/v1/orgs/{org_slug}/workspaces/{workspace_slug}/people/contacts/{contact_id}/accountabilities"
         )
-        self.assertIn(add_process, paths)
-        self.assertIn("POST", methods_by_path[add_process])
-        self.assertIn(remove_process, paths)
-        self.assertIn("DELETE", methods_by_path[remove_process])
+        self.assertNotIn(add_process, paths)
+        self.assertNotIn(remove_process, paths)
+        self.assertFalse(any("/processes" in p for p in paths))
         self.assertIn(add_contact, paths)
         self.assertIn("POST", methods_by_path[add_contact])
 
-    def test_process_capability_add_schema(self):
-        from uuid import uuid4
-        from app.schemas.processes import ProcessCapabilityAdd
-
-        cap_id = uuid4()
-        body = ProcessCapabilityAdd(capability_id=cap_id)
-        self.assertEqual(body.capability_id, cap_id)

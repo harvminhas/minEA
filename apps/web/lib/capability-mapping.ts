@@ -44,7 +44,6 @@ export const CAPABILITY_MAPPING_TYPES: MappingType[] = [
     createInline: true,
     fields: "fitness",
   },
-  { key: "process", label: "Processes", kind: "process", createInline: true },
   {
     key: "data_object",
     label: "Data entities",
