@@ -13,6 +13,12 @@ class OrgCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
 
+class OrgUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
 class OrgRead(BaseModel):
     id: UUID
     name: str

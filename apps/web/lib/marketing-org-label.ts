@@ -36,14 +36,22 @@ export function pickOrgName(
 
 let cached: { name: string | null } | null = null;
 
+let generation = 0;
+
+export function clearOrgNameCache(): void {
+  cached = null;
+  generation++;
+}
+
 /** One lightweight /orgs read per page load (shared by every button instance). */
 export async function loadOrgName(getToken: () => Promise<string | null>): Promise<string | null> {
   if (cached) return cached.name;
+  const started = generation;
   const token = await getToken();
   if (!token) return null;
   const orgs = await orgsApi.list(token);
   const remembered = typeof window !== "undefined" ? rememberedOrgSlug(window.localStorage) : null;
   const name = pickOrgName(orgs, remembered);
-  cached = { name };
+  if (started === generation) cached = { name };
   return name;
 }

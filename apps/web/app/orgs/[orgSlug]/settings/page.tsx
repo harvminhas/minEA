@@ -26,6 +26,7 @@ import { LicencesPanel } from "@/components/billing/LicencesPanel";
 import { PEOPLE_QUERY, usePeoplePanel } from "@/components/org/PeoplePanel";
 import { adminWorkspaces, canEditWorkspaceSettings, workspaceSettingsPath } from "@/lib/workspace-admin";
 import { OrgMembersTable } from "@/components/org/OrgMembersTable";
+import { OrgNameSection } from "@/components/org/OrgNameSection";
 import { billingPreviewEnabled, billingUiEnabled } from "@/lib/billing/flags";
 import { ADMIN_TABS, adminTabHref, resolveAdminTab, type AdminTab } from "@/lib/billing/admin-centre";
 import {
@@ -444,6 +445,8 @@ export default function OrgSettingsPage() {
           ))}
         </nav>
       )}
+
+      {org && show("general") && <OrgNameSection key={org.id} orgSlug={orgSlug} org={org} />}
 
       {show("general") && (
       <section className="bg-white rounded-lg border border-gray-200 p-6 mb-6">

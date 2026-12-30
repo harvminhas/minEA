@@ -275,6 +275,8 @@ export const supportApi = {
 export const orgsApi = {
   list: (token: string) => apiFetch<Org[]>("/orgs", { token }),
   get: (orgSlug: string, token: string) => apiFetch<Org>(`/orgs/${orgSlug}`, { token }),
+  update: (orgSlug: string, body: { name: string }, token: string) =>
+    apiFetch<Org>(`/orgs/${orgSlug}`, { method: "PATCH", body: JSON.stringify({ name: body.name }), token }),
   create: (body: OrgCreate, token: string) =>
     apiFetch<Org>("/orgs", { method: "POST", body: JSON.stringify(body), token }),
   listMembers: (orgSlug: string, token: string) =>

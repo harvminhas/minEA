@@ -15,6 +15,7 @@ from app.schemas.tenancy import (
     OrgCreate,
     OrgMemberRead,
     OrgRead,
+    OrgUpdate,
     OwnerTransfer,
 )
 from app.services.audit import log_audit
@@ -186,6 +187,20 @@ async def get_org(ctx: TenancyContext = Depends(get_org_context)) -> OrgRead:
         role=ctx.org_role,
         created_at=ctx.org.created_at,
     )
+
+
+@router.patch("/{org_slug}", response_model=OrgRead)
+async def update_org(
+    body: OrgUpdate,
+    ctx: TenancyContext = Depends(get_org_context),
+    db: AsyncSession = Depends(get_db),
+) -> OrgRead:
+    """Owner/admin: change the display name only. The org id and URL slug stay the same."""
+    await ctx.require_org_admin(db)
+    ctx.org.name = body.name
+    await db.commit()
+    await db.refresh(ctx.org)
+    return await get_org(ctx)
 
 
 @router.delete("/{org_slug}", status_code=status.HTTP_204_NO_CONTENT)
