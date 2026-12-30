@@ -394,6 +394,9 @@ import {
   flowLabelPillWidth,
   pillarGap,
   roleColumnGap,
+  layoutFlows,
+  pathPoints,
+  pathsShareCollinearSegment,
   routeFlow,
 } from "./flow-routing.ts";
 import { buboMapLogoSvg } from "./export-png.ts";
@@ -680,4 +683,185 @@ test("freeRefArchCapDescription pluralizes existing blueprints", () => {
     "Open or delete existing blueprints to draw another, or upgrade for unlimited blueprints."
   );
   assert.equal(freeRefArchCapDescription(5), freeRefArchCapDescription(2));
+});
+
+function microwebRects() {
+  const pillar = (y: number) => ({ x: 42, y, w: 200, h: 78, isPillar: true });
+  const card = (x: number, y: number, w: number) => ({ x, y, w, h: 78, isPillar: false });
+  return {
+    dir: pillar(156),
+    secrets: pillar(248),
+    browser: card(406, 132, 828),
+    cursor: card(406, 282, 354),
+    devops: card(880, 282, 354),
+    gw: card(406, 432, 354),
+    container: card(880, 432, 354),
+    db: card(406, 582, 828),
+  };
+}
+
+function segments(d: string) {
+  const pts = pathPoints(d);
+  const out: { p: { x: number; y: number }; q: { x: number; y: number } }[] = [];
+  for (let i = 0; i + 1 < pts.length; i++) out.push({ p: pts[i]!, q: pts[i + 1]! });
+  return out;
+}
+
+function crossesCard(d: string, c: { x: number; y: number; w: number; h: number }) {
+  return segments(d).some(({ p, q }) => {
+    if (Math.abs(p.y - q.y) < 0.6) return p.y > c.y + 1 && p.y < c.y + c.h - 1 && Math.max(p.x, q.x) > c.x + 1 && Math.min(p.x, q.x) < c.x + c.w - 1;
+    if (Math.abs(p.x - q.x) < 0.6) return p.x > c.x + 1 && p.x < c.x + c.w - 1 && Math.max(p.y, q.y) > c.y + 1 && Math.min(p.y, q.y) < c.y + c.h - 1;
+    return false;
+  });
+}
+
+function labelRect(x: number, y: number, label: string) {
+  const w = Math.max(36, label.length * 6.2 + 12);
+  return { x: x - w / 2, y: y - 9, w, h: 18 };
+}
+
+function rectsOverlap(a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function labelHitByPath(l: { x: number; y: number; w: number; h: number }, d: string) {
+  return segments(d).some(({ p, q }) => {
+    if (Math.abs(p.y - q.y) < 0.6) return p.y > l.y && p.y < l.y + l.h && Math.max(p.x, q.x) > l.x && Math.min(p.x, q.x) < l.x + l.w;
+    if (Math.abs(p.x - q.x) < 0.6) return p.x > l.x && p.x < l.x + l.w && Math.max(p.y, q.y) > l.y && Math.min(p.y, q.y) < l.y + l.h;
+    return false;
+  });
+}
+
+test("cross-cutting flow to a non-first card routes around other cards, and labels avoid other labels and edges", () => {
+  const r = microwebRects();
+  const all = Object.values(r);
+  const flows = [
+    { id: "f1", from: r.browser, to: r.dir, label: "OAuth / OIDC" },
+    { id: "f2", from: r.browser, to: r.devops, label: "Source Code" },
+    { id: "f3", from: r.cursor, to: r.gw, label: "HTTPS REST" },
+    { id: "f4", from: r.devops, to: r.container, label: "Container Deploy" },
+    { id: "f5", from: r.gw, to: r.container, label: "Internal API" },
+    { id: "f6", from: r.container, to: r.db, label: "SQL Queries" },
+    { id: "f7", from: r.container, to: r.secrets, label: "Fetch Secrets" },
+  ].map((f) => ({ ...f, labelWidth: Math.max(36, f.label.length * 6.2 + 12) }));
+  const out = layoutFlows(flows, { obstacles: all });
+  const fetch = out.find((f) => f.id === "f7")!;
+  for (const c of [r.cursor, r.gw, r.devops, r.browser, r.db]) {
+    assert.ok(!crossesCard(fetch.d, c), "Fetch Secrets does not run through another role card: " + fetch.d);
+  }
+  // Direction preserved: the path starts at the container and ends at the secrets card's right edge.
+  const pts = pathPoints(fetch.d);
+  assert.ok(Math.abs(pts[pts.length - 1]!.x - (r.secrets.x + r.secrets.w)) < 0.6, "ends at the pillar card");
+  // Leftmost cross-pillar flow keeps its straight route through the gap.
+  assert.equal(out.find((f) => f.id === "f1")!.d, routeFlow(r.browser, r.dir).d);
+
+  const labels = flows.map((f, i) => ({ id: f.id, rect: labelRect(out[i]!.labelX, out[i]!.labelY, f.label), d: out[i]!.d }));
+  for (const a of labels) {
+    for (const b of labels) {
+      if (a.id === b.id) continue;
+      assert.ok(!rectsOverlap(a.rect, b.rect), a.id + " label overlaps " + b.id + " label");
+      assert.ok(!labelHitByPath(a.rect, b.d), a.id + " label sits on edge " + b.id);
+    }
+    for (const c of all) assert.ok(!rectsOverlap(a.rect, c), a.id + " label sits on a card");
+  }
+});
+
+test("export PNG shows full slotted product names instead of truncating at 18 characters", () => {
+  const r = microwebRects();
+  void r;
+  const spec = parseRefArchSpec({
+    layers: [
+      { id: "l3", kind: "layer", name: "Application Runtime", roles: [
+        { id: "gw", name: "API Gateway", object_ids: ["apim"] },
+        { id: "c", name: "Container App Hosting", object_ids: ["aca"] },
+      ] },
+    ],
+    flows: [],
+  });
+  const objs = new Map<string, MinEAObject>([
+    ["apim", { id: "apim", name: "Azure API Management", status: "planned" } as unknown as MinEAObject],
+    ["aca", { id: "aca", name: "Azure Container Apps", status: "planned" } as unknown as MinEAObject],
+  ]);
+  const out = buildPatternExportSvg({ name: "Chips", spec, objectById: objs, showFlows: true, alignedCount: 0 });
+  assert.ok(out.svg.includes(">Azure Container Apps<"), "Azure Container Apps shown in full");
+  assert.ok(out.svg.includes(">Azure API Management<"), "Azure API Management shown in full");
+  assert.ok(!out.svg.includes("…"), "no ellipsis for typical product names");
+});
+
+test("no two edges share a collinear segment, and every edge starts and ends on its own cards", () => {
+  const r = microwebRects();
+  const all = Object.values(r);
+  const raw = [
+    { id: "f1", from: r.browser, to: r.dir, label: "OAuth / OIDC" },
+    { id: "f2", from: r.devops, to: r.container, label: "Container Deploy" },
+    { id: "f3", from: r.gw, to: r.container, label: "Internal API" },
+    { id: "f4", from: r.container, to: r.db, label: "SQL Queries" },
+    { id: "f5", from: r.container, to: r.secrets, label: "Fetch Secrets" },
+    { id: "f6", from: r.cursor, to: r.devops, label: "Commits code" },
+    { id: "f7", from: r.browser, to: r.gw, label: "HTTPS REST" },
+  ];
+  const extra = [
+    { id: "reverse", from: r.devops, to: r.cursor, label: "Review" },
+    { id: "fanout", from: r.browser, to: r.container, label: "Upload" },
+    { id: "skip", from: r.browser, to: r.db, label: "Read" },
+    { id: "pillar2", from: r.gw, to: r.dir, label: "Audit" },
+    { id: "pillar3", from: r.db, to: r.dir, label: "Lookup" },
+  ];
+  for (const flows of [raw, raw.concat(extra)]) {
+    const input = flows.map((f) => ({ ...f, labelWidth: Math.max(36, f.label.length * 6.2 + 12) }));
+    const out = layoutFlows(input, { obstacles: all });
+    assert.deepEqual(out.map((f) => f.id), flows.map((f) => f.id));
+    for (let i = 0; i < out.length; i++) {
+      const f = flows[i]!;
+      const pts = pathPoints(out[i]!.d);
+      const onBoundary = (p: { x: number; y: number }, c: { x: number; y: number; w: number; h: number }) => {
+        const withinX = p.x >= c.x - 0.6 && p.x <= c.x + c.w + 0.6;
+        const withinY = p.y >= c.y - 0.6 && p.y <= c.y + c.h + 0.6;
+        return (
+          (withinY && (Math.abs(p.x - c.x) < 0.6 || Math.abs(p.x - c.x - c.w) < 0.6)) ||
+          (withinX && (Math.abs(p.y - c.y) < 0.6 || Math.abs(p.y - c.y - c.h) < 0.6))
+        );
+      };
+      assert.ok(onBoundary(pts[0]!, f.from), f.id + " starts on source card: " + out[i]!.d);
+      assert.ok(onBoundary(pts[pts.length - 1]!, f.to), f.id + " ends on target card: " + out[i]!.d);
+      for (const c of all) {
+        assert.ok(!crossesCard(out[i]!.d, c), f.id + " does not run through a card: " + out[i]!.d);
+      }
+      for (let j = i + 1; j < out.length; j++) {
+        assert.ok(
+          !pathsShareCollinearSegment(out[i]!.d, out[j]!.d),
+          f.id + " (" + out[i]!.d + ") shares a segment with " + flows[j]!.id + " (" + out[j]!.d + ")"
+        );
+        const la = labelRect(out[i]!.labelX, out[i]!.labelY, f.label);
+        const lb = labelRect(out[j]!.labelX, out[j]!.labelY, flows[j]!.label);
+        if (flows === raw) {
+          assert.ok(!rectsOverlap(la, lb), f.id + " label overlaps " + flows[j]!.id + " label");
+        }
+      }
+    }
+
+    // The edge that skips layer 2 runs horizontally only between rows.
+    const skip = out.find((f) => f.id === "f7")!;
+    for (const { p, q } of segments(skip.d)) {
+      if (Math.abs(p.y - q.y) < 0.6 && Math.abs(p.x - q.x) > 0.6) {
+        for (const c of [r.cursor, r.devops]) {
+          assert.ok(!(p.y > c.y && p.y < c.y + c.h), "inter-layer edge avoids the interior of layer 2: " + skip.d);
+        }
+      }
+    }
+  }
+});
+
+test("same-layer adjacent edge is a straight horizontal line between the facing card sides", () => {
+  const r = microwebRects();
+  const out = layoutFlows(
+    [
+      { id: "skip", from: r.browser, to: r.gw, label: "HTTPS REST" },
+      { id: "commit", from: r.cursor, to: r.devops, label: "Commits code" },
+      { id: "back", from: r.container, to: r.gw, label: "Response" },
+    ],
+    { obstacles: Object.values(r) }
+  );
+  assert.equal(out[1]!.d, "M 760 321 L 880 321");
+  assert.equal(out[2]!.d, "M 880 471 L 760 471");
 });

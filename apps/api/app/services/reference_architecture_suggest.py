@@ -54,6 +54,7 @@ Rules:
 - Include 4 to 8 meaningful directional flows between valid role IDs with crisp 1-3 word labels (e.g. "HTTPS", "Events", "SSO / OAuth", "CDC / ETL", "Sync API").
 - Every flow's from_role_id and to_role_id MUST exactly match a role id defined in layers, and from_role_id != to_role_id.
 - When editing an existing pattern, preserve existing layer and role IDs wherever roles remain the same so slotted systems stay attached.
+- When a role description, summary, or any other text names a product or cloud service, use the vendor's official product name in full, never an abbreviation or informal nickname (e.g. "Azure Key Vault" not "Azure Vault", "Azure API Management" not "Azure API GW" or "APIM", "Azure Container Apps" not "Azure Container App", "Microsoft Entra ID" not "Azure AD", "Amazon API Gateway" not "AWS API GW").
 """
 
 

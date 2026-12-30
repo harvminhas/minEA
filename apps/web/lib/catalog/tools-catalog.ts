@@ -813,4 +813,7 @@ export const TOOL_CATALOG = [
   {"name":"E2 Shop System","aliases":["e2 shop","shoptech"],"vendor":"ECI","category":"ERP","hosting":"either","kind":"app","typicalAnnual":null,"unit":"year"},
   {"name":"DELMIAworks","aliases":["delmiaworks","iqms"],"vendor":"Dassault Systemes","category":"ERP","hosting":"either","kind":"app","typicalAnnual":null,"unit":"year"},
   {"name":"Visual ERP","aliases":["infor visual","visual erp"],"vendor":"Infor","category":"ERP","hosting":"own","kind":"app","typicalAnnual":null,"unit":"year"},
+  {"name":"Azure Key Vault","aliases":["azure key vault","key vault","azure vault"],"vendor":"Microsoft","category":"Security","hosting":"saas","kind":"platform","typicalAnnual":null,"unit":"year","ssoUsual":true},
+  {"name":"Azure API Management","aliases":["azure api management","api management","azure apim","apim","azure api gw"],"vendor":"Microsoft","category":"Integration","hosting":"saas","kind":"platform","typicalAnnual":null,"unit":"year","ssoUsual":true},
+  {"name":"Azure Container Apps","aliases":["azure container apps","container apps","azure container app"],"vendor":"Microsoft","category":"Infrastructure","hosting":"saas","kind":"platform","typicalAnnual":null,"unit":"year"},
 ];

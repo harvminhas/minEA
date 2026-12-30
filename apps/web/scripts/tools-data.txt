@@ -809,3 +809,6 @@ JobBOSS|jobboss,jobboss2|ECI|ERP|e|a|0
 E2 Shop System|e2 shop,shoptech|ECI|ERP|e|a|0
 DELMIAworks|delmiaworks,iqms|Dassault Systemes|ERP|e|a|0
 Visual ERP|infor visual,visual erp|Infor|ERP|o|a|0
+Azure Key Vault|azure key vault,key vault,azure vault|Microsoft|Security|s|p|1
+Azure API Management|azure api management,api management,azure apim,apim,azure api gw|Microsoft|Integration|s|p|1
+Azure Container Apps|azure container apps,container apps,azure container app|Microsoft|Infrastructure|s|p|0

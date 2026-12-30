@@ -86,7 +86,7 @@ import {
   layerAccent,
   roleAccent,
 } from "@/lib/reference-architectures/layer-palette";
-import { pillarGap, roleColumnGap, routeFlow } from "@/lib/reference-architectures/flow-routing";
+import { layoutFlows, pillarGap, roleColumnGap, type FlowRect } from "@/lib/reference-architectures/flow-routing";
 import {
   moveRoleInLayers,
   reorderHorizontalLayers,
@@ -729,6 +729,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     }
 
     const out: MeasuredFlow[] = [];
+    const drawable: { flow: (typeof spec.flows)[number]; a: FlowRect; b: FlowRect; isPillar: boolean }[] = [];
     for (const flow of spec.flows) {
       const fromEl = roleRefs.current.get(flow.from_role_id);
       const toEl = roleRefs.current.get(flow.to_role_id);
@@ -736,35 +737,50 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
       const fr = fromEl.getBoundingClientRect();
       const tr = toEl.getBoundingClientRect();
-      const a = {
+      const a: FlowRect = {
         isPillar: Boolean(roleMeta.get(flow.from_role_id)?.isPillar),
         x: fr.left - cRect.left,
         y: fr.top - cRect.top,
         w: fr.width,
         h: fr.height,
       };
-      const b = {
+      const bMeta = roleMeta.get(flow.to_role_id);
+      const b: FlowRect = {
+        isPillar: Boolean(bMeta?.isPillar),
         x: tr.left - cRect.left,
         y: tr.top - cRect.top,
         w: tr.width,
         h: tr.height,
       };
-
       const aMeta = roleMeta.get(flow.from_role_id);
-      const bMeta = roleMeta.get(flow.to_role_id);
-      const isPillar = Boolean(aMeta?.isPillar || bMeta?.isPillar);
-
-      const routed = routeFlow(a, { ...b, isPillar: Boolean(bMeta?.isPillar) }, {
-        clearTopX: clearOfLayerHeading,
-        obstacles: allRoleRects,
-        labelWidth: flow.label ? Math.max(44, flow.label.length * 6.6 + 16) : 12,
-      });
-      const d = routed.d;
-      const labelX = routed.labelX;
-      const labelY = routed.labelY;
-
-      out.push({ flow, d, labelX, labelY, isPillar });
+      drawable.push({ flow, a, b, isPillar: Boolean(aMeta?.isPillar || bMeta?.isPillar) });
     }
+    // Same shared layout as the PNG export: cross-cutting edges avoid other cards and
+    // labels avoid other labels, other edges and cards.
+    const laidOut = layoutFlows(
+      drawable.map(({ flow, a, b }) => ({
+        id: flow.id,
+        from: a,
+        to: b,
+        label: flow.label,
+        labelWidth: flow.label ? Math.max(44, flow.label.length * 6.6 + 16) : 12,
+      })),
+      {
+          clearTopX: clearOfLayerHeading,
+          obstacles: allRoleRects,
+          avoid: [
+            ...headingZones.map((z) => ({ x: z.left, y: z.top + 4, w: z.right - z.left, h: Math.max(1, z.bottom - z.top - 8) })),
+            ...[...container.querySelectorAll<HTMLElement>('[data-testid^="layer-badge-"]')].map((el) => {
+              const br = el.getBoundingClientRect();
+              return { x: br.left - cRect.left, y: br.top - cRect.top, w: br.width, h: br.height };
+            }),
+          ],
+        }
+    );
+    drawable.forEach(({ flow, isPillar }, i) => {
+      const routed = laidOut[i]!;
+      out.push({ flow, d: routed.d, labelX: routed.labelX, labelY: routed.labelY, isPillar });
+    });
     setMeasuredFlows((prev) => {
       if (
         prev.length === out.length &&
@@ -772,6 +788,8 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           (p, i) =>
             p.flow.id === out[i]!.flow.id &&
             p.d === out[i]!.d &&
+            p.labelX === out[i]!.labelX &&
+            p.labelY === out[i]!.labelY &&
             p.flow.label === out[i]!.flow.label &&
             p.isPillar === out[i]!.isPillar
         )
@@ -1977,7 +1995,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                     href={objectDetailHref(basePath, obj)}
                     className={cn(
                       "hover:underline min-w-0",
-                      isPlannedObject(obj) ? "break-words" : "truncate max-w-[140px]"
+                      "break-words"
                     )}
                   >
                     {obj.name}

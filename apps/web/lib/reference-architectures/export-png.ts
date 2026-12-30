@@ -9,7 +9,7 @@ import {
   type LayerAccent,
 } from "./layer-palette";
 import { isPlannedObject } from "./slot-create";
-import { pillarGap as computePillarGap, roleColumnGap, routeFlow } from "./flow-routing";
+import { layoutFlows, pillarGap as computePillarGap, roleColumnGap } from "./flow-routing";
 
 /**
  * Estimated rendered width of a layer heading (10.5px, weight 600), used to keep
@@ -58,6 +58,37 @@ export function buboMapLogoSvg(x: number, y: number, size: number): string {
 /** Compact cue appended to planned slotted systems in the export. */
 export const PLANNED_CUE_TEXT = "· Planned";
 const PLANNED_CUE_WIDTH = 46;
+
+
+/** Estimated rendered width of chip text (11px, weight 600). Slightly generous. */
+function chipTextWidth(text: string): number {
+  let w = 0;
+  for (const ch of text) {
+    if (ch === " ") w += 3.2;
+    else if (/[ijltfrI.,'’]/.test(ch)) w += 3.9;
+    else if (/[mwMW]/.test(ch)) w += 9.6;
+    else if (/[A-Z0-9]/.test(ch)) w += 7.6;
+    else w += 6.3;
+  }
+  return w;
+}
+
+/** Greedy word wrap for chip text; a single word wider than the line stays on its own line. */
+function wrapChipName(name: string, maxWidth: number): string[] {
+  const words = name.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = "";
+  for (const word of words) {
+    const next = cur ? `${cur} ${word}` : word;
+    if (!cur || chipTextWidth(next) <= maxWidth) cur = next;
+    else {
+      lines.push(cur);
+      cur = word;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [name];
+}
 
 function r2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -369,18 +400,60 @@ function buildPatternExportParts(
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
         const chips: Array<{ name: string; planned: boolean }> = slotted
           .slice(0, 2)
-          .map((o) => ({ name: trunc(o.name, 18), planned: isPlannedObject(o) }));
+          .map((o) => ({ name: o.name, planned: isPlannedObject(o) }));
         if (slotted.length > 2) chips.push({ name: `+${slotted.length - 2}`, planned: false });
         let cx = rect.x + 10;
+        let chipY = rect.y + 36;
+        let rowH = 24;
+        const chipRight = rect.x + rect.w - 8;
+        const chipsLeft = rect.x + 10;
         for (const chip of chips) {
-          const cname = chip.name;
+          // Full product names (no ellipsis up to ~30 chars). When the card is too
+          // narrow for the name on one line, the chip wraps onto more lines.
+          const cname = chip.name.length > 44 ? trunc(chip.name, 44) : chip.name;
           // Planned systems carry a compact muted "· Planned" cue inside the pill.
           const plannedW = chip.planned ? PLANNED_CUE_WIDTH : 0;
-          const cw = Math.min(rect.w - 20, Math.max(48, cname.length * 6.8 + 16 + plannedW));
-          if (cx + cw > rect.x + rect.w - 8) break;
+          const fullW = Math.max(48, chipTextWidth(cname) + 16 + plannedW);
+          const cardInner = chipRight - chipsLeft;
+          let lines = [cname];
+          let cueOnOwnLine = false;
+          let cw = fullW;
+          if (fullW > chipRight - cx + 0.5 && cx > chipsLeft && fullW <= cardInner + 0.5 && chipY + rowH + 4 + 24 <= rect.y + rect.h - 4) {
+            // Doesn't fit beside the previous chip: move to a new row inside the card.
+            cx = chipsLeft;
+            chipY += rowH + 4;
+            rowH = 24;
+          }
+          if (fullW > chipRight - cx + 0.5) {
+            const room = chipRight - cx;
+            const inner = room - 16;
+            lines = wrapChipName(cname, inner);
+            const lastW = chipTextWidth(lines[lines.length - 1]!);
+            cueOnOwnLine = chip.planned && lastW + plannedW > inner;
+            cw = Math.min(
+              room,
+              Math.max(
+                48,
+                Math.max(...lines.map(chipTextWidth)) + 16 + (chip.planned && !cueOnOwnLine ? plannedW : 0)
+              )
+            );
+          }
+          const lineCount = lines.length + (cueOnOwnLine ? 1 : 0);
+          const ch = 24 + (lineCount - 1) * 14;
+          rowH = Math.max(rowH, ch);
           const dash = chip.planned ? ' stroke-dasharray="3 2"' : "";
-          parts.push(`<rect x="${cx}" y="${rect.y + 36}" width="${cw}" height="24" rx="6" fill="${acc.chipBg}" stroke="${acc.chipBorder}" stroke-width="1"${dash}${chip.planned ? ' data-planned="true"' : ""}/>`);
-          parts.push(`<text x="${cx + 8}" y="${rect.y + 52}" font-family="${font}" font-size="11" font-weight="600" fill="${acc.chipText}">${esc(cname)}${chip.planned ? `<tspan font-size="9.5" font-weight="500" fill="#64748b" dx="3">${esc(PLANNED_CUE_TEXT)}</tspan>` : ""}</text>`);
+          parts.push(`<rect x="${r2(cx)}" y="${chipY}" width="${r2(cw)}" height="${ch}" rx="6" fill="${acc.chipBg}" stroke="${acc.chipBorder}" stroke-width="1"${dash}${chip.planned ? ' data-planned="true"' : ""}/>`);
+          lines.forEach((line, li) => {
+            const isLast = li === lines.length - 1;
+            const cue =
+              chip.planned && isLast && !cueOnOwnLine
+                ? `<tspan font-size="9.5" font-weight="500" fill="#64748b" dx="3">${esc(PLANNED_CUE_TEXT)}</tspan>`
+                : "";
+            parts.push(`<text x="${r2(cx + 8)}" y="${chipY + 16 + li * 14}" font-family="${font}" font-size="11" font-weight="600" fill="${acc.chipText}">${esc(line)}${cue}</text>`);
+          });
+          if (cueOnOwnLine) {
+            parts.push(`<text x="${r2(cx + 8)}" y="${chipY + 16 + lines.length * 14}" font-family="${font}" font-size="9.5" font-weight="500" fill="#64748b">${esc(PLANNED_CUE_TEXT.replace(/^· /, ""))}</text>`);
+          }
           cx += cw + 6;
         }
       }
@@ -422,33 +495,49 @@ function buildPatternExportParts(
     return best ?? preferred;
   };
 
-  // Flows
+  // Flows: routed and labelled together so cross-cutting edges avoid other cards and
+  // no label sits on another label, another edge, or a card.
   if (showFlows && spec.flows.length > 0) {
-    for (const flow of spec.flows) {
-      const a = roleRects.get(flow.from_role_id);
-      const b = roleRects.get(flow.to_role_id);
-      if (!a || !b) continue;
+    const drawable = spec.flows.filter((f) => roleRects.has(f.from_role_id) && roleRects.has(f.to_role_id));
+    const laidOut = layoutFlows(
+      drawable.map((flow) => ({
+        id: flow.id,
+        from: roleRects.get(flow.from_role_id)!,
+        to: roleRects.get(flow.to_role_id)!,
+        label: flow.label,
+        labelWidth: flow.label ? Math.max(36, flow.label.length * 6.2 + 12) : 12,
+      })),
+      {
+          clearTopX,
+          obstacles: [...roleRects.values()],
+          avoid: [
+            ...headingZones.map((z) => ({ x: z.left, y: z.top + 5, w: z.right - z.left, h: 21 })),
+            ...layerBoxes.map((lb) => ({
+              x: lb.x + 16,
+              y: lb.y + 7,
+              w: 44 + String(lb.idx + 1).length * 6,
+              h: 17,
+            })),
+          ],
+        }
+    );
+    drawable.forEach((flow, i) => {
+      const a = roleRects.get(flow.from_role_id)!;
+      const b = roleRects.get(flow.to_role_id)!;
+      const routed = laidOut[i]!;
       const isPillarFlow = a.isPillar || b.isPillar;
       const stroke = isPillarFlow ? FLOW_COLORS.pillar : FLOW_COLORS.normal;
       const dash = isPillarFlow || flow.dashed ? 'stroke-dasharray="5 3"' : "";
       const marker = isPillarFlow ? "url(#arr-indigo)" : "url(#arr-slate)";
-
-      const routed = routeFlow(a, b, {
-        clearTopX,
-        obstacles: [...roleRects.values()],
-        labelWidth: flow.label ? Math.max(36, flow.label.length * 6.2 + 12) : 12,
-      });
-      const d = routed.d;
-      const lx = routed.labelX;
-      const ly = routed.labelY;
-
-      parts.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.6" ${dash} marker-end="${marker}"/>`);
+      parts.push(`<path d="${routed.d}" fill="none" stroke="${stroke}" stroke-width="1.6" ${dash} marker-end="${marker}"/>`);
       if (flow.label) {
         const lw = Math.max(36, flow.label.length * 6.2 + 12);
+        const lx = routed.labelX;
+        const ly = routed.labelY;
         parts.push(`<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" filter="url(#ra-lbl-shadow)"/>`);
         parts.push(`<text x="${lx}" y="${ly + 3.5}" text-anchor="middle" font-family="${font}" font-size="9.5" font-weight="600" fill="${stroke}">${esc(flow.label)}</text>`);
       }
-    }
+    });
   }
 
   // Branded footer
