@@ -25,7 +25,16 @@ export function clampSizeValue(
   return Math.round(clamped * factor) / factor;
 }
 
-export type RefArchStatus = "draft" | "approved" | "target";
+export type RefArchStatus = "draft" | "approved" | "target" | "current";
+
+export interface RefArchRoleGap {
+  for_object_id: string;
+  for_object_name: string;
+  kind: "hosting" | "data" | "identity";
+  target_type: string;
+  rel_type?: string;
+  hint: string;
+}
 
 export interface RefArchRole {
   id: string;
@@ -34,6 +43,7 @@ export interface RefArchRole {
   object_ids: string[];
   width_weight?: number;
   min_height?: number;
+  gap?: RefArchRoleGap;
 }
 
 export interface RefArchLayer {
@@ -56,6 +66,8 @@ export interface RefArchFlow {
 export interface ReferenceArchitectureSpec {
   summary?: string;
   status?: RefArchStatus;
+  selected_system_id?: string;
+  source_depth?: 1 | 2;
   layers: RefArchLayer[];
   flows: RefArchFlow[];
 }
@@ -115,7 +127,25 @@ export const REF_ARCH_STATUS_META: Record<
     label: "Draft",
     className: "bg-slate-100 text-slate-600 border-slate-200",
   },
+  current: {
+    label: "Current state",
+    className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
 };
+
+function parseRoleGap(raw: unknown): RefArchRoleGap | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const g = raw as Record<string, unknown>;
+  const kind = g.kind;
+  if (kind !== "hosting" && kind !== "data" && kind !== "identity") return undefined;
+  const for_object_id = typeof g.for_object_id === "string" ? g.for_object_id.trim() : "";
+  const for_object_name = typeof g.for_object_name === "string" ? g.for_object_name.trim() : "";
+  const target_type = typeof g.target_type === "string" ? g.target_type.trim() : "";
+  const hint = typeof g.hint === "string" ? g.hint.trim() : "";
+  if (!for_object_id || !target_type || !hint) return undefined;
+  const rel_type = typeof g.rel_type === "string" && g.rel_type.trim() ? g.rel_type.trim() : undefined;
+  return { for_object_id, for_object_name, kind, target_type, ...(rel_type ? { rel_type } : {}), hint };
+}
 
 export function parseRefArchSpec(
   properties: Record<string, unknown> | null | undefined,
@@ -154,6 +184,7 @@ export function parseRefArchSpec(
               : [],
             ...(widthWeight !== undefined ? { width_weight: widthWeight } : {}),
             ...(minHeight !== undefined ? { min_height: minHeight } : {}),
+            ...(parseRoleGap(r.gap) ? { gap: parseRoleGap(r.gap)! } : {}),
           };
         });
       const widthPx =
@@ -194,7 +225,7 @@ export function parseRefArchSpec(
 
   const rawStatus = props.status;
   const status: RefArchStatus =
-    rawStatus === "approved" || rawStatus === "draft" || rawStatus === "target"
+    rawStatus === "approved" || rawStatus === "draft" || rawStatus === "target" || rawStatus === "current"
       ? rawStatus
       : "target";
 
@@ -203,7 +234,21 @@ export function parseRefArchSpec(
       ? props.summary.trim()
       : fallbackDescription?.trim() || undefined;
 
-  return { summary, status, layers, flows };
+  const selected_system_id =
+    typeof props.selected_system_id === "string" && props.selected_system_id.trim()
+      ? props.selected_system_id.trim()
+      : undefined;
+  const source_depth: 1 | 2 | undefined =
+    props.source_depth === 1 || props.source_depth === 2 ? props.source_depth : undefined;
+
+  return {
+    summary,
+    status,
+    ...(selected_system_id ? { selected_system_id } : {}),
+    ...(source_depth ? { source_depth } : {}),
+    layers,
+    flows,
+  };
 }
 
 export function pruneInvalidFlows(layers: RefArchLayer[], flows: RefArchFlow[]): RefArchFlow[] {

@@ -9,6 +9,7 @@ import {
   type LayerAccent,
 } from "./layer-palette";
 import { isPlannedObject } from "./slot-create";
+import { formatLifecycleLabel } from "./system-diagram";
 import { layoutFlows, pillarGap as computePillarGap, roleColumnGap } from "./flow-routing";
 
 /**
@@ -379,6 +380,8 @@ function buildPatternExportParts(
     parts.push(`<text x="${lb.x + lb.w - 14}" y="${lb.y + 19.5}" text-anchor="end" font-family="${font}" font-size="10.5" font-weight="600" fill="#334155">${esc(trunc(lb.layer.name, 56))}  ·  <tspan fill="#64748b">${lb.filledCount} of ${lb.layer.roles.length} filled</tspan></text>`);
   }
 
+  const isCurrentState = spec.status === "current";
+
   // Role cards
   let clipSeq = 0;
   for (const layer of spec.layers) {
@@ -388,19 +391,39 @@ function buildPatternExportParts(
       const slotted = role.object_ids.map((id) => objectById.get(id)).filter((o): o is MinEAObject => Boolean(o));
       const maxTitleChars = Math.max(12, Math.floor((rect.w - 20) / 7.2));
       const acc = rect.accent;
+      const isSelectedSystem = Boolean(
+        spec.selected_system_id && role.object_ids.includes(spec.selected_system_id)
+      );
       if (rect.isGap) {
-        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" fill-opacity="0.85" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 3"/>`);
-        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
-        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 44}" font-family="${font}" font-size="11" fill="#94a3b8">No system slotted</text>`);
+        const gapFill = role.gap ? "#fffdf7" : "#ffffff";
+        const gapStroke = role.gap ? "#d6b58a" : "#cbd5e1";
+        const gapSub = role.gap?.hint ?? (role.description || "No system slotted");
+        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="${gapFill}" fill-opacity="0.92" stroke="${gapStroke}" stroke-width="1.2" stroke-dasharray="4 3"/>`);
+        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="${role.gap ? "#57534e" : "#0f172a"}">${esc(trunc(role.name, maxTitleChars))}</text>`);
+        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 44}" font-family="${font}" font-size="10.5" fill="#78716c">${esc(trunc(gapSub, maxTitleChars + 6))}</text>`);
       } else {
-        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" stroke="#d6dde7" stroke-width="1" filter="url(#ra-card-shadow)"/>`);
+        if (isSelectedSystem) {
+          parts.push(`<rect x="${rect.x - 3}" y="${rect.y - 3}" width="${rect.w + 6}" height="${rect.h + 6}" rx="11" fill="none" stroke="#5b4ce6" stroke-opacity="0.24" stroke-width="4"/>`);
+        }
+        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="#ffffff" stroke="${isSelectedSystem ? "#5b4ce6" : "#d6dde7"}" stroke-width="${isSelectedSystem ? "1.6" : "1"}" filter="url(#ra-card-shadow)"/>`);
         const clipId = `ra-clip-role-${clipSeq++}`;
         parts.push(`<clipPath id="${clipId}"><rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9"/></clipPath>`);
-        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${LAYER_SURFACE.roleTopBar + 0.5}" fill="${acc.accent}" clip-path="url(#${clipId})"/>`);
+        parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${LAYER_SURFACE.roleTopBar + 0.5}" fill="${isSelectedSystem ? "#5b4ce6" : acc.accent}" clip-path="url(#${clipId})"/>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
-        const chips: Array<{ name: string; planned: boolean }> = slotted
+        const chips: Array<{ name: string; planned: boolean; cue?: string; retiring?: boolean }> = slotted
           .slice(0, 2)
-          .map((o) => ({ name: o.name, planned: isPlannedObject(o) }));
+          .map((o) => {
+            if (isCurrentState) {
+              const lc = formatLifecycleLabel(o);
+              const cat = typeof o.properties?.category === "string" && o.properties.category.trim()
+                ? o.properties.category.trim()
+                : "";
+              const label = cat || (o.name !== role.name ? o.name : lc || "System");
+              const cue = cat && lc ? `· ${lc}` : (o.name !== role.name && lc ? `· ${lc}` : undefined);
+              return { name: label, planned: false, cue, retiring: lc === "Retiring" };
+            }
+            return { name: o.name, planned: isPlannedObject(o), cue: isPlannedObject(o) ? PLANNED_CUE_TEXT : undefined };
+          });
         if (slotted.length > 2) chips.push({ name: `+${slotted.length - 2}`, planned: false });
         let cx = rect.x + 10;
         let chipY = rect.y + 36;
@@ -411,8 +434,8 @@ function buildPatternExportParts(
           // Full product names (no ellipsis up to ~30 chars). When the card is too
           // narrow for the name on one line, the chip wraps onto more lines.
           const cname = chip.name.length > 44 ? trunc(chip.name, 44) : chip.name;
-          // Planned systems carry a compact muted "· Planned" cue inside the pill.
-          const plannedW = chip.planned ? PLANNED_CUE_WIDTH : 0;
+          const cueText = chip.cue ?? "";
+          const plannedW = cueText ? Math.max(PLANNED_CUE_WIDTH, cueText.length * 5.2 + 8) : 0;
           const fullW = Math.max(48, chipTextWidth(cname) + 16 + plannedW);
           const cardInner = chipRight - chipsLeft;
           let lines = [cname];
@@ -429,12 +452,12 @@ function buildPatternExportParts(
             const inner = room - 16;
             lines = wrapChipName(cname, inner);
             const lastW = chipTextWidth(lines[lines.length - 1]!);
-            cueOnOwnLine = chip.planned && lastW + plannedW > inner;
+            cueOnOwnLine = Boolean(cueText) && lastW + plannedW > inner;
             cw = Math.min(
               room,
               Math.max(
                 48,
-                Math.max(...lines.map(chipTextWidth)) + 16 + (chip.planned && !cueOnOwnLine ? plannedW : 0)
+                Math.max(...lines.map(chipTextWidth)) + 16 + (cueText && !cueOnOwnLine ? plannedW : 0)
               )
             );
           }
@@ -442,17 +465,20 @@ function buildPatternExportParts(
           const ch = 24 + (lineCount - 1) * 14;
           rowH = Math.max(rowH, ch);
           const dash = chip.planned ? ' stroke-dasharray="3 2"' : "";
-          parts.push(`<rect x="${r2(cx)}" y="${chipY}" width="${r2(cw)}" height="${ch}" rx="6" fill="${acc.chipBg}" stroke="${acc.chipBorder}" stroke-width="1"${dash}${chip.planned ? ' data-planned="true"' : ""}/>`);
+          const chipBg = chip.retiring ? "#fff7ed" : acc.chipBg;
+          const chipBorder = chip.retiring ? "#fed7aa" : acc.chipBorder;
+          const chipText = chip.retiring ? "#9a3412" : acc.chipText;
+          parts.push(`<rect x="${r2(cx)}" y="${chipY}" width="${r2(cw)}" height="${ch}" rx="6" fill="${chipBg}" stroke="${chipBorder}" stroke-width="1"${dash}${chip.planned ? ' data-planned="true"' : ""}/>`);
           lines.forEach((line, li) => {
             const isLast = li === lines.length - 1;
             const cue =
-              chip.planned && isLast && !cueOnOwnLine
-                ? `<tspan font-size="9.5" font-weight="500" fill="#64748b" dx="3">${esc(PLANNED_CUE_TEXT)}</tspan>`
+              cueText && isLast && !cueOnOwnLine
+                ? `<tspan font-size="9.5" font-weight="500" fill="${chip.retiring ? "#9a3412" : "#64748b"}" dx="3">${esc(cueText)}</tspan>`
                 : "";
-            parts.push(`<text x="${r2(cx + 8)}" y="${chipY + 16 + li * 14}" font-family="${font}" font-size="11" font-weight="600" fill="${acc.chipText}">${esc(line)}${cue}</text>`);
+            parts.push(`<text x="${r2(cx + 8)}" y="${chipY + 16 + li * 14}" font-family="${font}" font-size="11" font-weight="600" fill="${chipText}">${esc(line)}${cue}</text>`);
           });
           if (cueOnOwnLine) {
-            parts.push(`<text x="${r2(cx + 8)}" y="${chipY + 16 + lines.length * 14}" font-family="${font}" font-size="9.5" font-weight="500" fill="#64748b">${esc(PLANNED_CUE_TEXT.replace(/^· /, ""))}</text>`);
+            parts.push(`<text x="${r2(cx + 8)}" y="${chipY + 16 + lines.length * 14}" font-family="${font}" font-size="9.5" font-weight="500" fill="${chip.retiring ? "#9a3412" : "#64748b"}">${esc(cueText.replace(/^· /, ""))}</text>`);
           }
           cx += cw + 6;
         }
@@ -543,7 +569,8 @@ function buildPatternExportParts(
   // Branded footer
   const fy = height - 16;
   parts.push(`<line x1="${pad}" y1="${height - footerH}" x2="${width - pad}" y2="${height - footerH}" stroke="#e2e8f0" stroke-width="1"/>`);
-  parts.push(`<text x="${pad}" y="${fy}" font-family="${font}" font-size="11" font-weight="500" fill="#64748b">${esc((orgName ? `${orgName} · ` : "") + "Target state")}</text>`);
+  const stateFooterLabel = isCurrentState ? "Current state" : "Target state";
+  parts.push(`<text x="${pad}" y="${fy}" font-family="${font}" font-size="11" font-weight="500" fill="#64748b">${esc((orgName ? `${orgName} · ` : "") + stateFooterLabel)}</text>`);
   parts.push(
     `<text x="${width - pad}" y="${fy}" text-anchor="end" font-family="${font}" font-size="11" font-weight="600" fill="#475569">` +
       `${esc(FOOTER_TAGLINE_LEAD)}<tspan font-weight="500" fill="#4F46E5">${FOOTER_TAGLINE_URL}</tspan></text>`

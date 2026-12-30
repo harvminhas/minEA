@@ -37,6 +37,8 @@ interface Props {
   onSuccess: (rel?: Relationship) => void;
   /** Pre-select target object type in the link picker (e.g. data_store). */
   initialTargetType?: string;
+  /** Optional preferred relationship type when a target is picked (e.g. runs_on, authenticates_via). */
+  initialRelType?: string;
   /** When more than one record is provided, the person picks which one the link is from. */
   fromRecords?: MinEAObject[];
 }
@@ -94,7 +96,7 @@ function connectableTargetTypes(fromType: string): string[] {
   return types;
 }
 
-export function RelationshipForm({ fromObject, onClose, onSuccess, initialTargetType, fromRecords }: Props) {
+export function RelationshipForm({ fromObject, onClose, onSuccess, initialTargetType, initialRelType, fromRecords }: Props) {
   const { getToken } = useAuth();
   const { canEdit } = usePermissions();
   const { orgSlug, workspaceSlug } = useTenancy();
@@ -466,7 +468,12 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
   function selectTarget(obj: MinEAObject) {
     setSelectedTarget(obj);
     const options = buildRelationshipOptionsForTarget(source.type, obj.type);
-    if (options.length === 1) chooseType(options[0].key, options);
+    const preferred = initialRelType
+      ? options.find((opt) => opt.type === initialRelType && opt.direction === "outbound") ??
+        options.find((opt) => opt.type === initialRelType)
+      : undefined;
+    if (preferred) chooseType(preferred.key, options);
+    else if (options.length === 1) chooseType(options[0].key, options);
     else chooseType("");
   }
 

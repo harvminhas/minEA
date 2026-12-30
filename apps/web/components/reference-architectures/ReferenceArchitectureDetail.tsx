@@ -1645,6 +1645,9 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       .map((id) => objectById.get(id))
       .filter((o): o is MinEAObject => Boolean(o));
     const isEmpty = slotted.length === 0;
+    const isSelectedSystem = Boolean(
+      spec.selected_system_id && role.object_ids.includes(spec.selected_system_id)
+    );
     const isPicking =
       slottingRoleKey?.layerId === layer.id && slottingRoleKey?.roleId === role.id;
     const filteredCandidates = slotSearch.trim()
@@ -1683,7 +1686,9 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           !resizePreview && "transition-all",
           isEmpty
             ? "border border-dashed border-slate-300 bg-white/60 hover:border-indigo-300"
-            : "border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-indigo-300",
+            : isSelectedSystem
+              ? "border border-[#5b4ce6] ring-2 ring-[#5b4ce6]/25 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+              : "border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-indigo-300",
           (hoveredRoleId === role.id || isResizingThisRole) && !connectDrag && "ring-2 ring-indigo-200/80",
           canEdit && "cursor-grab active:cursor-grabbing",
           roleDrag?.roleId === role.id && "opacity-40",
@@ -1703,7 +1708,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             aria-hidden
             data-testid={`role-accent-${role.id}`}
             className="pointer-events-none absolute inset-x-0 top-0 h-[3.5px] rounded-t-xl"
-            style={{ backgroundColor: accent.accent }}
+            style={{ backgroundColor: isSelectedSystem ? "#5b4ce6" : accent.accent }}
           />
         )}
         {canEdit && (
@@ -2208,6 +2213,8 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       <div className="max-w-[1380px] w-full mx-auto px-4 sm:px-8 py-3 space-y-3">
         {/* Breadcrumb */}
         <nav className="flex items-center gap-1.5 text-xs text-slate-500">
+          <span>Business</span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
           <Link
             href={`${basePath}/strategy/reference-architectures`}
             className="hover:text-indigo-600 transition-colors"
@@ -2256,6 +2263,14 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 >
                   {patternObj.name}
                 </h1>
+              )}
+              {spec.status === "current" && (
+                <span
+                  data-testid="blueprint-current-state-pill"
+                  className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200"
+                >
+                  Current state
+                </span>
               )}
               {versionMeta && (
                 <span
@@ -2400,7 +2415,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             {/* Canvas header bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 border-b border-slate-100">
               <div className="text-xs font-semibold text-slate-700">
-                Target blueprint · {stats.layerCount} {stats.layerCount === 1 ? "layer" : "layers"}
+                {spec.status === "current" ? "Current state" : "Target blueprint"} · {stats.layerCount} {stats.layerCount === 1 ? "layer" : "layers"}
                 {stats.pillarCount > 0 &&
                   ` + ${stats.pillarCount} ${stats.pillarCount === 1 ? "pillar" : "pillars"}`}{" "}
                 · {stats.totalRoles} {stats.totalRoles === 1 ? "role" : "roles"}
@@ -3180,7 +3195,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
             {/* Branded footer */}
             <div className="flex items-center justify-between px-5 py-2 border-t border-slate-100 text-[11px] text-slate-400">
-              <span>{activeOrg?.name ? `${activeOrg.name} · Target state` : "Target state"}</span>
+              <span>{activeOrg?.name ? `${activeOrg.name} · ${spec.status === "current" ? "Current state" : "Target state"}` : (spec.status === "current" ? "Current state" : "Target state")}</span>
               <span className="font-semibold text-slate-500">BuboMap · Blueprints</span>
             </div>
           </div>

@@ -6,12 +6,17 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  AppWindow,
   ArrowRight,
   Blocks,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Network,
+  Search,
   Command,
   CornerDownLeft,
   Database,
@@ -55,6 +60,13 @@ import {
 import { REF_ARCH_TEMPLATES, type RefArchTemplate } from "@/lib/reference-architectures/templates";
 import { roadmapDetailPath } from "@/lib/roadmap-utils";
 import { cn } from "@/lib/utils";
+import {
+  buildSystemDiagramSpec,
+  DRAWABLE_SYSTEM_TYPES,
+  formatLifecycleLabel,
+  type SystemDiagramDepth,
+} from "@/lib/reference-architectures/system-diagram";
+import { SystemDiagramPreview } from "./SystemDiagramPreview";
 
 const QUICK_CHIPS = [
   "Enterprise AI platform",
@@ -90,9 +102,15 @@ export function ReferenceArchitectureHub() {
   const router = useRouter();
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug, basePath } = useTenancy();
-  const { canCreate } = usePermissions();
+  const { canCreate, canEdit } = usePermissions();
   const queryClient = useQueryClient();
   const enabled = useAuthQueryEnabled();
+
+  const [drawMode, setDrawMode] = useState<"target" | "system">("target");
+  const [systemSearch, setSystemSearch] = useState("");
+  const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
+  const [systemDepth, setSystemDepth] = useState<SystemDiagramDepth>(2);
+  const [previewingSystem, setPreviewingSystem] = useState(false);
 
   const [prompt, setPrompt] = useState("");
   const [aiPreview, setAiPreview] = useState<SuggestedRefArchPattern | null>(null);
@@ -161,6 +179,20 @@ export function ReferenceArchitectureHub() {
     enabled,
   });
 
+  const allRelationshipsQueryKey = useMemo(
+    () => ["relationships", orgSlug, workspaceSlug, "all-for-system-draw"],
+    [orgSlug, workspaceSlug]
+  );
+
+  const { data: allRelationships = [] } = useQuery({
+    queryKey: allRelationshipsQueryKey,
+    queryFn: async () => {
+      const token = await getToken();
+      return relationshipsApi.list(orgSlug, workspaceSlug, {}, token!);
+    },
+    enabled: enabled && drawMode === "system",
+  });
+
   const patterns = patternsData?.items ?? [];
   const patternsLoaded = !patternsLoading && patternsData !== undefined;
   const { data: org } = useQuery({
@@ -216,7 +248,11 @@ export function ReferenceArchitectureHub() {
           status: "active",
           properties: {
             summary: input.spec.summary ?? "",
-            status: "draft",
+            status: input.spec.status === "current" ? "current" : "draft",
+            ...(input.spec.selected_system_id
+              ? { selected_system_id: input.spec.selected_system_id }
+              : {}),
+            ...(input.spec.source_depth ? { source_depth: input.spec.source_depth } : {}),
             layers: input.spec.layers,
             flows: input.spec.flows,
             version: 1,
@@ -303,9 +339,106 @@ export function ReferenceArchitectureHub() {
     [roadmaps, alignsToRels]
   );
 
+  const allObjects = useMemo(() => allObjectsData?.items ?? [], [allObjectsData?.items]);
+  const objectsById = useMemo(
+    () => new Map(allObjects.map((o) => [o.id, o])),
+    [allObjects]
+  );
+
+  const drawableSystems = useMemo(() => {
+    return allObjects
+      .filter((o) => DRAWABLE_SYSTEM_TYPES.has(o.type))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [allObjects]);
+
+  const filteredSystems = useMemo(() => {
+    const q = systemSearch.trim().toLowerCase();
+    if (!q) return drawableSystems;
+    return drawableSystems.filter((o) => {
+      const vendor = typeof o.properties?.vendor === "string" ? o.properties.vendor.toLowerCase() : "";
+      return o.name.toLowerCase().includes(q) || vendor.includes(q);
+    });
+  }, [drawableSystems, systemSearch]);
+
+  const effectiveSelectedSystemId = useMemo(() => {
+    if (selectedSystemId && objectsById.has(selectedSystemId)) return selectedSystemId;
+    return drawableSystems[0]?.id ?? null;
+  }, [selectedSystemId, objectsById, drawableSystems]);
+
+  const systemDiagramResult = useMemo(() => {
+    if (drawMode !== "system" || !effectiveSelectedSystemId) return null;
+    return buildSystemDiagramSpec({
+      selectedId: effectiveSelectedSystemId,
+      depth: systemDepth,
+      objects: allObjects,
+      relationships: allRelationships,
+    });
+  }, [drawMode, effectiveSelectedSystemId, systemDepth, allObjects, allRelationships]);
+
+  const handleSaveSystemSnapshot = () => {
+    if (!systemDiagramResult || !canCreateNew || createPatternMutation.isPending) return;
+    createPatternMutation.mutate({
+      name: `${systemDiagramResult.selectedObject.name} architecture`,
+      spec: systemDiagramResult.spec,
+    });
+  };
+
+  const handleSystemRelationshipCreated = () => {
+    queryClient.invalidateQueries({ queryKey: allObjectsQueryKey });
+    queryClient.invalidateQueries({ queryKey: allRelationshipsQueryKey });
+    queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
+  };
+
+  if (previewingSystem && systemDiagramResult) {
+    return (
+      <div className="flex flex-col h-full overflow-y-auto bg-[#f8f9fb]">
+        <div className="max-w-[1380px] w-full mx-auto px-4 sm:px-8 py-4 space-y-3">
+          <nav className="flex items-center gap-1.5 text-xs text-slate-500">
+            <span>Business</span>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+            <button
+              type="button"
+              onClick={() => setPreviewingSystem(false)}
+              className="hover:text-indigo-600 transition-colors"
+            >
+              Blueprints
+            </button>
+            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-slate-800 font-medium truncate">
+              {systemDiagramResult.selectedObject.name}
+            </span>
+          </nav>
+
+          <SystemDiagramPreview
+            result={systemDiagramResult}
+            depth={systemDepth}
+            orgName={org?.name}
+            objectsById={objectsById}
+            canCreate={canCreate}
+            canEdit={canEdit}
+            freeCapReached={freeCapReached}
+            saving={createPatternMutation.isPending}
+            onChangeSystem={() => setPreviewingSystem(false)}
+            onChangeDepth={setSystemDepth}
+            onSaveSnapshot={handleSaveSystemSnapshot}
+            onRelationshipCreated={handleSystemRelationshipCreated}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-[#f8f9fb]">
-      <div className="max-w-[1024px] w-full mx-auto px-4 sm:px-8 pt-7 pb-10 flex flex-col items-center">
+      <div className="max-w-[1024px] w-full mx-auto px-4 sm:px-8 pt-4 pb-10 flex flex-col items-center">
+        <nav className="w-full flex items-center gap-1.5 text-xs text-slate-500 mb-4">
+          <span>Business</span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+          <span>Blueprints</span>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+          <span className="text-slate-800 font-medium">Draw with AI</span>
+        </nav>
+
         {/* Draw with AI hero studio */}
         <section className="w-full max-w-[760px] flex flex-col items-center" data-testid="draw-with-ai-hero">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-600 text-[11.5px] font-semibold tracking-wide">
@@ -320,6 +453,271 @@ export function ReferenceArchitectureHub() {
               ? "Check the AI draft below, then save it to open and map it to your real systems."
               : "Describe your target architecture — BuboMap draws the layers, roles, and flows, ready to map to your real systems."}
           </p>
+
+          {/* Inline mode choice: Describe a target vs Draw a system I have */}
+          {!reviewingDraft && (
+            <div
+              role="radiogroup"
+              aria-label="Choose what you want to draw"
+              data-testid="draw-mode-choices"
+              className="mt-5 w-full grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={drawMode === "target"}
+                data-testid="draw-mode-target"
+                onClick={() => setDrawMode("target")}
+                className={cn(
+                  "text-left rounded-xl border p-3.5 transition-all bg-white",
+                  drawMode === "target"
+                    ? "border-[#5b4ce6] bg-[#f8f7ff] ring-1 ring-[#5b4ce6]"
+                    : "border-slate-200 hover:border-indigo-200"
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <Pencil className={cn("w-4 h-4", drawMode === "target" ? "text-[#5b4ce6]" : "text-slate-500")} />
+                    Describe a target
+                  </span>
+                  <span
+                    className={cn(
+                      "w-4 h-4 rounded-full border",
+                      drawMode === "target" ? "border-[5px] border-[#5b4ce6]" : "border-slate-300"
+                    )}
+                  />
+                </div>
+                <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
+                  Describe the architecture you want. BuboMap suggests the layers and connections.
+                </p>
+                <span
+                  className={cn(
+                    "mt-2 inline-block rounded px-1.5 py-0.5 text-[10.5px] font-medium",
+                    drawMode === "target" ? "bg-[#ece9ff] text-[#5b4ce6]" : "bg-slate-100 text-slate-600"
+                  )}
+                >
+                  Target state
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={drawMode === "system"}
+                data-testid="draw-mode-system"
+                onClick={() => setDrawMode("system")}
+                className={cn(
+                  "text-left rounded-xl border p-3.5 transition-all bg-white",
+                  drawMode === "system"
+                    ? "border-[#5b4ce6] bg-[#f8f7ff] ring-1 ring-[#5b4ce6]"
+                    : "border-slate-200 hover:border-indigo-200"
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <Network className={cn("w-4 h-4", drawMode === "system" ? "text-[#5b4ce6]" : "text-slate-500")} />
+                    Draw a system I have
+                  </span>
+                  <span
+                    className={cn(
+                      "w-4 h-4 rounded-full border",
+                      drawMode === "system" ? "border-[5px] border-[#5b4ce6]" : "border-slate-300"
+                    )}
+                  />
+                </div>
+                <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
+                  Draw an existing application and its connections, using only what&apos;s in your map.
+                </p>
+                <span
+                  className={cn(
+                    "mt-2 inline-block rounded px-1.5 py-0.5 text-[10.5px] font-medium",
+                    drawMode === "system" ? "bg-[#ece9ff] text-[#5b4ce6]" : "bg-slate-100 text-slate-600"
+                  )}
+                >
+                  Current state
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* System picker card when Draw a system I have is selected */}
+          {!reviewingDraft && drawMode === "system" && (
+            <div
+              data-testid="draw-system-picker-card"
+              className="mt-4 w-full rounded-2xl bg-white border border-indigo-200/80 p-5 shadow-[0_0_0_4px_rgba(99,102,241,0.06),0_8px_24px_-8px_rgba(79,70,229,0.12)] space-y-4"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">Application</span>
+                  <span className="text-slate-400">Search by application or vendor</span>
+                </div>
+                <div className="rounded-lg border border-indigo-200 overflow-hidden bg-white">
+                  <div className="flex items-center gap-2 px-3 py-2 bg-slate-50/70 border-b border-slate-200">
+                    <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                    <input
+                      type="text"
+                      value={systemSearch}
+                      onChange={(e) => setSystemSearch(e.target.value)}
+                      placeholder="Search applications…"
+                      aria-label="Search applications"
+                      data-testid="draw-system-search"
+                      className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    />
+                    {systemSearch && (
+                      <button
+                        type="button"
+                        aria-label="Clear search"
+                        onClick={() => setSystemSearch("")}
+                        className="text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div role="listbox" aria-label="Applications" className="max-h-52 overflow-y-auto divide-y divide-slate-100">
+                    {filteredSystems.length === 0 ? (
+                      <div className="px-3 py-4 text-center text-xs text-slate-400">
+                        {drawableSystems.length === 0
+                          ? "No applications in your map yet. Add an application under Technology first."
+                          : `No applications matching "${systemSearch}"`}
+                      </div>
+                    ) : (
+                      filteredSystems.map((app) => {
+                        const selected = app.id === effectiveSelectedSystemId;
+                        const vendor = typeof app.properties?.vendor === "string" ? app.properties.vendor : "";
+                        const lifecycle = formatLifecycleLabel(app);
+                        const isRetiring = lifecycle === "Retiring";
+                        return (
+                          <button
+                            key={app.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            data-testid={`draw-system-option-${app.id}`}
+                            onClick={() => setSelectedSystemId(app.id)}
+                            className={cn(
+                              "w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs transition-colors",
+                              selected ? "bg-[#f0edff]" : "hover:bg-slate-50"
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "w-6 h-6 rounded-md flex items-center justify-center shrink-0",
+                                selected ? "bg-[#e3dfff] text-[#5b4ce6]" : "bg-slate-100 text-slate-500"
+                              )}
+                            >
+                              <AppWindow className="w-3.5 h-3.5" />
+                            </span>
+                            <span
+                              className={cn(
+                                "font-medium truncate",
+                                selected ? "text-[#4c3ed4] font-semibold" : "text-slate-800"
+                              )}
+                            >
+                              {app.name}
+                            </span>
+                            {vendor && (
+                              <span className="text-slate-400 truncate text-[11px]">{vendor}</span>
+                            )}
+                            {lifecycle && (
+                              <span
+                                className={cn(
+                                  "ml-auto shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                                  isRetiring
+                                    ? "bg-orange-50 text-orange-800"
+                                    : "bg-emerald-50 text-emerald-700"
+                                )}
+                              >
+                                {lifecycle}
+                              </span>
+                            )}
+                            <span className="w-4 shrink-0 flex items-center justify-center text-[#5b4ce6]">
+                              {selected && <Check className="w-3.5 h-3.5" />}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+                {systemDiagramResult && (
+                  <div className="flex items-center gap-1.5 text-xs text-slate-600 pt-0.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>
+                      <strong className="font-semibold text-slate-900">
+                        {systemDiagramResult.selectedObject.name}
+                      </strong>{" "}
+                      selected · {systemDiagramResult.summary.directConnectionCount} direct{" "}
+                      {systemDiagramResult.summary.directConnectionCount === 1
+                        ? "connection"
+                        : "connections"}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-800">How much to show</div>
+                <div
+                  role="radiogroup"
+                  aria-label="How much to show"
+                  className="grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 gap-1"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={systemDepth === 1}
+                    data-testid="picker-depth-1"
+                    onClick={() => setSystemDepth(1)}
+                    className={cn(
+                      "py-2 px-3 rounded-md text-xs font-medium transition-colors",
+                      systemDepth === 1
+                        ? "bg-white text-[#5b4ce6] font-semibold shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    Direct connections
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={systemDepth === 2}
+                    data-testid="picker-depth-2"
+                    onClick={() => setSystemDepth(2)}
+                    className={cn(
+                      "py-2 px-3 rounded-md text-xs font-medium transition-colors",
+                      systemDepth === 2
+                        ? "bg-white text-[#5b4ce6] font-semibold shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    )}
+                  >
+                    Two steps out
+                  </button>
+                </div>
+                <p className="text-[11.5px] text-slate-500">
+                  {systemDepth === 1
+                    ? "Shows only items directly connected to the selected application."
+                    : "Includes direct connections plus one step further (stops at shared hosting and identity platforms)."}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <span className="text-[11.5px] text-slate-400">
+                  You can review the diagram before saving.
+                </span>
+                <button
+                  type="button"
+                  data-testid="draw-system-submit"
+                  disabled={!systemDiagramResult}
+                  onClick={() => setPreviewingSystem(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#5b4ce6] hover:bg-[#4c3ed4] text-white text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors"
+                >
+                  Draw system
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Free-plan cap: standout upgrade callout */}
           {freeCapReached && (
@@ -376,7 +774,7 @@ export function ReferenceArchitectureHub() {
           )}
 
           {/* Elevated AI prompt card */}
-          {!reviewingDraft && (
+          {!reviewingDraft && drawMode === "target" && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -568,7 +966,7 @@ export function ReferenceArchitectureHub() {
           )}
 
           {/* Try chips */}
-          {!reviewingDraft && (
+          {!reviewingDraft && drawMode === "target" && (
           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2 text-xs">
             <span className="text-slate-400 font-medium mr-0.5">Try:</span>
             {QUICK_CHIPS.map((chip) => (
@@ -588,7 +986,7 @@ export function ReferenceArchitectureHub() {
           )}
 
           {/* Starter templates */}
-          {!reviewingDraft && (
+          {!reviewingDraft && drawMode === "target" && (
           <div className="mt-5 flex flex-col items-center w-full">
             <div className="flex items-center gap-3 text-xs font-medium text-slate-400">
               <span className="w-14 h-px bg-slate-200" aria-hidden="true" />
@@ -668,6 +1066,11 @@ export function ReferenceArchitectureHub() {
                             </div>
                           </div>
                           <div className="shrink-0 flex items-center gap-1.5">
+                            {spec.status === "current" && (
+                              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                Current state
+                              </span>
+                            )}
                             <span
                               className={cn(
                                 "px-2 py-0.5 rounded-full text-[11px] font-semibold border",
