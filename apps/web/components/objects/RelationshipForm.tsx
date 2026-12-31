@@ -37,6 +37,8 @@ interface Props {
   onSuccess: (rel?: Relationship) => void;
   /** Pre-select target object type in the link picker (e.g. data_store). */
   initialTargetType?: string;
+  /** Pre-select a specific target record (e.g. from System architecture Add role). */
+  initialTarget?: MinEAObject;
   /** Optional preferred relationship type when a target is picked (e.g. runs_on, authenticates_via). */
   initialRelType?: string;
   /** When more than one record is provided, the person picks which one the link is from. */
@@ -96,7 +98,7 @@ function connectableTargetTypes(fromType: string): string[] {
   return types;
 }
 
-export function RelationshipForm({ fromObject, onClose, onSuccess, initialTargetType, initialRelType, fromRecords }: Props) {
+export function RelationshipForm({ fromObject, onClose, onSuccess, initialTargetType, initialTarget, initialRelType, fromRecords }: Props) {
   const { getToken } = useAuth();
   const { canEdit } = usePermissions();
   const { orgSlug, workspaceSlug } = useTenancy();
@@ -109,13 +111,11 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
   const [fromId, setFromId] = useState(fromObject.id);
   const source = family.find((item) => item.id === fromId) ?? fromObject;
   const [targetSearch, setTargetSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState(() =>
-    initialTargetType &&
-    (connectableTargetTypes(fromObject.type).includes(initialTargetType) || initialTargetType === "component")
-      ? initialTargetType
-      : ""
-  );
-  const [selectedTarget, setSelectedTarget] = useState<MinEAObject | null>(null);
+  const [typeFilter, setTypeFilter] = useState(() => {
+    const t = initialTarget?.type ?? initialTargetType;
+    return t && (connectableTargetTypes(fromObject.type).includes(t) || t === "component") ? t : "";
+  });
+  const [selectedTarget, setSelectedTarget] = useState<MinEAObject | null>(() => initialTarget ?? null);
   const [selectedOptionKey, setSelectedOptionKey] = useState("");
   const [direction, setDirection] = useState<RelDirection>("outbound");
   const [flowHow, setFlowHow] = useState("");
@@ -188,7 +188,19 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
     return buildRelationshipOptionsForTarget(source.type, selectedTarget.type);
   }, [source.type, selectedTarget]);
 
-  const selectedOption = relationshipOptions.find((option) => option.key === selectedOptionKey);
+  useEffect(() => {
+    if (!selectedTarget || relationshipOptions.length === 0) return;
+    if (relationshipOptions.some((o) => o.key === selectedOptionKey)) return;
+    const preferred =
+      (initialRelType ? relationshipOptions.find((o) => o.type === initialRelType) : undefined) ??
+      relationshipOptions[0];
+    if (preferred) {
+      setSelectedOptionKey(preferred.key);
+      setDirection(preferred.direction);
+    }
+  }, [selectedTarget, relationshipOptions, selectedOptionKey, initialRelType]);
+
+    const selectedOption = relationshipOptions.find((option) => option.key === selectedOptionKey);
   const swapTo = siblingOption(relationshipOptions, selectedOption);
   const canSwap = Boolean(swapTo);
 

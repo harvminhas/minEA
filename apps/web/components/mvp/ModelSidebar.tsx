@@ -28,12 +28,14 @@ import { l2Capabilities } from "@/lib/capability-assessment";
 import { useModelCatalog } from "@/lib/use-model-catalog";
 import {
   BLUEPRINTS_HUB_PATH,
+  SYSTEM_ARCHITECTURE_PATH,
   modelNavGroups,
   platformsCloudCount,
 } from "@/lib/architecture-nav";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { readSidebarCollapsed, writeSidebarCollapsed } from "@/lib/model-sidebar-collapsed";
 import { groupBlueprintFamilies } from "@/lib/reference-architectures/versioning";
+import { groupSystemArchitectureLayouts } from "@/lib/reference-architectures/system-layout";
 import { ModelSidebarView, type SidebarIcon, type SidebarNavItem } from "@/components/mvp/ModelSidebarView";
 
 /** Blueprints listed under BLUEPRINTS before "More…" links to the full hub. */
@@ -142,9 +144,12 @@ export function ModelSidebar({
     roadmap: countTypes(["roadmap_item"]),
   };
 
-  // One clean entry per Blueprint family (linking to latest Approved, or latest Draft if never approved).
+  // One clean entry per Reference architecture family (system layouts are excluded).
   const blueprintFamilies = groupBlueprintFamilies(objects ?? []);
+  const objectsById = new globalThis.Map((objects ?? []).map((o) => [o.id, o]));
+  const systemLayouts = groupSystemArchitectureLayouts(objects ?? []).filter((f) => objectsById.has(f.systemId));
   const hubHref = `${basePath}${BLUEPRINTS_HUB_PATH}`;
+  const systemsHref = `${basePath}${SYSTEM_ARCHITECTURE_PATH}`;
 
   const sections = modelNavGroups(basePath).map((group) => {
     const items = group.items.map((item): SidebarNavItem => ({
@@ -153,7 +158,7 @@ export function ModelSidebar({
       icon: ICONS[item.key],
       count: counts[item.key],
       match: item.match,
-      ...(item.key === "reference-architectures" ? { hubOnly: true } : {}),
+      ...(item.key === "reference-architectures" || item.key === "system-architecture" ? { hubOnly: true } : {}),
     }));
     if (group.id === "architecture") {
       // Saved reference architectures are listed right under "Reference architectures".
@@ -180,6 +185,33 @@ export function ModelSidebar({
       }
       const refIdx = items.findIndex((item) => item.href === hubHref);
       items.splice(refIdx + 1, 0, ...listed);
+
+      // Saved live system architectures are listed right under "System architecture".
+      const listedSystems: SidebarNavItem[] = [];
+      for (const fam of systemLayouts.slice(0, SIDEBAR_BLUEPRINT_LIMIT)) {
+        const sysObj = objectsById.get(fam.systemId)!;
+        listedSystems.push({
+          label: sysObj.name,
+          title: sysObj.name,
+          href: `${systemsHref}/${encodeURIComponent(fam.systemId)}`,
+          match: [`${SYSTEM_ARCHITECTURE_PATH}/${fam.systemId}`, `${SYSTEM_ARCHITECTURE_PATH}/${encodeURIComponent(fam.systemId)}`],
+          indent: true,
+          hideWhenCollapsed: true,
+          liveDot: true,
+        });
+      }
+      if (systemLayouts.length > SIDEBAR_BLUEPRINT_LIMIT) {
+        listedSystems.push({
+          label: "More…",
+          title: `All ${systemLayouts.length} system architectures`,
+          href: systemsHref,
+          match: [],
+          indent: true,
+          hideWhenCollapsed: true,
+        });
+      }
+      const sysIdx = items.findIndex((item) => item.href === systemsHref);
+      if (sysIdx >= 0) items.splice(sysIdx + 1, 0, ...listedSystems);
     }
     return { id: group.id, label: group.label, items };
   });

@@ -26,7 +26,7 @@ from app.schemas.objects import (
 )
 from app.services.ai_features import apply_ai_features
 from app.services.authorization import counted_types, object_room, require_object_room
-from app.services.plan_features import require_reference_architecture_room
+from app.services.plan_features import is_system_architecture_properties, require_reference_architecture_room
 from app.services.capability_validation import validate_object_write
 from app.services.cost_lines import apply_cost_lines
 from app.services.infra_fields import validate_infra_patch
@@ -281,7 +281,7 @@ async def create_object(
             return await _to_read(db, existing)
     # Only apps and AI agents count towards the plan's limit; other types are unlimited.
     await require_object_room(db, ctx.org_id, ctx.workspace.id, adding=counted_types([body.type]))
-    if body.type == "reference_architecture":
+    if body.type == "reference_architecture" and not is_system_architecture_properties(body.properties):
         # Free includes 1 reference architecture family (paid packs unlimited); versioning an existing family is allowed.
         raw_fam = (body.properties or {}).get("blueprint_family_id") if isinstance(body.properties, dict) else None
         fam_id = raw_fam.strip() if isinstance(raw_fam, str) and raw_fam.strip() else None
@@ -380,7 +380,11 @@ async def add_batch(
         db,
         ctx.org.plan,
         ctx.org_id,
-        adding=sum(1 for item in body.creates if item.type == "reference_architecture"),
+        adding=sum(
+            1
+            for item in body.creates
+            if item.type == "reference_architecture" and not is_system_architecture_properties(item.properties)
+        ),
     )
     result = await apply_add_batch(
         db,
@@ -518,6 +522,18 @@ async def update_object(
                 _apply_capability_notes(obj.type, merged, value)
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            if (
+                obj.type == "reference_architecture"
+                and is_system_architecture_properties(obj.properties)
+                and not is_system_architecture_properties(merged)
+            ):
+                # Guard against converting an exempt system layout into a normal reference architecture
+                # to bypass the Free plan's reference architecture cap.
+                raw_fam = merged.get("blueprint_family_id") if isinstance(merged, dict) else None
+                fam_id = raw_fam.strip() if isinstance(raw_fam, str) and raw_fam.strip() else None
+                await require_reference_architecture_room(
+                    db, ctx.org.plan, ctx.org_id, adding=1, family_id=fam_id
+                )
             if merged != (obj.properties or {}):
                 field_changes["properties"] = {"old": obj.properties, "new": merged}
             obj.properties = merged

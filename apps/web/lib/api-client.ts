@@ -652,6 +652,27 @@ export const objectsApi = {
     );
   },
 
+  /** Paginate through all matching objects (200/page) so large workspaces don't silently clip at 200. */
+  listAll: async (
+    orgSlug: string,
+    workspaceSlug: string,
+    params: { type?: string; status?: string; search?: string },
+    token: string
+  ): Promise<ObjectListResponse> => {
+    const pageSize = 200;
+    const first = await objectsApi.list(orgSlug, workspaceSlug, { ...params, page: 1, page_size: pageSize }, token);
+    const items = [...first.items];
+    const total = first.total ?? items.length;
+    let page = 2;
+    while (items.length < total && page <= 25) {
+      const next = await objectsApi.list(orgSlug, workspaceSlug, { ...params, page, page_size: pageSize }, token);
+      if (next.items.length === 0) break;
+      items.push(...next.items);
+      page += 1;
+    }
+    return { items, total, page: 1, page_size: items.length };
+  },
+
   get: (orgSlug: string, workspaceSlug: string, id: string, token: string) =>
     apiFetch<MinEAObject>(`${wsBase(orgSlug, workspaceSlug)}/objects/${id}`, { token }),
 

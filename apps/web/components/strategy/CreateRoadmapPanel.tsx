@@ -1,5 +1,7 @@
 "use client";
 
+import { isSystemArchitectureObject } from "@/lib/reference-architectures/system-layout";
+
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/auth-context";
@@ -259,11 +261,11 @@ export function CreateRoadmapPanel({
     queryFn: async () => {
       const token = await getToken();
       if (!token) return { items: [] as MinEAObject[], total: 0 };
-      return objectsApi.list(orgSlug, workspaceSlug, { type: "reference_architecture", page_size: 200 }, token);
+      return objectsApi.listAll(orgSlug, workspaceSlug, { type: "reference_architecture" }, token);
     },
     enabled: Boolean(orgSlug && workspaceSlug),
   });
-  const refArchOptions = refArchListData?.items ?? [];
+  const refArchOptions = (refArchListData?.items ?? []).filter((o) => !isSystemArchitectureObject(o));
 
   const { data: existingAlignsTo } = useQuery({
     queryKey: ["roadmap-aligns-to", orgSlug, workspaceSlug, initialValues?.id],

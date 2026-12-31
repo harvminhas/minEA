@@ -1,5 +1,7 @@
 "use client";
 
+import { isSystemArchitectureObject } from "@/lib/reference-architectures/system-layout";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -140,11 +142,11 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
       if (!token) return { alignedIds: [] as string[], patterns: [] as MinEAObject[] };
       const [rels, patternsRes] = await Promise.all([
         relationshipsApi.list(orgSlug, workspaceSlug, { from_object_id: roadmapId, type: "aligns_to" }, token),
-        objectsApi.list(orgSlug, workspaceSlug, { type: "reference_architecture", page_size: 200 }, token),
+        objectsApi.listAll(orgSlug, workspaceSlug, { type: "reference_architecture" }, token),
       ]);
       return {
         alignedIds: rels.filter((r) => r.type === "aligns_to").map((r) => r.to_object_id),
-        patterns: patternsRes.items,
+        patterns: patternsRes.items.filter((o) => !isSystemArchitectureObject(o)),
       };
     },
   });

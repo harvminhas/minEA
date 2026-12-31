@@ -25,6 +25,8 @@ export type SidebarNavItem = {
   hideWhenCollapsed?: boolean;
   /** Active only on the hub itself, not on a blueprint opened from it. */
   hubOnly?: boolean;
+  /** Subtle green live dot for saved live system architectures. */
+  liveDot?: boolean;
 };
 
 export type SidebarSection = {
@@ -255,7 +257,7 @@ function Section({
       <div className={cn(collapsed ? "flex flex-col items-center gap-0.5" : "space-y-0.5")}>
         {items.filter((item) => !(collapsed && item.hideWhenCollapsed)).map((item) => (
           <NavRows
-            key={item.label}
+            key={item.href + "::" + item.label}
             item={item}
             pathname={pathname}
             active={active}
@@ -337,6 +339,7 @@ function NavRows({
         />
       )}
       <span className={cn("flex-1 truncate", childActive && "font-medium text-[#1f2430]")}>{item.label}</span>
+      {item.liveDot && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />}
       {item.count != null && <span className="text-[12px] text-[#8b90a0]">{item.count}</span>}
     </>
   );

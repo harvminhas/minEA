@@ -60,15 +60,19 @@ import {
 import { REF_ARCH_TEMPLATES, type RefArchTemplate } from "@/lib/reference-architectures/templates";
 import { roadmapDetailPath } from "@/lib/roadmap-utils";
 import { cn } from "@/lib/utils";
+import { uiTypeLabel } from "@/lib/ui-type-labels";
 import {
-  buildSystemDiagramSpec,
   DRAWABLE_SYSTEM_TYPES,
   formatLifecycleLabel,
   liveSystemDiagramPath,
   type SystemDiagramDepth,
 } from "@/lib/reference-architectures/system-diagram";
 import { loadDrawnSystems, type DrawnSystemDiagram } from "@/lib/reference-architectures/system-diagram-list";
-import { SystemDiagramPreview } from "./SystemDiagramPreview";
+import {
+  findLegacyOrphanSystemCopies,
+  groupSystemArchitectureLayouts,
+  parseSystemArchitectureLayout,
+} from "@/lib/reference-architectures/system-layout";
 
 const QUICK_CHIPS = [
   "Enterprise AI platform",
@@ -114,7 +118,6 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
   const [systemSearch, setSystemSearch] = useState("");
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
   const [systemDepth, setSystemDepth] = useState<SystemDiagramDepth>(2);
-  const [previewingSystem, setPreviewingSystem] = useState(false);
 
   const [prompt, setPrompt] = useState("");
   const [aiPreview, setAiPreview] = useState<SuggestedRefArchPattern | null>(null);
@@ -161,7 +164,7 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
     queryKey: patternsQueryKey,
     queryFn: async () => {
       const token = await getToken();
-      return objectsApi.list(orgSlug, workspaceSlug, { type: "reference_architecture", page_size: 200 }, token!);
+      return objectsApi.listAll(orgSlug, workspaceSlug, { type: "reference_architecture" }, token!);
     },
     enabled,
   });
@@ -179,7 +182,7 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
     queryKey: allObjectsQueryKey,
     queryFn: async () => {
       const token = await getToken();
-      return objectsApi.list(orgSlug, workspaceSlug, { page_size: 200 }, token!);
+      return objectsApi.listAll(orgSlug, workspaceSlug, {}, token!);
     },
     enabled,
   });
@@ -379,68 +382,24 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
     return drawableSystems[0]?.id ?? null;
   }, [selectedSystemId, objectsById, drawableSystems]);
 
-  const systemDiagramResult = useMemo(() => {
-    if (drawMode !== "system" || !effectiveSelectedSystemId) return null;
-    return buildSystemDiagramSpec({
-      selectedId: effectiveSelectedSystemId,
-      depth: systemDepth,
-      objects: allObjects,
-      relationships: allRelationships,
-    });
-  }, [drawMode, effectiveSelectedSystemId, systemDepth, allObjects, allRelationships]);
+  const savedSystemLayouts = useMemo(() => {
+    return groupSystemArchitectureLayouts(patterns).filter((fam) => objectsById.has(fam.systemId));
+  }, [patterns, objectsById]);
 
-  const handleSaveSystemSnapshot = () => {
-    if (!systemDiagramResult || !canCreateNew || createPatternMutation.isPending) return;
-    createPatternMutation.mutate({
-      name: `${systemDiagramResult.selectedObject.name} architecture`,
-      spec: systemDiagramResult.spec,
-    });
-  };
+  const savedSystemIds = useMemo(
+    () => new Set(savedSystemLayouts.map((f) => f.systemId)),
+    [savedSystemLayouts]
+  );
 
-  const handleSystemRelationshipCreated = () => {
-    queryClient.invalidateQueries({ queryKey: allObjectsQueryKey });
-    queryClient.invalidateQueries({ queryKey: allRelationshipsQueryKey });
-    queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
-  };
+  const recentlyViewedSystems = useMemo(
+    () => drawnSystems.filter((d: DrawnSystemDiagram) => objectsById.has(d.systemId) && !savedSystemIds.has(d.systemId)),
+    [drawnSystems, objectsById, savedSystemIds]
+  );
 
-  if (previewingSystem && systemDiagramResult) {
-    return (
-      <div className="flex flex-col h-full overflow-y-auto bg-[#f8f9fb]">
-        <div className="max-w-[1380px] w-full mx-auto px-4 sm:px-8 py-4 space-y-3">
-          <nav className="flex items-center gap-1.5 text-xs text-slate-500">
-            <span>Business</span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-            <button
-              type="button"
-              onClick={() => setPreviewingSystem(false)}
-              className="hover:text-indigo-600 transition-colors"
-            >
-              System architecture
-            </button>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-slate-800 font-medium truncate">
-              {systemDiagramResult.selectedObject.name}
-            </span>
-          </nav>
-
-          <SystemDiagramPreview
-            result={systemDiagramResult}
-            depth={systemDepth}
-            orgName={org?.name}
-            objectsById={objectsById}
-            canCreate={canCreate}
-            canEdit={canEdit}
-            freeCapReached={freeCapReached}
-            saving={createPatternMutation.isPending}
-            onChangeSystem={() => setPreviewingSystem(false)}
-            onChangeDepth={setSystemDepth}
-            onSaveSnapshot={handleSaveSystemSnapshot}
-            onRelationshipCreated={handleSystemRelationshipCreated}
-          />
-        </div>
-      </div>
-    );
-  }
+  const legacyOrphanCopies = useMemo(
+    () => findLegacyOrphanSystemCopies(patterns),
+    [patterns]
+  );
 
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-[#f8f9fb]">
@@ -581,20 +540,22 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
                     )}
                   </div>
                 </div>
-                {systemDiagramResult && (
-                  <div className="flex items-center gap-1.5 text-xs text-slate-600 pt-0.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>
-                      <strong className="font-semibold text-slate-900">
-                        {systemDiagramResult.selectedObject.name}
-                      </strong>{" "}
-                      selected · {systemDiagramResult.summary.directConnectionCount} direct{" "}
-                      {systemDiagramResult.summary.directConnectionCount === 1
-                        ? "connection"
-                        : "connections"}
-                    </span>
-                  </div>
-                )}
+                {effectiveSelectedSystemId && objectsById.get(effectiveSelectedSystemId) && (() => {
+                  const selObj = objectsById.get(effectiveSelectedSystemId)!;
+                  const connCount = allRelationships.filter((r) => r.from_object_id === selObj.id || r.to_object_id === selObj.id).length;
+                  return (
+                    <div className="flex items-center gap-1.5 text-xs text-slate-600 pt-0.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>
+                        <strong className="font-semibold text-slate-900">
+                          {selObj.name}
+                        </strong>{" "}
+                        selected · {connCount} direct{" "}
+                        {connCount === 1 ? "connection" : "connections"}
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="space-y-1.5">
@@ -649,7 +610,7 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
                 <button
                   type="button"
                   data-testid="draw-system-submit"
-                  disabled={!systemDiagramResult}
+                  disabled={!effectiveSelectedSystemId}
                   onClick={() => {
                     if (!effectiveSelectedSystemId) return;
                     router.push(liveSystemDiagramPath(basePath, effectiveSelectedSystemId, systemDepth));
@@ -963,45 +924,145 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
           )}
         </section>
 
-        {/* System diagrams: live current-state views this user has drawn */}
-        {section === "systems" && !reviewingDraft && drawnSystems.some((d) => objectsById.has(d.systemId)) && (
+        {/* Saved system architectures: workspace-shared live layouts */}
+        {section === "systems" && !reviewingDraft && savedSystemLayouts.length > 0 && (
+          <section className="w-full max-w-[960px] mt-7 pt-4 border-t border-gray-200/80 space-y-3" data-testid="saved-system-architectures-section">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Saved system architectures{" "}
+                <span className="text-slate-400 font-normal">· {savedSystemLayouts.length}</span>
+              </h2>
+              <span className="text-xs text-slate-400">Shared with this workspace</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
+              {savedSystemLayouts.map((fam) => {
+                const obj = objectsById.get(fam.systemId)!;
+                const parsed = parseSystemArchitectureLayout(fam.primary);
+                const layerCount = parsed?.layers.length ?? 0;
+                const systemCount = parsed
+                  ? new Set(parsed.layers.flatMap((l) => l.systemIds)).size
+                  : 0;
+                const vendor = typeof obj.properties?.vendor === "string" ? obj.properties.vendor.trim() : "";
+                const updatedLabel = fam.primary.updated_at
+                  ? "Edited " + new Date(fam.primary.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+                  : "Saved layout";
+                return (
+                  <div
+                    key={fam.systemId}
+                    data-testid={"saved-system-card-" + fam.systemId}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 border-t-4 border-t-[#5b4ce6] bg-white p-4 hover:border-indigo-300 hover:shadow-sm transition-all"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <Link
+                          href={liveSystemDiagramPath(basePath, fam.systemId, parsed?.source_depth ?? 2)}
+                          className="text-sm font-semibold text-slate-900 hover:text-[#5b4ce6] truncate"
+                        >
+                          {obj.name}
+                        </Link>
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                          Live
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500 truncate">
+                        {uiTypeLabel(obj.type, true)}{vendor ? " · " + vendor : ""}
+                      </p>
+                      <div className="my-3 flex gap-1">
+                        {["#0284c7", "#4f46e5", "#0d9488", "#d97706", "#e11d48"].map((c) => (
+                          <span key={c} className="h-1.5 flex-1 rounded-full" style={{ backgroundColor: c }} />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span>
+                          {systemCount > 0 ? `${systemCount} systems · ` : ""}{layerCount} {layerCount === 1 ? "layer" : "layers"}
+                        </span>
+                        <Link
+                          href={liveSystemDiagramPath(basePath, fam.systemId, parsed?.source_depth ?? 2)}
+                          className="font-semibold text-[#5b4ce6] hover:underline"
+                        >
+                          Open →
+                        </Link>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>{updatedLabel}</span>
+                        {fam.backups.length > 0 && (
+                          <Link
+                            href={`${basePath}/architecture/reference/${fam.backups[0]!.id}?backup=1`}
+                            data-testid={"system-backup-link-" + fam.systemId}
+                            className="text-slate-500 hover:text-indigo-600 hover:underline"
+                            title="View older saved copy (read-only backup)"
+                          >
+                            {fam.backups.length === 1 ? "1 older copy" : `${fam.backups.length} older copies`}
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Recently viewed live systems without a saved layout yet */}
+        {section === "systems" && !reviewingDraft && recentlyViewedSystems.length > 0 && (
           <section className="w-full max-w-[960px] mt-7 pt-4 border-t border-gray-200/80 space-y-3" data-testid="system-diagrams-section">
             <h2 className="text-sm font-semibold text-slate-900">
-              System diagrams{" "}
-              <span className="text-slate-400 font-normal">
-                · {drawnSystems.filter((d) => objectsById.has(d.systemId)).length}
-              </span>
+              Recently viewed{" "}
+              <span className="text-slate-400 font-normal">· {recentlyViewedSystems.length}</span>
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-              {drawnSystems
-                .filter((d: DrawnSystemDiagram) => objectsById.has(d.systemId))
-                .map((d) => {
-                  const obj = objectsById.get(d.systemId)!;
-                  return (
-                    <Link
-                      key={d.systemId}
-                      href={liveSystemDiagramPath(basePath, d.systemId, d.depth)}
-                      data-testid={"system-diagram-link-" + d.systemId}
-                      className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-3 hover:border-indigo-300 hover:shadow-sm transition-all"
-                    >
-                      <span className="w-7 h-7 rounded-md bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                        <Network className="w-3.5 h-3.5" />
+              {recentlyViewedSystems.map((d) => {
+                const obj = objectsById.get(d.systemId)!;
+                return (
+                  <Link
+                    key={d.systemId}
+                    href={liveSystemDiagramPath(basePath, d.systemId, d.depth)}
+                    data-testid={"system-diagram-link-" + d.systemId}
+                    className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-3 hover:border-indigo-300 hover:shadow-sm transition-all"
+                  >
+                    <span className="w-7 h-7 rounded-md bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                      <Network className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-semibold text-slate-900">{obj.name}</span>
+                      <span className="block text-[11px] text-slate-500">
+                        Live · {d.depth === 1 ? "Direct connections" : "Two steps out"}
                       </span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-xs font-semibold text-slate-900">{obj.name}</span>
-                        <span className="block text-[11px] text-slate-500">
-                          Live · {d.depth === 1 ? "Direct connections" : "Two steps out"}
-                        </span>
-                      </span>
-                    </Link>
-                  );
-                })}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Legacy copies without a system link — kept accessible as read-only backups */}
+        {section === "systems" && !reviewingDraft && legacyOrphanCopies.length > 0 && (
+          <section className="w-full max-w-[960px] mt-7 pt-4 border-t border-gray-200/80 space-y-2.5" data-testid="legacy-system-backups-section">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Older saved copies · {legacyOrphanCopies.length}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              {legacyOrphanCopies.map((copy) => (
+                <Link
+                  key={copy.id}
+                  href={`${basePath}/architecture/reference/${copy.id}?backup=1`}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs hover:border-indigo-300"
+                >
+                  <span className="font-medium text-slate-800 truncate">{copy.name}</span>
+                  <span className="text-slate-400 shrink-0">Read-only</span>
+                </Link>
+              ))}
             </div>
           </section>
         )}
 
         {/* Your blueprints */}
-        {section === "reference" && !reviewingDraft && patterns.length > 0 && (
+        {section === "reference" && !reviewingDraft && patternCards.length > 0 && (
           <section className="w-full max-w-[960px] mt-7 pt-4 border-t border-gray-200/80 space-y-3" data-testid="your-blueprints">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900">

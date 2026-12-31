@@ -1,3 +1,4 @@
+import { isSystemArchitectureObject } from "./system-layout";
 import type { MinEAObject } from "@minea/types";
 import { compareUpdatedAt } from "../updated-at";
 import { parseRefArchSpec } from "./types";
@@ -80,7 +81,7 @@ export function formatBlueprintVersionBadge(obj: Pick<MinEAObject, "id" | "prope
 }
 
 export function groupBlueprintFamilies(objects: readonly MinEAObject[]): BlueprintFamily[] {
-  const blueprints = objects.filter((o) => o.type === "reference_architecture");
+  const blueprints = objects.filter((o) => o.type === "reference_architecture" && !isSystemArchitectureObject(o));
   const byFamily = new Map<string, MinEAObject[]>();
   for (const bp of blueprints) {
     const { familyId } = readBlueprintVersionMeta(bp);

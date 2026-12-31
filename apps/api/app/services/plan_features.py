@@ -9,6 +9,8 @@ It keeps its hand-set limits and has no licence cap (max_editor_seats is never w
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import HTTPException, status
 
 from app.services.defaults import DEFAULT_ORG_LIMITS
@@ -226,6 +228,19 @@ def assert_plan_allows_invites(plan: str) -> None:
         )
 
 
+def is_system_architecture_properties(props: Any) -> bool:
+    """True when a reference_architecture object stores a live system architecture layout
+    (including legacy status='current' copies). System layouts are unlimited and do not
+    count toward the Free plan's reference architecture cap."""
+    if not isinstance(props, dict):
+        return False
+    if props.get("architecture_kind") == "system_architecture":
+        return True
+    if props.get("status") == "current":
+        return True
+    return False
+
+
 def plan_max_reference_architectures(plan: str) -> int | None:
     return PLAN_MAX_REFERENCE_ARCHITECTURES.get(normalize_plan(plan))
 
@@ -252,6 +267,8 @@ async def count_reference_architectures(db, org_id) -> int:
     )
     families: set[str] = set()
     for obj_id, props in result.all():
+        if is_system_architecture_properties(props):
+            continue
         fam = (props or {}).get("blueprint_family_id") if isinstance(props, dict) else None
         families.add(str(fam).strip() if isinstance(fam, str) and fam.strip() else str(obj_id))
     return len(families)
@@ -267,6 +284,8 @@ async def _blueprint_family_exists(db, org_id, family_id: str) -> bool:
         .where(MinEAObject.org_id == org_id, MinEAObject.type == "reference_architecture")
     )
     for obj_id, props in result.all():
+        if is_system_architecture_properties(props):
+            continue
         fam = (props or {}).get("blueprint_family_id") if isinstance(props, dict) else None
         resolved = str(fam).strip() if isinstance(fam, str) and fam.strip() else str(obj_id)
         if resolved == family_id:

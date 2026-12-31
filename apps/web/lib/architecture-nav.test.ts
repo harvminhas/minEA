@@ -107,7 +107,7 @@ test("reference architecture pages no longer offer the system choice, and system
   assert.match(hub, /data-testid="draw-system-picker-card"/);
   assert.doesNotMatch(hub, /data-testid="reference-draw-with-ai-btn"/);
   assert.match(hub, /data-testid="ai-draw-submit"/);
-  assert.match(hub, /section === "systems" && !reviewingDraft && drawnSystems/);
+  assert.match(hub, /section === "systems" && !reviewingDraft && savedSystemLayouts/);
 });
 
 test("application Architecture tab uses a compact diagram fitted to the drawer", () => {
@@ -126,5 +126,6 @@ test("application Architecture tab uses a compact diagram fitted to the drawer",
     preview.indexOf("{/* Header row */}")
   );
   assert.doesNotMatch(compactToolbar, /Change system|Save a copy|<h1/);
-  assert.equal(preview.split("{!compact && (").length - 1, 3);
+  assert.equal(preview.split("{!compact && (").length - 1, 2);
+  assert.doesNotMatch(preview, /Save a copy/);
 });

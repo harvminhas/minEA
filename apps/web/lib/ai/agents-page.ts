@@ -7,6 +7,7 @@ import {
   type BlueprintAlignmentSummary,
 } from "../reference-architectures/slot-mapping";
 import { readBlueprintVersionMeta } from "../reference-architectures/versioning";
+import { isSystemArchitectureObject } from "../reference-architectures/system-layout";
 
 export type AgentStatusKey = "live" | "pilot" | "shadow" | "retired";
 export type AgentAutonomyKey = "assists" | "human_in_loop" | "autonomous";
@@ -174,7 +175,7 @@ function targetSensitivity(obj: MinEAObject): { isPii: boolean; label: string | 
 /** True when the workspace has at least one approved blueprint version to compare agents against. */
 export function workspaceHasApprovedBlueprint(objects: readonly MinEAObject[]): boolean {
   return objects.some(
-    (o) => o.type === "reference_architecture" && readBlueprintVersionMeta(o).lifecycleStatus === "approved",
+    (o) => o.type === "reference_architecture" && !isSystemArchitectureObject(o) && readBlueprintVersionMeta(o).lifecycleStatus === "approved",
   );
 }
 

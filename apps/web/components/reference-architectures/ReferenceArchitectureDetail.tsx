@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -33,6 +33,10 @@ import { useAppStore } from "@/lib/store";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
 import { objectsApi, referenceArchitecturesApi, relationshipsApi } from "@/lib/api-client";
+import {
+  isSystemArchitectureObject,
+  readSelectedSystemId,
+} from "@/lib/reference-architectures/system-layout";
 import {
   BLUEPRINT_LIFECYCLE_META,
   buildApproveProperties,
@@ -168,6 +172,8 @@ function objectDetailHref(basePath: string, obj: MinEAObject): string {
 
 export function ReferenceArchitectureDetail({ patternId }: Props) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isBackupView = searchParams?.get("backup") === "1";
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug, basePath } = useTenancy();
   const activeOrg = useAppStore((s) => s.activeOrg);
@@ -390,7 +396,12 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   // A saved current-state diagram is a frozen copy of the map. It opens read-only: hand edits
   // would only change the copy and drift away from the map's relationships. The live diagram
   // (redrawn from the map) is where relationships are changed.
-  const isCurrentStateCopy = spec.status === "current";
+  const isCurrentStateCopy = isSystemArchitectureObject(patternObj) || spec.status === "current";
+  const redirectSystemId = isCurrentStateCopy && !isBackupView ? readSelectedSystemId(patternObj) : null;
+  useEffect(() => {
+    if (!redirectSystemId || !basePath) return;
+    router.replace(`${basePath}/architecture/systems/${encodeURIComponent(redirectSystemId)}`);
+  }, [redirectSystemId, basePath, router]);
   const canEdit = canEditBeforeSnapshot && !isCurrentStateCopy;
   specRef.current = spec;
 
