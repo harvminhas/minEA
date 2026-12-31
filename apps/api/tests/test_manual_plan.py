@@ -73,7 +73,7 @@ def test_upgrade_by_hand_sets_pack_limits_audits_and_shows_on_the_row():
             org = listed[0]["orgs"][0]
             assert org["plan"] == "business"
             assert org["manual"]["by"] == "harvminhas@gmail.com" and org["manual"]["reason"] == "Pilot, 60 days"
-            await mp.set_plan_by_hand(db, f"org-{tag}", "free", reason="", admin_email="harvminhas@gmail.com", admin_uid=f"admin-{tag}")
+            await mp.set_plan_by_hand(db, f"org-{tag}", "free", reason="Pilot has ended", confirm_name=f"Org {tag}", admin_email="harvminhas@gmail.com", admin_uid=f"admin-{tag}")
             listed = await ue.list_users(db, q=f"owner-{tag}")
             assert listed[0]["orgs"][0]["plan"] == "free" and listed[0]["orgs"][0]["manual"]["from"] == "business"
             seats = (await db.execute(text("SELECT value FROM org_limits WHERE org_id = :o AND limit_key = 'max_editor_seats'"), ids)).scalar()

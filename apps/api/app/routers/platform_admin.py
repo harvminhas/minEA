@@ -26,6 +26,7 @@ class EraseRequest(BaseModel):
 class PlanRequest(BaseModel):
     plan: str
     reason: str = ""
+    confirm_name: str | None = None
 
 
 def _fail(err: ue.EraseError) -> HTTPException:
@@ -70,6 +71,17 @@ async def erase(user_id: UUID, body: EraseRequest, admin: AuthContext = Depends(
 async def set_plan(org_slug: str, body: PlanRequest, admin: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_db)) -> dict:
     """Set an org's plan by hand. Blocked when the org has a Stripe subscription."""
     try:
-        return await mp.set_plan_by_hand(db, org_slug, body.plan, reason=body.reason, admin_email=admin.email, admin_uid=admin.firebase_uid)
+        return await mp.set_plan_by_hand(db, org_slug, body.plan, reason=body.reason, admin_email=admin.email, admin_uid=admin.firebase_uid, confirm_name=body.confirm_name)
     except mp.ManualPlanError as err:
         raise HTTPException(status_code=err.status, detail={"code": err.code, "message": err.message}) from None
+
+
+@router.get("/orgs/{org_slug}/plan/downgrade-preview")
+async def downgrade_preview(org_slug: str, plan: str = "", _admin: AuthContext = Depends(require_platform_admin), db: AsyncSession = Depends(get_db)) -> dict:
+    """What an org would lose by moving to a lower plan. Read-only."""
+    try:
+        return await mp.preview_downgrade(db, org_slug, plan)
+    except mp.ManualPlanError as err:
+        raise HTTPException(status_code=err.status, detail={"code": err.code, "message": err.message}) from None
+    finally:
+        await db.rollback()

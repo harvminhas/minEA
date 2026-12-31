@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { HAND_PLANS, STRIPE_BLOCK, changeSummary, manualNote, planSummary } from "./manual-plan";
+import { HAND_PLANS, STRIPE_BLOCK, canConfirmDowngrade, changeSummary, isDowngrade, manualNote, planErrorMessage, planSummary } from "./manual-plan";
 
 test("only Free, Starter and Business, matching the API", () => {
   assert.deepEqual([...HAND_PLANS], ["free", "starter", "business"]);
@@ -31,4 +31,41 @@ test("Stripe orgs see the block, not the choices; the row uses the control", () 
   const admin = readFileSync(new URL("../../components/platform/UsersAdmin.tsx", import.meta.url), "utf8");
   assert.match(admin, /<OrgPlanControl org=\{o\}/);
   assert.match(admin, /manualNote\(o\.manual\)/);
+});
+
+test("downgrades are every move to a lower plan", () => {
+  const found: string[] = [];
+  for (const from of HAND_PLANS) {
+    for (const to of HAND_PLANS) {
+      if (isDowngrade(from, to)) found.push(`${from}>${to}`);
+    }
+  }
+  assert.deepEqual(found.sort(), ["business>free", "business>starter", "starter>free"]);
+});
+
+test("retired Team and legacy plan names are treated like the API does", () => {
+  assert.equal(isDowngrade("team", "starter"), true);
+  assert.equal(isDowngrade("team", "free"), true);
+  assert.equal(isDowngrade("team", "business"), false);
+  assert.equal(isDowngrade("solo", "starter"), true);
+  assert.equal(isDowngrade("growth", "free"), true);
+  assert.equal(isDowngrade("growth", "business"), false);
+  assert.equal(isDowngrade("", "starter"), false);
+  assert.equal(isDowngrade("unknown", "free"), false);
+});
+
+test("downgrade confirmation needs the exact org name and a trimmed reason of ten characters", () => {
+  assert.equal(canConfirmDowngrade("Acme Corp", "Acme Corp", "1234567890"), true);
+  assert.equal(canConfirmDowngrade("Acme Corp", "Acme Corp", "   1234567890   "), true);
+  assert.equal(canConfirmDowngrade("Acme Corp", "Acme Corp", "   123456789   "), false);
+  assert.equal(canConfirmDowngrade("Acme Corp", "Acme Corp", ""), false);
+  assert.equal(canConfirmDowngrade("Acme Corp", "acme corp", "Pilot has ended"), false);
+  assert.equal(canConfirmDowngrade("Acme Corp", "Acme Corp ", "Pilot has ended"), false);
+  assert.equal(canConfirmDowngrade("Acme Corp", "", "Pilot has ended"), false);
+});
+
+test("downgrade errors show the API's plain message", () => {
+  const error = new Error('422 {"code":"reason_required","message":"Enter a reason."} (/platform/admin/orgs/a/plan)');
+  assert.equal(planErrorMessage(error), "Enter a reason.");
+  assert.equal(planErrorMessage(new Error("Network error")), "Network error");
 });

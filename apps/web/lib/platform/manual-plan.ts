@@ -40,3 +40,38 @@ export function manualNote(change: { by: string | null; at: string | null; reaso
   const date = change.at ? new Date(change.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
   return ["Set by hand", change.by ?? "", date, change.reason ? `“${change.reason}”` : ""].filter(Boolean).join(" · ");
 }
+
+/** Catalogue order, matching PLAN_KEYS on the API (Team is retired but some orgs still use it). */
+const PLAN_ORDER = ["free", "starter", "team", "business"];
+export const MIN_DOWNGRADE_REASON = 10;
+
+function planRank(plan: string | null | undefined): number {
+  if (!plan) return 0;
+  const value = plan.trim().toLowerCase();
+  if (value === "solo" || value === "growth") return PLAN_ORDER.indexOf("business");
+  return Math.max(0, PLAN_ORDER.indexOf(value));
+}
+
+export function isDowngrade(from: string | null | undefined, to: HandPlan): boolean {
+  return planRank(to) < planRank(from);
+}
+
+export function canConfirmDowngrade(orgName: string, confirmName: string, reason: string): boolean {
+  return confirmName.length > 0 && confirmName === orgName && reason.trim().length >= MIN_DOWNGRADE_REASON;
+}
+
+/** The API's plain message when it rejected a plan change. */
+export function planErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : "";
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const detail = JSON.parse(raw.slice(start, end + 1));
+      if (typeof detail?.message === "string" && detail.message) return detail.message;
+    } catch {
+      // Keep the original message.
+    }
+  }
+  return raw || "Couldn't change the plan.";
+}

@@ -422,6 +422,18 @@ export type EraseAccount = { id: string; email: string; name: string; created_at
 export type ErasePreviewOrg = { id: string; slug: string; name: string; plan: string; role: string | null; members: number; other_admins: number; subscription: boolean; action: "delete" | "leave" | "blocked"; reason: string; workspaces: number; objects: number; relationships: number };
 export type ErasePreview = { user: { id: string; email: string; name: string; created_at: string | null }; orgs: ErasePreviewOrg[]; blockers: string[]; needs_subscription_ack: boolean; counts: Record<string, number>; is_self: boolean; is_platform_admin: boolean; accounts?: EraseAccount[]; all_accounts?: boolean; accounts_with_email?: number };
 
+export type DowngradePreview = {
+  slug: string;
+  name: string;
+  from: string;
+  to: string;
+  usage: { key: string; label: string; current: number; limit: number | null; over: number; message: string }[];
+  over_limit: string[];
+  features_lost: string[];
+  reductions: string[];
+  additional_reductions: string[];
+};
+
 export const platformAdminApi = {
   users: (q: string, sort: "newest" | "oldest", token: string) =>
     apiFetch<{ users: AdminUser[] }>(`/platform/admin/users?q=${encodeURIComponent(q)}&sort=${sort}`, { token }),
@@ -429,7 +441,9 @@ export const platformAdminApi = {
     apiFetch<ErasePreview>(`/platform/admin/users/${userId}/erase-preview?all_accounts=${allAccounts}`, { token }),
   erase: (userId: string, body: { confirm_email: string; acknowledge_subscriptions: boolean; all_accounts?: boolean }, token: string) =>
     apiFetch<{ erased: string; counts: Record<string, number> }>(`/platform/admin/users/${userId}/erase`, { method: "POST", token, body: JSON.stringify(body) }),
-  setPlan: (orgSlug: string, body: { plan: string; reason: string }, token: string) =>
+  downgradePreview: (orgSlug: string, plan: string, token: string) =>
+    apiFetch<DowngradePreview>(`/platform/admin/orgs/${encodeURIComponent(orgSlug)}/plan/downgrade-preview?plan=${encodeURIComponent(plan)}`, { token }),
+  setPlan: (orgSlug: string, body: { plan: string; reason: string; confirm_name?: string }, token: string) =>
     apiFetch<{ slug: string; plan: string; previous: string }>(`/platform/admin/orgs/${encodeURIComponent(orgSlug)}/plan`, { method: "POST", token, body: JSON.stringify(body) }),
 };
 
