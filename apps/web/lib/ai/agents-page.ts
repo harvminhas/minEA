@@ -310,10 +310,10 @@ export function buildAgentViewModels(
         governanceGaps.push("Shadow / unreviewed agent");
       }
       if (blueprint && blueprint.driftStatus !== "aligned") {
-        governanceGaps.push(`${blueprint.mappedCount}/${blueprint.requiredCount} blueprint slots aligned`);
+        governanceGaps.push(`${blueprint.mappedCount}/${blueprint.requiredCount} reference architecture slots aligned`);
       }
       if (blueprint?.newerApprovedVersion) {
-        governanceGaps.push(`Blueprint v${blueprint.newerApprovedVersionNumber} available`);
+        governanceGaps.push(`Reference architecture v${blueprint.newerApprovedVersionNumber} available`);
       }
 
       return {
@@ -427,9 +427,9 @@ export function groupAgents(agents: readonly AgentViewModel[], groupBy: AgentGro
         label = `${a.blueprint.blueprint.name} (v${a.blueprint.blueprintVersion})`;
       } else {
         key = "__no_blueprint__";
-        label = "No blueprint assigned";
+        label = "No reference architecture assigned";
       }
-      eyebrow = "BLUEPRINT";
+      eyebrow = "REFERENCE ARCHITECTURE";
     } else {
       key = a.businessArea;
       label = a.businessArea;

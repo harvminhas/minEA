@@ -676,11 +676,11 @@ test("isFreeRefArchCapReached only blocks Free once 1 reference architecture exi
 test("freeRefArchCapDescription pluralizes existing blueprints", () => {
   assert.equal(
     freeRefArchCapDescription(1),
-    "Open or delete your existing blueprint to draw another, or upgrade for unlimited blueprints."
+    "Open or delete your existing reference architecture to draw another, or upgrade for unlimited reference architectures."
   );
   assert.equal(
     freeRefArchCapDescription(2),
-    "Open or delete existing blueprints to draw another, or upgrade for unlimited blueprints."
+    "Open or delete existing reference architectures to draw another, or upgrade for unlimited reference architectures."
   );
   assert.equal(freeRefArchCapDescription(5), freeRefArchCapDescription(2));
 });

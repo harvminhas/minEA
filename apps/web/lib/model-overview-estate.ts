@@ -152,7 +152,7 @@ export function estateCompleteness(s: EstateSnapshot): CompletenessRow[] {
     { id: "owners", label: "Applications with owners", pct: pct(s.applications - s.unownedApplications, s.applications) },
     { id: "costed", label: "Costed apps", pct: pct(s.pricedApplications, s.applications) },
     { id: "capabilities", label: "Capability mapping", pct: pct(s.mappedApplications, s.applications) },
-    { id: "blueprints", label: "Blueprint alignment", pct: pct(s.alignedAgents, linkedAgents || s.agents) },
+    { id: "blueprints", label: "Reference architecture alignment", pct: pct(s.alignedAgents, linkedAgents || s.agents) },
   ];
 }
 
@@ -210,8 +210,8 @@ export function modelGuidance(
   if (s.driftedAgents > 0) {
     items.push({
       id: "drifted-agents",
-      title: `${s.driftedAgents} ${plural(s.driftedAgents, "agent")} ${s.driftedAgents === 1 ? "needs" : "need"} blueprint review`,
-      detail: "These agents drifted from their blueprint slots or have a newer approved blueprint version.",
+      title: `${s.driftedAgents} ${plural(s.driftedAgents, "agent")} ${s.driftedAgents === 1 ? "needs" : "need"} reference architecture review`,
+      detail: "These agents drifted from their reference architecture slots or have a newer approved reference architecture version.",
       actionLabel: "Open AI Agents →",
       action: "link",
       href: `${basePath}/model/agents`,
@@ -252,7 +252,7 @@ export function modelGuidance(
     items.push({
       id: "context-ai-governance",
       title: "Tighten AI governance",
-      detail: `Your company context mentions AI governance. Review ownership, review status and blueprint alignment across your ${s.agents} AI ${plural(s.agents, "agent")}.`,
+      detail: `Your company context mentions AI governance. Review ownership, review status and reference architecture alignment across your ${s.agents} AI ${plural(s.agents, "agent")}.`,
       actionLabel: "Open AI Agents →",
       action: "link",
       href: `${basePath}/model/agents`,

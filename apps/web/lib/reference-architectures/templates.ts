@@ -13,11 +13,11 @@ export const REF_ARCH_TEMPLATES: readonly RefArchTemplate[] = [
   {
     id: "event-driven-integration",
     name: "Event-driven integration",
-    subtitle: "Target blueprint for APIs, events and file exchange",
+    subtitle: "Target reference architecture for APIs, events and file exchange",
     badge: "5 layers · 9 roles",
     icon: "workflow",
     spec: {
-      summary: "Target blueprint for APIs, events and file exchange",
+      summary: "Target reference architecture for APIs, events and file exchange",
       status: "approved",
       layers: [
         {
@@ -515,12 +515,12 @@ export const REF_ARCH_TEMPLATES: readonly RefArchTemplate[] = [
   },
   {
     id: "blank-pattern",
-    name: "Blank blueprint",
+    name: "Blank reference architecture",
     subtitle: "Default starter layers — add or rename layers after you start",
     badge: "5 layers · 6 roles",
     icon: "layout",
     spec: {
-      summary: "Custom target blueprint",
+      summary: "Custom target reference architecture",
       status: "draft",
       layers: [
         {

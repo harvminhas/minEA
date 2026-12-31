@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -209,10 +210,49 @@ async def create_workspace(
     )
 
 
+class DrawnSystemDiagram(BaseModel):
+    """A system whose live current-state diagram this member has drawn (Blueprints > System diagrams)."""
+
+    systemId: str
+    depth: int = 2
+    drawnAt: str | None = None
+
+
+SYSTEM_DIAGRAMS_MAX = 50
+
+
+def _clean_system_diagrams(raw: object) -> list[DrawnSystemDiagram]:
+    if not isinstance(raw, list):
+        return []
+    out: list[DrawnSystemDiagram] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        system_id = item.get("systemId")
+        if not isinstance(system_id, str) or not system_id or len(system_id) > 64 or system_id in seen:
+            continue
+        seen.add(system_id)
+        depth = item.get("depth")
+        drawn = item.get("drawnAt")
+        out.append(
+            DrawnSystemDiagram(
+                systemId=system_id,
+                depth=1 if depth == 1 else 2,
+                drawnAt=drawn if isinstance(drawn, str) else None,
+            )
+        )
+        if len(out) >= SYSTEM_DIAGRAMS_MAX:
+            break
+    return out
+
+
 class SetupProgress(BaseModel):
     setupDismissedAt: str | None = None
     setupStep: int | None = None
     mapReadyShownAt: str | None = None
+    # Live system diagrams this member drew, stored in the same per-member setup JSON (no migration).
+    systemDiagrams: list[DrawnSystemDiagram] = []
 
 
 class SetupProgressWrite(BaseModel):
@@ -220,6 +260,7 @@ class SetupProgressWrite(BaseModel):
     setupStep: int | None = None
     clearDismissed: bool = False
     mapReadyShownAt: str | None = None
+    systemDiagrams: list[DrawnSystemDiagram] | None = None
 
 
 def _setup_payload(raw: dict | None) -> SetupProgress:
@@ -230,6 +271,7 @@ def _setup_payload(raw: dict | None) -> SetupProgress:
         setupDismissedAt=data.get("setupDismissedAt"),
         setupStep=step if isinstance(step, int) else None,
         mapReadyShownAt=shown if isinstance(shown, str) else None,
+        systemDiagrams=_clean_system_diagrams(data.get("systemDiagrams")),
     )
 
 
@@ -278,7 +320,12 @@ async def write_setup(
         current["setupStep"] = body.setupStep
     if body.mapReadyShownAt and not current.get("mapReadyShownAt"):
         current["mapReadyShownAt"] = body.mapReadyShownAt
+    if body.systemDiagrams is not None:
+        current["systemDiagrams"] = [
+            item.model_dump() for item in _clean_system_diagrams([d.model_dump() for d in body.systemDiagrams])
+        ]
     row.setup = current
+    flag_modified(row, "setup")
     return _setup_payload(current)
 
 

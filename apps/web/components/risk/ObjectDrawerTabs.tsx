@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 
-export type ObjectDrawerTabId = "details" | "overview" | "assessment" | "relationships" | "tech_debt" | "history";
+export type ObjectDrawerTabId = "details" | "overview" | "assessment" | "relationships" | "architecture" | "tech_debt" | "history";
 
 interface Props {
   activeTab: ObjectDrawerTabId;
@@ -11,6 +11,8 @@ interface Props {
   relationshipCount?: number;
   showAssessment?: boolean;
   showRelationships?: boolean;
+  /** Application records: live current-state architecture diagram. */
+  showArchitecture?: boolean;
   showTechDebt?: boolean;
   showHistory?: boolean;
   /** Defaults to "Relationships". Data entities use "Links". */
@@ -30,6 +32,7 @@ export function ObjectDrawerTabs({
   relationshipCount = 0,
   showAssessment = false,
   showRelationships = false,
+  showArchitecture = false,
   showTechDebt = true,
   showHistory = true,
   relationshipsTabLabel = "Relationships",
@@ -54,6 +57,9 @@ export function ObjectDrawerTabs({
       badge: relationshipCount > 0 ? relationshipCount : undefined,
       badgeTone: "neutral",
     });
+  }
+  if (showArchitecture) {
+    tabs.push({ id: "architecture", label: "Architecture" });
   }
   if (showTechDebt) {
     tabs.push({

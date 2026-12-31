@@ -64,8 +64,10 @@ import {
   buildSystemDiagramSpec,
   DRAWABLE_SYSTEM_TYPES,
   formatLifecycleLabel,
+  liveSystemDiagramPath,
   type SystemDiagramDepth,
 } from "@/lib/reference-architectures/system-diagram";
+import { loadDrawnSystems, type DrawnSystemDiagram } from "@/lib/reference-architectures/system-diagram-list";
 import { SystemDiagramPreview } from "./SystemDiagramPreview";
 
 const QUICK_CHIPS = [
@@ -80,7 +82,7 @@ const TEMPLATE_PILL_LABELS: Record<string, string> = {
   "enterprise-ai-platform": "Enterprise AI",
   "zero-trust-identity": "Zero-trust",
   "modern-data-platform": "Modern data",
-  "blank-pattern": "Blank blueprint",
+  "blank-pattern": "Blank reference architecture",
 };
 
 function TemplateIcon({ icon, className }: { icon: RefArchTemplate["icon"]; className?: string }) {
@@ -98,7 +100,7 @@ function TemplateIcon({ icon, className }: { icon: RefArchTemplate["icon"]; clas
   }
 }
 
-export function ReferenceArchitectureHub() {
+export function ReferenceArchitectureHub({ section = "reference" }: { section?: "reference" | "systems" } = {}) {
   const router = useRouter();
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug, basePath } = useTenancy();
@@ -106,7 +108,9 @@ export function ReferenceArchitectureHub() {
   const queryClient = useQueryClient();
   const enabled = useAuthQueryEnabled();
 
-  const [drawMode, setDrawMode] = useState<"target" | "system">("target");
+  // Each Architecture page has its own entry: Reference architectures draws targets,
+  // System architecture draws live current-state diagrams.
+  const drawMode: "target" | "system" = section === "systems" ? "system" : "target";
   const [systemSearch, setSystemSearch] = useState("");
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
   const [systemDepth, setSystemDepth] = useState<SystemDiagramDepth>(2);
@@ -127,7 +131,17 @@ export function ReferenceArchitectureHub() {
 
   // Sidebar "Draw with AI" opens the hub with ?draw=1: focus the prompt once it is known to be usable.
   const pathname = usePathname();
-  const wantsDraw = useSearchParams()?.get("draw") === "1";
+  const searchParams = useSearchParams();
+  const wantsDraw = searchParams?.get("draw") === "1";
+
+  const { data: drawnSystems = [] } = useQuery({
+    queryKey: ["setup", orgSlug, workspaceSlug, "system-diagrams"],
+    queryFn: async () => {
+      const token = await getToken();
+      return loadDrawnSystems(orgSlug, workspaceSlug, token!);
+    },
+    enabled: enabled && !!orgSlug && !!workspaceSlug,
+  });
   const drawInputRef = useRef<HTMLTextAreaElement>(null);
   // Show ⌘ on Apple keyboards, Ctrl elsewhere (decided after mount to keep SSR markup stable).
   const [isApple, setIsApple] = useState(true);
@@ -203,7 +217,7 @@ export function ReferenceArchitectureHub() {
     },
     enabled: enabled && !!orgSlug,
   });
-  // Free plan includes 1 blueprint. Existing cards stay fully usable.
+  // Free plan includes 1 reference architecture. Existing cards stay fully usable.
   const freeCapReached =
     org !== undefined &&
     patternsLoaded &&
@@ -265,7 +279,7 @@ export function ReferenceArchitectureHub() {
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: patternsQueryKey });
       queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
-      router.push(`${basePath}/strategy/reference-architectures/${created.id}`);
+      router.push(`${basePath}/architecture/reference/${created.id}`);
     },
   });
 
@@ -280,7 +294,7 @@ export function ReferenceArchitectureHub() {
       setAiPreview(res.pattern ?? null);
     },
     onError: (err: Error) => {
-      setAiWarning(err.message || "Could not generate blueprint right now.");
+      setAiWarning(err.message || "Could not generate reference architecture right now.");
       setAiPreview(null);
     },
   });
@@ -401,7 +415,7 @@ export function ReferenceArchitectureHub() {
               onClick={() => setPreviewingSystem(false)}
               className="hover:text-indigo-600 transition-colors"
             >
-              Blueprints
+              System architecture
             </button>
             <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
             <span className="text-slate-800 font-medium truncate">
@@ -434,110 +448,37 @@ export function ReferenceArchitectureHub() {
         <nav className="w-full flex items-center gap-1.5 text-xs text-slate-500 mb-4">
           <span>Business</span>
           <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-          <span>Blueprints</span>
+          <span>Architecture</span>
           <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-          <span className="text-slate-800 font-medium">Draw with AI</span>
+          <span className="text-slate-800 font-medium">{section === "systems" ? "System architecture" : "Reference architectures"}</span>
         </nav>
 
         {/* Draw with AI hero studio */}
         <section className="w-full max-w-[760px] flex flex-col items-center" data-testid="draw-with-ai-hero">
+          {section === "systems" ? (
+            <>
+              <h1 className="mt-2.5 text-[28px] leading-9 font-semibold tracking-tight text-slate-900 text-center">
+                System architecture
+              </h1>
+              <p className="mt-1.5 text-[13.5px] leading-5 text-slate-500 text-center">
+                Pick an application to draw its current-state architecture from the relationships in your map.
+              </p>
+            </>
+          ) : (
+          <>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-600 text-[11.5px] font-semibold tracking-wide">
             <Sparkles className="w-3.5 h-3.5" />
-            AI Blueprint Studio
+            AI Reference Architecture Studio
           </span>
           <h1 className="mt-2.5 text-[28px] leading-9 font-semibold tracking-tight text-slate-900 text-center">
-            {reviewingDraft ? "Review your blueprint" : "Draw a blueprint with AI"}
+            {reviewingDraft ? "Review your reference architecture" : "Draw a reference architecture with AI"}
           </h1>
           <p className="mt-1.5 text-[13.5px] leading-5 text-slate-500 text-center">
             {reviewingDraft
               ? "Check the AI draft below, then save it to open and map it to your real systems."
               : "Describe your target architecture — BuboMap draws the layers, roles, and flows, ready to map to your real systems."}
           </p>
-
-          {/* Inline mode choice: Describe a target vs Draw a system I have */}
-          {!reviewingDraft && (
-            <div
-              role="radiogroup"
-              aria-label="Choose what you want to draw"
-              data-testid="draw-mode-choices"
-              className="mt-5 w-full grid grid-cols-1 sm:grid-cols-2 gap-3"
-            >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={drawMode === "target"}
-                data-testid="draw-mode-target"
-                onClick={() => setDrawMode("target")}
-                className={cn(
-                  "text-left rounded-xl border p-3.5 transition-all bg-white",
-                  drawMode === "target"
-                    ? "border-[#5b4ce6] bg-[#f8f7ff] ring-1 ring-[#5b4ce6]"
-                    : "border-slate-200 hover:border-indigo-200"
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
-                    <Pencil className={cn("w-4 h-4", drawMode === "target" ? "text-[#5b4ce6]" : "text-slate-500")} />
-                    Describe a target
-                  </span>
-                  <span
-                    className={cn(
-                      "w-4 h-4 rounded-full border",
-                      drawMode === "target" ? "border-[5px] border-[#5b4ce6]" : "border-slate-300"
-                    )}
-                  />
-                </div>
-                <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
-                  Describe the architecture you want. BuboMap suggests the layers and connections.
-                </p>
-                <span
-                  className={cn(
-                    "mt-2 inline-block rounded px-1.5 py-0.5 text-[10.5px] font-medium",
-                    drawMode === "target" ? "bg-[#ece9ff] text-[#5b4ce6]" : "bg-slate-100 text-slate-600"
-                  )}
-                >
-                  Target state
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="radio"
-                aria-checked={drawMode === "system"}
-                data-testid="draw-mode-system"
-                onClick={() => setDrawMode("system")}
-                className={cn(
-                  "text-left rounded-xl border p-3.5 transition-all bg-white",
-                  drawMode === "system"
-                    ? "border-[#5b4ce6] bg-[#f8f7ff] ring-1 ring-[#5b4ce6]"
-                    : "border-slate-200 hover:border-indigo-200"
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
-                    <Network className={cn("w-4 h-4", drawMode === "system" ? "text-[#5b4ce6]" : "text-slate-500")} />
-                    Draw a system I have
-                  </span>
-                  <span
-                    className={cn(
-                      "w-4 h-4 rounded-full border",
-                      drawMode === "system" ? "border-[5px] border-[#5b4ce6]" : "border-slate-300"
-                    )}
-                  />
-                </div>
-                <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
-                  Draw an existing application and its connections, using only what&apos;s in your map.
-                </p>
-                <span
-                  className={cn(
-                    "mt-2 inline-block rounded px-1.5 py-0.5 text-[10.5px] font-medium",
-                    drawMode === "system" ? "bg-[#ece9ff] text-[#5b4ce6]" : "bg-slate-100 text-slate-600"
-                  )}
-                >
-                  Current state
-                </span>
-              </button>
-            </div>
+          </>
           )}
 
           {/* System picker card when Draw a system I have is selected */}
@@ -703,13 +644,16 @@ export function ReferenceArchitectureHub() {
 
               <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
                 <span className="text-[11.5px] text-slate-400">
-                  You can review the diagram before saving.
+                  The live diagram always reflects your map.
                 </span>
                 <button
                   type="button"
                   data-testid="draw-system-submit"
                   disabled={!systemDiagramResult}
-                  onClick={() => setPreviewingSystem(true)}
+                  onClick={() => {
+                    if (!effectiveSelectedSystemId) return;
+                    router.push(liveSystemDiagramPath(basePath, effectiveSelectedSystemId, systemDepth));
+                  }}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#5b4ce6] hover:bg-[#4c3ed4] text-white text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors"
                 >
                   Draw system
@@ -731,7 +675,7 @@ export function ReferenceArchitectureHub() {
                   <Lock className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-slate-900">Free plan includes 1 blueprint</div>
+                  <div className="text-sm font-bold text-slate-900">Free plan includes 1 reference architecture</div>
                   <p className="text-xs text-slate-600 mt-0.5">{freeRefArchCapDescription(patterns.length)}</p>
                 </div>
               </div>
@@ -838,7 +782,7 @@ export function ReferenceArchitectureHub() {
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />
-                    Draw blueprint
+                    Draw with AI
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
@@ -957,7 +901,7 @@ export function ReferenceArchitectureHub() {
                       ) : (
                         <Check className="w-4 h-4" />
                       )}
-                      Save &amp; open blueprint
+                      Save &amp; open reference architecture
                     </button>
                   )}
                 </div>
@@ -1019,12 +963,49 @@ export function ReferenceArchitectureHub() {
           )}
         </section>
 
+        {/* System diagrams: live current-state views this user has drawn */}
+        {section === "systems" && !reviewingDraft && drawnSystems.some((d) => objectsById.has(d.systemId)) && (
+          <section className="w-full max-w-[960px] mt-7 pt-4 border-t border-gray-200/80 space-y-3" data-testid="system-diagrams-section">
+            <h2 className="text-sm font-semibold text-slate-900">
+              System diagrams{" "}
+              <span className="text-slate-400 font-normal">
+                · {drawnSystems.filter((d) => objectsById.has(d.systemId)).length}
+              </span>
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              {drawnSystems
+                .filter((d: DrawnSystemDiagram) => objectsById.has(d.systemId))
+                .map((d) => {
+                  const obj = objectsById.get(d.systemId)!;
+                  return (
+                    <Link
+                      key={d.systemId}
+                      href={liveSystemDiagramPath(basePath, d.systemId, d.depth)}
+                      data-testid={"system-diagram-link-" + d.systemId}
+                      className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-3 hover:border-indigo-300 hover:shadow-sm transition-all"
+                    >
+                      <span className="w-7 h-7 rounded-md bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                        <Network className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-semibold text-slate-900">{obj.name}</span>
+                        <span className="block text-[11px] text-slate-500">
+                          Live · {d.depth === 1 ? "Direct connections" : "Two steps out"}
+                        </span>
+                      </span>
+                    </Link>
+                  );
+                })}
+            </div>
+          </section>
+        )}
+
         {/* Your blueprints */}
-        {!reviewingDraft && patterns.length > 0 && (
+        {section === "reference" && !reviewingDraft && patterns.length > 0 && (
           <section className="w-full max-w-[960px] mt-7 pt-4 border-t border-gray-200/80 space-y-3" data-testid="your-blueprints">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900">
-                Your blueprints{" "}
+                Your reference architectures{" "}
                 <span className="text-slate-400 font-normal">· {patternCards.length}</span>
               </h2>
             </div>
@@ -1044,7 +1025,7 @@ export function ReferenceArchitectureHub() {
                   return (
                     <Link
                       key={obj.id}
-                      href={`${basePath}/strategy/reference-architectures/${obj.id}`}
+                      href={`${basePath}/architecture/reference/${obj.id}`}
                       data-testid={`pattern-card-${obj.id}`}
                       className="group flex flex-col justify-between bg-white rounded-2xl border border-slate-200/90 hover:border-indigo-300 hover:shadow-md transition-all p-5"
                     >
@@ -1158,7 +1139,7 @@ export function ReferenceArchitectureHub() {
                 <div>
                   <div className="text-sm font-semibold text-slate-900">
                     {unalignedRoadmaps.length} roadmap{" "}
-                    {unalignedRoadmaps.length === 1 ? "item isn't" : "items aren't"} aligned to a blueprint
+                    {unalignedRoadmaps.length === 1 ? "item isn't" : "items aren't"} aligned to a reference architecture
                   </div>
                   <p className="text-xs text-slate-600">
                     Links are optional — routine upgrades and renewals can stay unaligned.

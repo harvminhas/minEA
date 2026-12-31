@@ -30,6 +30,7 @@ import { suppliedByVendorClear } from "@/lib/fields/shared-links";
 import { planTypeSwitch, readableTypeConflict, type TypeSwitchPlan } from "@/lib/type-switch";
 import { isAiObjectType } from "@/lib/diagram-node-styles";
 import { ObjectRelationshipsTab } from "@/components/objects/ObjectRelationshipsTab";
+import { LiveSystemDiagram } from "@/components/reference-architectures/LiveSystemDiagram";
 import { RelationshipForm } from "@/components/objects/RelationshipForm";
 import { AppSupportsPanel } from "@/components/capability-map/AppSupportsPanel";
 import { SUPPORT_TYPES } from "@/lib/capabilities";
@@ -62,7 +63,7 @@ export function ModelDetailPanel({
   const focusParam = params?.get("focus") ?? null;
   const highlightParam = params?.get("highlight") ?? null;
   const rawTab = params?.get("tab");
-  const tabParam = rawTab === "relationships" || rawTab === "assessment" ? rawTab : null;
+  const tabParam = rawTab === "relationships" || rawTab === "assessment" || rawTab === "architecture" ? rawTab : null;
   const [tab, setTab] = useState<ObjectDrawerTabId>(tabParam ?? "details");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [openField, setOpenField] = useState<string | null>(focusParam);
@@ -200,6 +201,7 @@ export function ModelDetailPanel({
           onTabChange={setTab}
           showAssessment={showAssessment}
           showRelationships
+          showArchitecture={row.object.type === "application"}
           showHistory={storedObject}
           showTechDebt={storedObject}
           openDebtCount={debt.data?.open_count ?? 0}
@@ -289,6 +291,9 @@ export function ModelDetailPanel({
           />
         )}
         {tab === "relationships" && <Relationships row={row} canEdit={canEdit} highlight={highlightParam} />}
+        {tab === "architecture" && row.object.type === "application" && (
+          <LiveSystemDiagram systemId={row.id} embedded />
+        )}
         {tab === "tech_debt" && (
           <ObjectTechDebtTab
             objectId={row.id}

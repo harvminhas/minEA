@@ -195,7 +195,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
             </div>
           </div>
           <p className="text-[13px] text-[#6b7289] mt-1">
-            AI agents across your organisation: who owns them, what they can access, blueprint alignment, and what they cost.
+            AI agents across your organisation: who owns them, what they can access, reference architecture alignment, and what they cost.
           </p>
         </div>
 
@@ -353,7 +353,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
                     [
                       ["business_area", "Business domain"],
                       ["platform", "Platform"],
-                      ["blueprint", "Blueprint"],
+                      ["blueprint", "Reference architecture"],
                     ] as [AgentGroupBy, string][]
                   ).map(([key, label]) => (
                     <button
@@ -415,7 +415,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
                   ["unowned", "Unowned (" + counts.unowned + ")"],
                   ["writes", "Writes data (" + counts.writes + ")"],
                   ["pii", "Touches PII (" + counts.pii + ")"],
-                  ["drift", hasApprovedBlueprint ? "Off-pattern / Drift (" + counts.drift + ")" : "No blueprint to compare"],
+                  ["drift", hasApprovedBlueprint ? "Off-pattern / Drift (" + counts.drift + ")" : "No reference architecture to compare"],
                 ] as [AgentQuickFilter, string][]
               ).map(([key, label]) => (
                 <button
@@ -458,7 +458,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
               </div>
               <h2 className="text-[15px] font-semibold text-[#1c2230]">No AI agents mapped yet</h2>
               <p className="text-[13px] text-[#6b7289] max-w-md mx-auto mt-1">
-                Add the AI agents and copilots in use; link them to a blueprint later.
+                Add the AI agents and copilots in use; link them to a reference architecture later.
               </p>
               {canEdit && (
                 <button
@@ -613,7 +613,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
                                       </span>
                                     ) : (
                                       <span className="rounded-md bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
-                                        No blueprint
+                                        No reference architecture
                                       </span>
                                     )}
                                     {agent.blueprint?.newerApprovedVersion && (
@@ -684,7 +684,7 @@ export function AiAgentsPage({ initialTab = "agents", selectedId }: AiAgentsPage
                     <th className="px-3 py-3">Status</th>
                     <th className="px-3 py-3">Platform</th>
                     <th className="px-3 py-3">Model</th>
-                    <th className="px-3 py-3">Blueprint &amp; Drift</th>
+                    <th className="px-3 py-3">Reference architecture &amp; Drift</th>
                     <th className="px-3 py-3">Access</th>
                     <th className="px-3 py-3">Autonomy</th>
                     <th className="px-3 py-3">Owner</th>

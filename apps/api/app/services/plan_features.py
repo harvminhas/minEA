@@ -234,11 +234,11 @@ def reference_architecture_limit_message(plan: str) -> str:
     normalized = normalize_plan(plan)
     if normalized == "free":
         return (
-            "Your Free plan includes 1 blueprint. "
+            "Your Free plan includes 1 reference architecture. "
             "Upgrade in Plan & billing to create more, or delete your existing one."
         )
     cap = plan_max_reference_architectures(normalized)
-    return f"Your {normalized} plan allows up to {cap} blueprints."
+    return f"Your {normalized} plan allows up to {cap} reference architectures."
 
 
 async def count_reference_architectures(db, org_id) -> int:

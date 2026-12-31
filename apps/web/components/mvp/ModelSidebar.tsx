@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   Lock,
   Map,
+  Network,
   Server,
   Shield,
   Sparkles,
@@ -52,7 +53,8 @@ const ICONS: Record<string, SidebarIcon> = {
   connections: Cable,
   vendors: Shield,
   people: Users,
-  "blueprints-draw": Sparkles,
+  "reference-architectures": Blocks,
+  "system-architecture": Network,
   roadmap: Calendar,
 };
 
@@ -151,11 +153,13 @@ export function ModelSidebar({
       icon: ICONS[item.key],
       count: counts[item.key],
       match: item.match,
-      ...(item.key === "blueprints-draw" ? { hubOnly: true } : {}),
+      ...(item.key === "reference-architectures" ? { hubOnly: true } : {}),
     }));
-    if (group.id === "blueprints") {
+    if (group.id === "architecture") {
+      // Saved reference architectures are listed right under "Reference architectures".
+      const listed: SidebarNavItem[] = [];
       for (const family of blueprintFamilies.slice(0, SIDEBAR_BLUEPRINT_LIMIT)) {
-        items.push({
+        listed.push({
           label: family.name,
           title: family.name,
           href: `${hubHref}/${family.primary.id}`,
@@ -165,15 +169,17 @@ export function ModelSidebar({
         });
       }
       if (blueprintFamilies.length > SIDEBAR_BLUEPRINT_LIMIT) {
-        items.push({
+        listed.push({
           label: "More…",
-          title: `All ${blueprintFamilies.length} blueprints`,
+          title: `All ${blueprintFamilies.length} reference architectures`,
           href: hubHref,
           match: [],
           indent: true,
           hideWhenCollapsed: true,
         });
       }
+      const refIdx = items.findIndex((item) => item.href === hubHref);
+      items.splice(refIdx + 1, 0, ...listed);
     }
     return { id: group.id, label: group.label, items };
   });

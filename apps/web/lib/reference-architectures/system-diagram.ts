@@ -432,11 +432,23 @@ export function detectSystemGaps(
   return gaps;
 }
 
+/** The map relationships drawn as one diagram edge (parallel links between the same pair are merged). */
+export interface SystemDiagramFlowLink {
+  flowId: string;
+  relationshipIds: string[];
+  fromObjectId: string;
+  toObjectId: string;
+  label: string;
+  signIn: boolean;
+}
+
 export interface SystemDiagramResult {
   spec: ReferenceArchitectureSpec;
   selectedObject: MinEAObject;
   nodes: MinEAObject[];
   gaps: RefArchRoleGap[];
+  /** Live diagrams only: which map relationships each edge stands for, so an edge can be removed. */
+  flowLinks: SystemDiagramFlowLink[];
   summary: {
     itemCount: number;
     connectionCount: number;
@@ -525,7 +537,7 @@ export function buildSystemDiagramSpec(input: {
   // Collapse parallel relationships between the same ordered pair (e.g. reads + writes -> "Reads/writes").
   const pairMap = new Map<
     string,
-    { from: MinEAObject; to: MinEAObject; types: Set<string>; dashed: boolean }
+    { from: MinEAObject; to: MinEAObject; types: Set<string>; dashed: boolean; relationshipIds: string[] }
   >();
   for (const rel of expanded.edges) {
     const from = objectsById.get(rel.from_object_id);
@@ -534,14 +546,16 @@ export function buildSystemDiagramSpec(input: {
     const key = from.id + "->" + to.id;
     let entry = pairMap.get(key);
     if (!entry) {
-      entry = { from, to, types: new Set(), dashed: false };
+      entry = { from, to, types: new Set(), dashed: false, relationshipIds: [] };
       pairMap.set(key, entry);
     }
     entry.types.add(rel.type);
+    entry.relationshipIds.push(rel.id);
     if (rel.type === SIGN_IN_EDGE) entry.dashed = true;
   }
 
   const flows: RefArchFlow[] = [];
+  const flowLinks: SystemDiagramFlowLink[] = [];
   let flowIdx = 0;
   for (const entry of pairMap.values()) {
     flowIdx += 1;
@@ -558,6 +572,14 @@ export function buildSystemDiagramSpec(input: {
       to_role_id: roleIdFor(entry.to.id),
       label,
       ...(entry.dashed ? { dashed: true } : {}),
+    });
+    flowLinks.push({
+      flowId: "sys-flow-" + flowIdx,
+      relationshipIds: entry.relationshipIds,
+      fromObjectId: entry.from.id,
+      toObjectId: entry.to.id,
+      label,
+      signIn: entry.dashed,
     });
   }
 
@@ -576,6 +598,7 @@ export function buildSystemDiagramSpec(input: {
     selectedObject: expanded.selectedObject,
     nodes: expanded.nodes,
     gaps,
+    flowLinks,
     summary: {
       itemCount: expanded.nodes.length,
       connectionCount: flows.length,
@@ -584,4 +607,77 @@ export function buildSystemDiagramSpec(input: {
       stoppedHubCount: expanded.stoppedHubIds.length,
     },
   };
+}
+
+/**
+ * Sign-in lines get crowded when many systems use one identity provider. When 3 or more
+ * systems in the diagram sign in with the same provider, those dashed lines are replaced by
+ * a compact "SSO · <provider>" badge on each of those system cards. The provider card stays
+ * in the Identity & security column. Fewer than 3 keeps the dashed lines.
+ */
+export interface SharedSignInCollapse {
+  hiddenFlowIds: Set<string>;
+  /** System role id -> badge text. */
+  badges: Map<string, string>;
+  /** System role id -> the sign-in flows the badge stands for (so the link can still be removed). */
+  badgeFlowIds: Map<string, string[]>;
+}
+
+export const SHARED_SIGN_IN_MIN = 3;
+
+export function collapseSharedSignIn(spec: Pick<ReferenceArchitectureSpec, "layers" | "flows">): SharedSignInCollapse {
+  const pillarRoles = new Map<string, string>();
+  const roleNames = new Map<string, string>();
+  for (const layer of spec.layers) {
+    for (const role of layer.roles) {
+      roleNames.set(role.id, role.name);
+      if (layer.kind === "pillar") pillarRoles.set(role.id, role.name);
+    }
+  }
+  const byProvider = new Map<string, Array<{ flowId: string; systemRoleId: string }>>();
+  for (const flow of spec.flows) {
+    if (!flow.dashed) continue;
+    let provider: string | null = null;
+    let system: string | null = null;
+    if (pillarRoles.has(flow.to_role_id) && !pillarRoles.has(flow.from_role_id)) {
+      provider = flow.to_role_id;
+      system = flow.from_role_id;
+    } else if (pillarRoles.has(flow.from_role_id) && !pillarRoles.has(flow.to_role_id)) {
+      provider = flow.from_role_id;
+      system = flow.to_role_id;
+    }
+    if (!provider || !system) continue;
+    const list = byProvider.get(provider) ?? [];
+    list.push({ flowId: flow.id, systemRoleId: system });
+    byProvider.set(provider, list);
+  }
+  const hiddenFlowIds = new Set<string>();
+  const badges = new Map<string, string>();
+  const badgeFlowIds = new Map<string, string[]>();
+  for (const [provider, links] of byProvider) {
+    const systems = new Set(links.map((l) => l.systemRoleId));
+    if (systems.size < SHARED_SIGN_IN_MIN) continue;
+    const badge = "SSO · " + (pillarRoles.get(provider) ?? roleNames.get(provider) ?? "Identity");
+    for (const link of links) {
+      hiddenFlowIds.add(link.flowId);
+      if (!badges.has(link.systemRoleId)) badges.set(link.systemRoleId, badge);
+      const ids = badgeFlowIds.get(link.systemRoleId) ?? [];
+      ids.push(link.flowId);
+      badgeFlowIds.set(link.systemRoleId, ids);
+    }
+  }
+  return { hiddenFlowIds, badges, badgeFlowIds };
+}
+
+/** Saved copies of a current-state diagram (status "current") are read-only snapshots. */
+export function isCurrentStateSnapshot(spec: Pick<ReferenceArchitectureSpec, "status"> | null | undefined): boolean {
+  return spec?.status === "current";
+}
+
+export function liveSystemDiagramPath(basePath: string, systemId: string, depth: SystemDiagramDepth): string {
+  return basePath + "/architecture/systems/" + encodeURIComponent(systemId) + "?depth=" + (depth === 1 ? "direct" : "two");
+}
+
+export function parseSystemDiagramDepth(raw: string | null | undefined): SystemDiagramDepth {
+  return raw === "direct" || raw === "1" ? 1 : 2;
 }

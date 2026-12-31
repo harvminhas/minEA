@@ -770,7 +770,7 @@ export function AgentDetailDrawer({
               relationships={agentRelationships}
               nameById={nameById}
               onExpand={() => setShowExpandedMap(true)}
-              emptyHint="Link platforms, models, blueprint slots, or data access to see the relationship map."
+              emptyHint="Link platforms, models, reference architecture slots, or data access to see the relationship map."
             />
           </section>
         </div>

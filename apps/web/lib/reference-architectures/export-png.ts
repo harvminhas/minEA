@@ -1,3 +1,4 @@
+import { collapseSharedSignIn } from "./system-diagram";
 import type { MinEAObject } from "@minea/types";
 import { computePatternStats, type ReferenceArchitectureSpec } from "./types";
 import {
@@ -381,6 +382,7 @@ function buildPatternExportParts(
   }
 
   const isCurrentState = spec.status === "current";
+  const sharedSignIn = collapseSharedSignIn(spec);
 
   // Role cards
   let clipSeq = 0;
@@ -482,6 +484,13 @@ function buildPatternExportParts(
           }
           cx += cw + 6;
         }
+        const ssoBadge = isCurrentState ? sharedSignIn.badges.get(role.id) : undefined;
+        if (ssoBadge) {
+          const bw = Math.max(48, chipTextWidth(ssoBadge) + 14);
+          const by = Math.min(chipY + rowH + 5, rect.y + rect.h - 20);
+          parts.push(`<rect x="${rect.x + 10}" y="${r2(by)}" width="${r2(bw)}" height="17" rx="8" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1" data-sso-badge="true"/>`);
+          parts.push(`<text x="${r2(rect.x + 17)}" y="${r2(by + 12)}" font-family="${font}" font-size="9.5" font-weight="600" fill="#6d28d9">${esc(ssoBadge)}</text>`);
+        }
       }
     }
   }
@@ -524,7 +533,12 @@ function buildPatternExportParts(
   // Flows: routed and labelled together so cross-cutting edges avoid other cards and
   // no label sits on another label, another edge, or a card.
   if (showFlows && spec.flows.length > 0) {
-    const drawable = spec.flows.filter((f) => roleRects.has(f.from_role_id) && roleRects.has(f.to_role_id));
+    const drawable = spec.flows.filter(
+      (f) =>
+        roleRects.has(f.from_role_id) &&
+        roleRects.has(f.to_role_id) &&
+        !(isCurrentState && sharedSignIn.hiddenFlowIds.has(f.id))
+    );
     const laidOut = layoutFlows(
       drawable.map((flow) => ({
         id: flow.id,
@@ -703,7 +717,7 @@ export async function downloadPatternPng(opts: ExportPatternPngOptions): Promise
   const safeName = opts.name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || "blueprint";
+    .replace(/^-|-$/g, "") || "reference-architecture";
   const downloadUrl = URL.createObjectURL(pngBlob);
   const link = document.createElement("a");
   link.href = downloadUrl;

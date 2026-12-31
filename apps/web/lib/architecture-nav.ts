@@ -1,11 +1,17 @@
-/** Hub path for Blueprints (stored as reference architectures; route kept for compatibility). */
-export const BLUEPRINTS_HUB_PATH = "/strategy/reference-architectures";
+/** Hub path for Reference architectures (stored as reference architectures; route kept for compatibility). */
+export const BLUEPRINTS_HUB_PATH = "/architecture/reference";
+
+/** System architecture: live current-state diagrams of the systems in the map. */
+export const SYSTEM_ARCHITECTURE_PATH = "/architecture/systems";
+
+/** Older URLs, kept working through redirects in next.config.js. */
+export const LEGACY_BLUEPRINTS_HUB_PATH = "/strategy/reference-architectures";
 
 /** Model sidebar groups. */
 
 import { modelPath } from "@/lib/mvp-paths";
 
-export type NavGroupId = "overview" | "business" | "technology" | "blueprints" | "plan" | "organisation";
+export type NavGroupId = "overview" | "business" | "technology" | "architecture" | "plan" | "organisation";
 
 export type ModelNavItem = {
   key: string;
@@ -80,11 +86,21 @@ export function modelNavGroups(basePath: string): ModelNavGroup[] {
       ],
     },
     {
-      id: "blueprints",
-      label: "Blueprints",
+      id: "architecture",
+      label: "Architecture",
       items: [
-        // Blueprint links (first 3) and More… are added from the workspace catalog in ModelSidebar.
-        { key: "blueprints-draw", label: "Draw with AI", href: `${basePath}/strategy/reference-architectures?draw=1`, match: [BLUEPRINTS_HUB_PATH] },
+        {
+          key: "reference-architectures",
+          label: "Reference architectures",
+          href: `${basePath}${BLUEPRINTS_HUB_PATH}`,
+          match: [BLUEPRINTS_HUB_PATH],
+        },
+        {
+          key: "system-architecture",
+          label: "System architecture",
+          href: `${basePath}${SYSTEM_ARCHITECTURE_PATH}`,
+          match: [SYSTEM_ARCHITECTURE_PATH],
+        },
       ],
     },
     {

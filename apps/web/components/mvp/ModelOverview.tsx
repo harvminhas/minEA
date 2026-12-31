@@ -223,7 +223,7 @@ function EstateOverview({
   const appsHref = `${basePath}/model/applications`;
   const agentsHref = `${basePath}/model/agents`;
   const capsHref = `${basePath}/model/capabilities`;
-  const blueprintsHref = `${basePath}/strategy/reference-architectures`;
+  const blueprintsHref = `${basePath}/architecture/reference`;
 
   return (
     <>
@@ -274,7 +274,7 @@ function EstateOverview({
             </>
           )}
         </div>
-        <KpiCard href={blueprintsHref} label="Blueprints" value={String(snapshot.blueprintFamilies)} testId="kpi-blueprints">
+        <KpiCard href={blueprintsHref} label="Reference architectures" value={String(snapshot.blueprintFamilies)} testId="kpi-blueprints">
           {snapshot.approvedBlueprints} approved · {snapshot.driftedAgents} drifted {snapshot.driftedAgents === 1 ? "agent" : "agents"}
         </KpiCard>
         <div className={cn(CARD, "px-4 py-3")} data-testid="kpi-cost">

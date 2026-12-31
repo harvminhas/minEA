@@ -42,7 +42,7 @@ interface BlueprintAlignmentSectionProps {
   /** Compact opt-in presentation for Applications when no blueprint is linked yet. */
   optIn?: boolean;
   /**
-   * Optional content rendered above the Blueprint alignment card inside one shared
+   * Optional content rendered above the Reference architecture alignment card inside one shared
    * "Architecture & Blueprint" section (e.g. an AI agent's Platform & AI Model).
    */
   stackHeader?: ReactNode;
@@ -109,7 +109,7 @@ export function BlueprintAlignmentSection({
       const token = await getToken();
       if (!token || !orgSlug || !workspaceSlug) throw new Error("Not signed in");
       const targetBp = objects.find((o) => o.id === blueprintId);
-      if (!targetBp) throw new Error("Blueprint not found");
+      if (!targetBp) throw new Error("Reference architecture not found");
 
       // Remove any existing aligns_to links from this object to a blueprint
       const existingAligns = relationships.filter(
@@ -315,7 +315,7 @@ export function BlueprintAlignmentSection({
       >
         <div className="px-3.5 pt-3 pb-3 bg-[#fafbfd] border-b border-[#eceef4]">
           <h3 className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#8b90a0]">
-            Architecture &amp; Blueprint
+            Architecture &amp; Reference architecture
           </h3>
           <div className="mt-2.5">{stackHeader}</div>
         </div>
@@ -339,12 +339,12 @@ export function BlueprintAlignmentSection({
             <Layers className="w-4 h-4 text-[#5b4ce6] shrink-0" />
             <div className="min-w-0">
               <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#6b7289]">
-                Blueprint alignment
+                Reference architecture alignment
               </p>
               <p className="text-[12px] text-[#6b7289] mt-0.5">
                 {optIn
                   ? "Optional — link to an approved reference architecture to track slot compliance."
-                  : "Not linked to an approved blueprint yet."}
+                  : "Not linked to an approved reference architecture yet."}
               </p>
             </div>
           </div>
@@ -355,7 +355,7 @@ export function BlueprintAlignmentSection({
               onClick={() => setPickingOpen(true)}
               className="shrink-0 rounded-lg border border-[#d9dcf0] bg-white px-2.5 py-1.5 text-[12px] font-semibold text-[#5b4ce6] hover:bg-[#f4f2ff]"
             >
-              + Assign blueprint
+              + Assign reference architecture
             </button>
           )}
         </div>
@@ -364,12 +364,12 @@ export function BlueprintAlignmentSection({
           <div className="mt-3 pt-3 border-t border-[#e6e8ee] space-y-2">
             {approvedChoices.length === 0 ? (
               <p className="text-[12px] text-[#6b7289]">
-                No approved blueprints yet. Open{" "}
+                No approved reference architectures yet. Open{" "}
                 <Link
                   href={`${basePath}${BLUEPRINTS_HUB_PATH}`}
                   className="font-medium text-[#5b4ce6] hover:underline"
                 >
-                  Blueprints
+                  Reference architectures
                 </Link>{" "}
                 and approve a version (v1) to make it selectable here.
               </p>
@@ -385,7 +385,7 @@ export function BlueprintAlignmentSection({
                   className="flex-1 min-w-[200px] h-8 rounded-lg border border-[#d5d8e2] bg-white px-2.5 text-[12.5px] text-[#1c2230]"
                 >
                   <option value="" disabled>
-                    Select an approved blueprint…
+                    Select an approved reference architecture…
                   </option>
                   {approvedChoices.map((c) => (
                     <option key={c.blueprint.id} value={c.blueprint.id}>
@@ -423,7 +423,7 @@ export function BlueprintAlignmentSection({
           <div className="flex flex-wrap items-center gap-1.5">
             <Layers className="w-3.5 h-3.5 text-[#5b4ce6]" />
             <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#6b7289]">
-              Blueprint alignment
+              Reference architecture alignment
             </span>
             <span
               data-testid="blueprint-drift-badge"
@@ -459,7 +459,7 @@ export function BlueprintAlignmentSection({
         {canEdit && (
           <button
             type="button"
-            title="Unlink blueprint"
+            title="Unlink reference architecture"
             disabled={unlinkMutation.isPending}
             onClick={() => unlinkMutation.mutate()}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] text-[#6b7289] hover:bg-[#f0f2f7] hover:text-[#b42318]"

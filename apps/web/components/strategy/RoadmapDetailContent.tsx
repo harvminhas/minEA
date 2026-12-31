@@ -552,11 +552,11 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
         )}
       </div>
 
-      {/* Aligns to (blueprints) */}
+      {/* Aligns to (reference architectures) */}
       <div className="bg-white rounded-xl border border-gray-200 p-4">
         <div className="flex items-center justify-between gap-2 mb-2.5">
           <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-            Aligns to (blueprints)
+            Aligns to (reference architectures)
           </h3>
           {canEdit && refArchPatterns.filter((p) => !alignedPatternIds.includes(p.id)).length > 0 && (
             <select
@@ -570,7 +570,7 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
               }}
               className="text-xs text-indigo-600 border border-dashed border-indigo-300 px-2.5 py-1 rounded-full bg-white hover:bg-indigo-50 cursor-pointer focus:outline-none"
             >
-              <option value="">+ Align to blueprint…</option>
+              <option value="">+ Align to reference architecture…</option>
               {refArchPatterns
                 .filter((p) => !alignedPatternIds.includes(p.id))
                 .map((p) => (
@@ -583,7 +583,7 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
         </div>
         {alignedPatternIds.length === 0 ? (
           <p className="text-xs text-gray-400">
-            Not aligned to a blueprint yet (optional — routine upgrades and renewals can stay unaligned).
+            Not aligned to a reference architecture yet (optional — routine upgrades and renewals can stay unaligned).
           </p>
         ) : (
           <div className="flex flex-wrap gap-2">
@@ -595,17 +595,17 @@ export function RoadmapDetailContent({ roadmapId, layout = "page", onClose }: Pr
                   className="inline-flex items-center gap-1.5 text-xs bg-indigo-50 text-indigo-900 border border-indigo-200 px-2.5 py-1 rounded-full"
                 >
                   <Link
-                    href={`${basePath}/strategy/reference-architectures/${pid}`}
+                    href={`${basePath}/architecture/reference/${pid}`}
                     className="font-medium hover:underline"
                   >
-                    {pat?.name ?? "Blueprint"}
+                    {pat?.name ?? "Reference architecture"}
                   </Link>
                   {canEdit && (
                     <button
                       type="button"
                       onClick={() => saveAlignsTo.mutate(alignedPatternIds.filter((id) => id !== pid))}
                       className="text-indigo-400 hover:text-indigo-800"
-                      aria-label={"Unlink " + (pat?.name ?? "blueprint")}
+                      aria-label={"Unlink " + (pat?.name ?? "reference architecture")}
                     >
                       <X size={12} />
                     </button>

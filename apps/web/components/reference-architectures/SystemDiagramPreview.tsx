@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowLeft,
   Download,
@@ -8,8 +9,9 @@ import {
   Plus,
   Save,
 } from "lucide-react";
-import type { MinEAObject } from "@minea/types";
+import type { MinEAObject, Relationship } from "@minea/types";
 import { RelationshipForm } from "@/components/objects/RelationshipForm";
+import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { uiTypeLabel } from "@/lib/ui-type-labels";
 import { cn } from "@/lib/utils";
 import {
@@ -27,11 +29,46 @@ import {
 } from "@/lib/reference-architectures/flow-routing";
 import { downloadPatternPng } from "@/lib/reference-architectures/export-png";
 import {
+  collapseSharedSignIn,
   formatLifecycleLabel,
   type SystemDiagramDepth,
+  type SystemDiagramFlowLink,
   type SystemDiagramResult,
 } from "@/lib/reference-architectures/system-diagram";
 import type { RefArchFlow, RefArchRoleGap } from "@/lib/reference-architectures/types";
+
+/** Minimum card width that keeps every word and every chip on one line. */
+function minimumCardWidth(card: HTMLElement, scale: number): number {
+  let widest = 0;
+  const cs = getComputedStyle(card);
+  const padding =
+    parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) +
+    parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+  const chips = Array.from(card.querySelectorAll<HTMLElement>("[data-diagram-chip]"));
+  for (const chip of chips) {
+    widest = Math.max(widest, chip.getBoundingClientRect().width / scale);
+  }
+  const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (node.parentElement?.closest("[data-diagram-chip]")) continue;
+    const text = node.textContent ?? "";
+    for (const match of text.matchAll(/\S+/g)) {
+      const start = match.index ?? 0;
+      range.setStart(node, start);
+      range.setEnd(node, start + match[0].length);
+      let width = range.getBoundingClientRect().width / scale;
+      const gapRow = node.parentElement?.parentElement;
+      const link = gapRow?.querySelector<HTMLElement>(':scope > [data-testid^="sys-gap-link-"]');
+      if (link && getComputedStyle(gapRow!).display === "flex" && node.parentElement?.parentElement === card.firstElementChild) {
+        width += link.getBoundingClientRect().width / scale + 8;
+      }
+      widest = Math.max(widest, width);
+    }
+  }
+  return Math.ceil(widest + padding + 2);
+}
 
 interface Props {
   result: SystemDiagramResult;
@@ -46,6 +83,12 @@ interface Props {
   onChangeDepth: (depth: SystemDiagramDepth) => void;
   onSaveSnapshot: () => void;
   onRelationshipCreated: () => void;
+  /** Remove one map relationship (existing relationshipsApi.delete). Omit on read-only views. */
+  onRemoveRelationship?: (relationshipId: string) => Promise<void>;
+  relationships?: readonly Relationship[];
+  /** Compact variant inside an application record: slim toolbar and a diagram fitted to the width. */
+  compact?: boolean;
+  fullViewHref?: string;
 }
 
 interface MeasuredFlow {
@@ -69,11 +112,34 @@ export function SystemDiagramPreview({
   onChangeDepth,
   onSaveSnapshot,
   onRelationshipCreated,
+  onRemoveRelationship,
+  relationships = [],
+  compact = false,
+  fullViewHref,
 }: Props) {
   const { spec, selectedObject, summary } = result;
   const [exporting, setExporting] = useState(false);
   const [hoveredRoleId, setHoveredRoleId] = useState<string | null>(null);
   const [linkingGap, setLinkingGap] = useState<RefArchRoleGap | null>(null);
+  /** A clicked system box: the standard Add Relationship form opens with it as the source. */
+  const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
+  /** An edge (or SSO badge) click: the map relationships that edge stands for. */
+  const [edgeFlowIds, setEdgeFlowIds] = useState<string[] | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<{ id: string; text: string } | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  const signIn = useMemo(() => collapseSharedSignIn(spec), [spec]);
+  const visibleFlows = useMemo(
+    () => spec.flows.filter((f) => !signIn.hiddenFlowIds.has(f.id)),
+    [spec.flows, signIn]
+  );
+  const linkByFlowId = useMemo(() => {
+    const m = new Map<string, SystemDiagramFlowLink>();
+    for (const link of result.flowLinks ?? []) m.set(link.flowId, link);
+    return m;
+  }, [result.flowLinks]);
+  const relationshipsById = useMemo(() => new Map(relationships.map((r) => [r.id, r])), [relationships]);
 
   const canvasRef = useRef<HTMLDivElement>(null);
   const roleRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -81,6 +147,12 @@ export function SystemDiagramPreview({
   const layerBadgeRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
   const [measuredFlows, setMeasuredFlows] = useState<MeasuredFlow[]>([]);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
+  const fitRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<{ width: number | null; scale: number; height: number }>({
+    width: null,
+    scale: 1,
+    height: 0,
+  });
 
   const pillars = useMemo(
     () => spec.layers.filter((l) => l.kind === "pillar"),
@@ -111,9 +183,25 @@ export function SystemDiagramPreview({
     const container = canvasRef.current;
     if (!container) return;
     const cRect = container.getBoundingClientRect();
-    setCanvasSize({ w: cRect.width, h: cRect.height });
+    // getBoundingClientRect includes CSS transforms; routing uses the unscaled layout coordinates.
+    const cs = getComputedStyle(container);
+    const layoutW = parseFloat(cs.width);
+    const layoutH = parseFloat(cs.height);
+    const transformed = cs.transform !== "none" && cs.transform !== "";
+    const sx = transformed && layoutW > 0 && cRect.width > 0 ? cRect.width / layoutW : 1;
+    const sy = transformed && layoutH > 0 && cRect.height > 0 ? cRect.height / layoutH : 1;
+    const box = (r: DOMRect) => ({
+      x: (r.left - cRect.left) / sx,
+      y: (r.top - cRect.top) / sy,
+      w: r.width / sx,
+      h: r.height / sy,
+    });
+    setCanvasSize({
+      w: transformed && layoutW > 0 ? layoutW : cRect.width,
+      h: transformed && layoutH > 0 ? layoutH : cRect.height,
+    });
 
-    if (spec.flows.length === 0) {
+    if (visibleFlows.length === 0) {
       setMeasuredFlows([]);
       return;
     }
@@ -122,40 +210,24 @@ export function SystemDiagramPreview({
     for (const [roleId, el] of roleRefs.current.entries()) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
-      rectMap.set(roleId, {
-        x: r.left - cRect.left,
-        y: r.top - cRect.top,
-        w: r.width,
-        h: r.height,
-        isPillar: pillarRoleIds.has(roleId),
-      });
+      rectMap.set(roleId, { ...box(r), isPillar: pillarRoleIds.has(roleId) });
     }
 
     const avoidZones: Array<{ x: number; y: number; w: number; h: number }> = [];
     for (const el of layerHeadingRefs.current.values()) {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
-        avoidZones.push({
-          x: r.left - cRect.left,
-          y: r.top - cRect.top,
-          w: r.width,
-          h: r.height,
-        });
+        avoidZones.push(box(r));
       }
     }
     for (const el of layerBadgeRefs.current.values()) {
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
-        avoidZones.push({
-          x: r.left - cRect.left,
-          y: r.top - cRect.top,
-          w: r.width,
-          h: r.height,
-        });
+        avoidZones.push(box(r));
       }
     }
 
-    const drawable = spec.flows.filter(
+    const drawable = visibleFlows.filter(
       (f) => rectMap.has(f.from_role_id) && rectMap.has(f.to_role_id)
     );
     const laidOut = layoutFlows(
@@ -185,7 +257,7 @@ export function SystemDiagramPreview({
       };
     });
     setMeasuredFlows(next);
-  }, [spec.flows, pillarRoleIds]);
+  }, [visibleFlows, pillarRoleIds]);
 
   useLayoutEffect(() => {
     recomputeFlows();
@@ -218,13 +290,203 @@ export function SystemDiagramPreview({
   };
 
   const linkingSourceObj = linkingGap ? objectsById.get(linkingGap.for_object_id) ?? null : null;
+  const linkingFromObj = linkingFromId ? objectsById.get(linkingFromId) ?? null : null;
+  const canChangeLinks = canEdit && Boolean(onRemoveRelationship);
+
+  const boxClickProps = (obj: MinEAObject) =>
+    canEdit
+      ? {
+          role: "button" as const,
+          tabIndex: 0,
+          title: "Add a relationship from " + obj.name,
+          onClick: () => setLinkingFromId(obj.id),
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setLinkingFromId(obj.id);
+            }
+          },
+        }
+      : {};
+
+  const edgeLinks = (edgeFlowIds ?? [])
+    .map((id) => linkByFlowId.get(id))
+    .filter((l): l is SystemDiagramFlowLink => Boolean(l));
+  const edgeRelationshipCount = edgeLinks.reduce((n, link) => n + link.relationshipIds.length, 0);
+
+  // One relationship on the edge: go straight to the standard "Remove relationship" confirmation.
+  // Several (merged parallel links, or one SSO badge): list them, each with the same Remove.
+  useEffect(() => {
+    if (!edgeFlowIds || edgeRelationshipCount !== 1 || confirmRemove) return;
+    const link = edgeLinks.find((l) => l.relationshipIds.length === 1);
+    if (!link) return;
+    const relId = link.relationshipIds[0]!;
+    setConfirmRemove({ id: relId, text: relationshipText(link, relId) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edgeFlowIds, edgeRelationshipCount]);
+
+  const relationshipText = (link: SystemDiagramFlowLink, relId: string) => {
+    const rel = relationshipsById.get(relId);
+    const from = objectsById.get(rel?.from_object_id ?? link.fromObjectId)?.name ?? "Unknown";
+    const to = objectsById.get(rel?.to_object_id ?? link.toObjectId)?.name ?? "Unknown";
+    return from + " → " + to + (link.label ? " · " + link.label : "");
+  };
+
+  const ssoBadge = (roleId: string) => {
+    const text = signIn.badges.get(roleId);
+    if (!text) return null;
+    const flowIds = signIn.badgeFlowIds.get(roleId) ?? [];
+    return (
+      <button
+        type="button"
+        data-diagram-chip
+        data-testid="sys-sso-badge"
+        title={canChangeLinks ? text + " (click to see or remove this sign-in)" : text}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (canChangeLinks) setEdgeFlowIds(flowIds);
+        }}
+        className="inline-flex shrink-0 whitespace-nowrap items-center rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10.5px] font-semibold text-violet-700"
+      >
+        {text}
+      </button>
+    );
+  };
 
   const pGap = pillarGap(spec.flows, pillarRoleIds, true);
   const colGap = roleColumnGap(spec.flows, layerOfRole, true);
 
+  // Lay out the diagram at a comfortable width first, then scale the whole canvas to fit.
+  useLayoutEffect(() => {
+    const outer = fitRef.current;
+    const inner = canvasRef.current;
+    if (!outer || !inner) return;
+    const update = () => {
+      const available = outer.clientWidth;
+      if (available <= 0) return;
+      const innerCs = getComputedStyle(inner);
+      const innerW = parseFloat(innerCs.width) || inner.offsetWidth;
+      const rectW = inner.getBoundingClientRect().width;
+      const currentScale = innerW > 0 && rectW > 0 ? rectW / innerW : 1;
+
+      let required = compact ? 1000 : 880;
+      for (const grid of Array.from(inner.querySelectorAll<HTMLElement>("[data-diagram-grid]"))) {
+        const cards = Array.from(grid.children) as HTMLElement[];
+        if (cards.length === 0) continue;
+        const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+        let cardMin = compact ? 125 : 140;
+        for (const card of cards) cardMin = Math.max(cardMin, minimumCardWidth(card, currentScale));
+        const gridW = parseFloat(getComputedStyle(grid).width) || grid.offsetWidth;
+        const needed = innerW - gridW + cards.length * cardMin + (cards.length - 1) * gap;
+        required = Math.max(required, needed);
+      }
+      required = Math.ceil(required);
+      const scaled = compact || available < required;
+      const width = compact ? required : scaled ? required : null;
+      const scale = scaled ? Math.min(1, available / required) : 1;
+      const innerH = parseFloat(innerCs.height) || inner.offsetHeight;
+      const next = {
+        width,
+        scale,
+        height: scaled ? innerH * scale : 0,
+      };
+      setFit((prev) =>
+        prev.width === next.width &&
+        Math.abs(prev.scale - next.scale) < 0.0001 &&
+        Math.abs(prev.height - next.height) < 0.5
+          ? prev
+          : next
+      );
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(outer);
+    ro.observe(inner);
+    let active = true;
+    void document.fonts?.ready.then(() => {
+      if (active) update();
+    });
+    return () => {
+      active = false;
+      ro.disconnect();
+    };
+  }, [compact, spec, objectsById, pGap, colGap, canEdit]);
+
+  useLayoutEffect(() => {
+    recomputeFlows();
+  }, [fit.width, fit.scale, recomputeFlows]);
+
+  const fitted = fit.width !== null;
+  const depthToggle = (
+          <div
+            role="radiogroup"
+            aria-label="How much to show"
+            className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100/80 p-0.5"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={depth === 1}
+              data-testid="system-depth-1"
+              onClick={() => onChangeDepth(1)}
+              className={cn(
+                "px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap",
+                depth === 1
+                  ? "bg-white text-[#5b4ce6] font-semibold shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              Direct connections
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={depth === 2}
+              data-testid="system-depth-2"
+              onClick={() => onChangeDepth(2)}
+              className={cn(
+                "px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap",
+                depth === 2
+                  ? "bg-white text-[#5b4ce6] font-semibold shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              )}
+            >
+              Two steps out
+            </button>
+          </div>
+  );
+
   return (
-    <div className="w-full space-y-3" data-testid="system-diagram-preview">
+    <div className="w-full min-w-0 space-y-3" data-testid="system-diagram-preview">
+      {compact && (
+        <div className="flex flex-wrap items-center justify-between gap-2" data-testid="system-compact-toolbar">
+          {depthToggle}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              data-testid="system-export-png-btn"
+              onClick={handleExportPng}
+              disabled={exporting}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap"
+            >
+              {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              Export PNG
+            </button>
+            {fullViewHref && (
+              <Link
+                href={fullViewHref}
+                data-testid="open-full-view-link"
+                className="text-xs font-semibold text-[#5b4ce6] hover:underline whitespace-nowrap"
+              >
+                Open full view
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Header row */}
+      {!compact && (
       <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -266,7 +528,7 @@ export function SystemDiagramPreview({
               data-testid="system-save-blueprint-btn"
               onClick={onSaveSnapshot}
               disabled={saving || freeCapReached}
-              title={freeCapReached ? "Free plan includes 1 blueprint" : "Save a snapshot under Blueprints"}
+              title={freeCapReached ? "Free plan includes 1 reference architecture" : "Save a read-only copy under Reference architectures"}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#5b4ce6] hover:bg-[#4c3ed4] text-white text-xs font-semibold shadow-xs disabled:opacity-60 transition-colors"
             >
               {saving ? (
@@ -274,13 +536,16 @@ export function SystemDiagramPreview({
               ) : (
                 <Save className="w-3.5 h-3.5" />
               )}
-              {saving ? "Saving…" : "Save as blueprint"}
+              {saving ? "Saving…" : "Save a copy"}
             </button>
           )}
         </div>
       </div>
 
+      )}
+
       {/* Scope & legend toolbar */}
+      {!compact && (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -293,42 +558,7 @@ export function SystemDiagramPreview({
             Change system
           </button>
 
-          <div
-            role="radiogroup"
-            aria-label="How much to show"
-            className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100/80 p-0.5"
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={depth === 1}
-              data-testid="system-depth-1"
-              onClick={() => onChangeDepth(1)}
-              className={cn(
-                "px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap",
-                depth === 1
-                  ? "bg-white text-[#5b4ce6] font-semibold shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              )}
-            >
-              Direct connections
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={depth === 2}
-              data-testid="system-depth-2"
-              onClick={() => onChangeDepth(2)}
-              className={cn(
-                "px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap",
-                depth === 2
-                  ? "bg-white text-[#5b4ce6] font-semibold shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              )}
-            >
-              Two steps out
-            </button>
-          </div>
+          {depthToggle}
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
@@ -351,24 +581,48 @@ export function SystemDiagramPreview({
         </div>
       </div>
 
+      )}
+
       {/* Layered diagram card */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+        {!compact && (
         <div className="px-5 pt-4 pb-2 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
               {selectedObject.name} architecture
             </h2>
             <p className="text-[11px] text-slate-500">
-              Preview · Not saved yet
+              Live · redrawn from your map
             </p>
           </div>
         </div>
+        )}
 
-        <div className="overflow-x-auto px-5 pb-5 pt-2">
+        <div className={compact ? "p-3" : "px-5 pb-5 pt-2"}>
+          <div
+            ref={fitRef}
+            data-testid="system-diagram-fit"
+            data-scale={fit.scale}
+            className={fitted ? "relative w-full overflow-hidden" : "w-full overflow-x-auto"}
+            style={fitted ? { height: fit.height } : undefined}
+          >
           <div
             ref={canvasRef}
-            className="relative flex items-stretch min-w-[880px]"
-            style={{ gap: pGap + "px" }}
+            data-testid="system-diagram-canvas"
+            className={fitted ? "absolute left-0 top-0 flex items-stretch" : "relative flex items-stretch min-w-[880px]"}
+            style={{
+              gap: pGap + "px",
+              wordBreak: "normal",
+              overflowWrap: "normal",
+              hyphens: "none",
+              ...(fitted
+                ? {
+                    width: fit.width!,
+                    transform: "scale(" + fit.scale + ")",
+                    transformOrigin: "top left",
+                  }
+                : {}),
+            }}
           >
             {/* Cross-cutting left pillar (Identity & security) */}
             {pillars.map((pillar) => {
@@ -378,7 +632,7 @@ export function SystemDiagramPreview({
                 <div
                   key={pillar.id}
                   data-testid={"sys-layer-" + pillar.id}
-                  className="relative shrink-0 w-[205px] rounded-xl border p-3 flex flex-col gap-2.5"
+                  className={cn("relative shrink-0 rounded-xl border p-3 flex flex-col gap-2.5", compact ? "w-[180px]" : "w-[205px]")}
                   style={{
                     backgroundColor: PILLAR_SURFACE.fill,
                     borderColor: PILLAR_SURFACE.border,
@@ -447,7 +701,11 @@ export function SystemDiagramPreview({
                           data-testid={"sys-node-" + obj.id}
                           onMouseEnter={() => setHoveredRoleId(role.id)}
                           onMouseLeave={() => setHoveredRoleId(null)}
-                          className="relative z-10 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-xs"
+                          {...boxClickProps(obj)}
+                          className={cn(
+                            "relative z-10 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-xs",
+                            canEdit && "cursor-pointer hover:border-indigo-300"
+                          )}
                           style={{
                             borderTopWidth: LAYER_SURFACE.roleTopBar,
                             borderTopColor: PILLAR_ACCENT.accent,
@@ -458,7 +716,8 @@ export function SystemDiagramPreview({
                           </div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             <span
-                              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
+                              data-diagram-chip
+                              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
                               style={{
                                 backgroundColor: PILLAR_ACCENT.chipBg,
                                 borderColor: PILLAR_ACCENT.chipBorder,
@@ -468,6 +727,7 @@ export function SystemDiagramPreview({
                               {uiTypeLabel(obj.type, true)}
                               {lifecycle ? " · " + lifecycle : ""}
                             </span>
+                            {ssoBadge(role.id)}
                           </div>
                         </div>
                       );
@@ -526,7 +786,7 @@ export function SystemDiagramPreview({
                     </div>
 
                     <div
-                      className="grid"
+                      data-diagram-grid className="grid"
                       style={{
                         gridTemplateColumns: "repeat(" + Math.max(1, layer.roles.length) + ", minmax(0, 1fr))",
                         gap: (layer.roles.length >= 4 ? Math.min(colGap, 68) : colGap) + "px",
@@ -585,8 +845,10 @@ export function SystemDiagramPreview({
                             data-selected={isSelected ? "true" : undefined}
                             onMouseEnter={() => setHoveredRoleId(role.id)}
                             onMouseLeave={() => setHoveredRoleId(null)}
+                            {...boxClickProps(obj)}
                             className={cn(
                               "relative z-10 rounded-xl border bg-white px-3 py-2.5 shadow-xs transition-shadow",
+                              canEdit && "cursor-pointer hover:border-indigo-300",
                               isSelected
                                 ? "border-[#5b4ce6] ring-2 ring-[#5b4ce6]/25"
                                 : "border-slate-200"
@@ -596,12 +858,13 @@ export function SystemDiagramPreview({
                               borderTopColor: isSelected ? "#5b4ce6" : acc.accent,
                             }}
                           >
-                            <div className="text-[13px] font-semibold text-slate-900 leading-snug break-words">
+                            <div className="text-[13px] font-semibold text-slate-900 leading-snug break-normal">
                               {obj.name}
                             </div>
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                               <span
-                                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
+                                data-diagram-chip
+                                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
                                 style={
                                   isRetiring
                                     ? {
@@ -620,10 +883,11 @@ export function SystemDiagramPreview({
                                 {lifecycle ? " · " + lifecycle : ""}
                               </span>
                               {isSelected && (
-                                <span className="text-[10.5px] font-semibold text-[#5b4ce6]">
+                                <span data-diagram-chip className="whitespace-nowrap text-[10.5px] font-semibold text-[#5b4ce6]">
                                   Selected
                                 </span>
                               )}
+                              {ssoBadge(role.id)}
                             </div>
                           </div>
                         );
@@ -677,6 +941,7 @@ export function SystemDiagramPreview({
                   return (
                     <g
                       key={flow.id}
+                      data-testid={"sys-edge-" + flow.id}
                       style={{ opacity: isDimmed ? 0.22 : 1, transition: "opacity 150ms" }}
                     >
                       <path
@@ -687,6 +952,19 @@ export function SystemDiagramPreview({
                         strokeDasharray={dashed ? "5 3" : undefined}
                         markerEnd={markerEnd}
                       />
+                      {canChangeLinks && linkByFlowId.has(flow.id) && (
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke="transparent"
+                          strokeWidth={14}
+                          style={{ pointerEvents: "stroke", cursor: "pointer" }}
+                          data-testid={"sys-edge-hit-" + flow.id}
+                          onClick={() => setEdgeFlowIds([flow.id])}
+                        >
+                          <title>{(flow.label ?? "Connection") + " (click to remove this relationship)"}</title>
+                        </path>
+                      )}
                       {flow.label && (
                         <g>
                           <rect
@@ -717,7 +995,29 @@ export function SystemDiagramPreview({
               </svg>
             )}
           </div>
+          </div>
         </div>
+
+        {compact && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-3 text-[11px] text-slate-500">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-[3px] border-2 border-[#5b4ce6] bg-white" />
+              Selected system
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-4 border-t-[1.5px] border-slate-600" />
+              Connection
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-4 border-t-[1.5px] border-dashed border-violet-600" />
+              Sign-in
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-[3px] border border-dashed border-amber-500 bg-amber-50" />
+              Not mapped yet
+            </span>
+          </div>
+        )}
 
         {/* Branded footer */}
         <div
@@ -725,9 +1025,99 @@ export function SystemDiagramPreview({
           className="flex items-center justify-between px-5 py-2.5 border-t border-slate-100 text-[11px] text-slate-400"
         >
           <span>{orgName ? orgName + " · Current state" : "Current state"}</span>
-          <span className="font-semibold text-slate-500">BuboMap · Blueprints</span>
+          <span className="font-semibold text-slate-500">BuboMap · Architecture</span>
         </div>
       </div>
+
+      {edgeFlowIds && edgeLinks.length > 0 && edgeRelationshipCount !== 1 && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20 px-4"
+          onClick={() => setEdgeFlowIds(null)}
+        >
+          <div
+            role="dialog"
+            aria-label="Relationship"
+            data-testid="sys-edge-panel"
+            className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-4 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">Relationship</h3>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setEdgeFlowIds(null)}
+                className="text-xs text-slate-500 hover:text-slate-800"
+              >
+                Close
+              </button>
+            </div>
+            <ul className="mt-3 space-y-2">
+              {edgeLinks.flatMap((link) =>
+                link.relationshipIds.map((relId) => {
+                  const text = relationshipText(link, relId);
+                  return (
+                    <li key={relId} className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 px-3 py-2">
+                      <span className="text-xs text-slate-700">{text}</span>
+                      {canChangeLinks && (
+                        <button
+                          type="button"
+                          data-testid={"sys-edge-remove-" + relId}
+                          aria-label="Remove relationship"
+                          onClick={() => setConfirmRemove({ id: relId, text })}
+                          className="text-xs font-semibold text-red-600 hover:text-red-700"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+            {removeError && <p className="mt-2 text-xs text-red-600">{removeError}</p>}
+          </div>
+        </div>
+      )}
+
+      {confirmRemove && onRemoveRelationship && (
+        <ConfirmDeleteDialog
+          title="Remove relationship"
+          message={"Remove this relationship? " + confirmRemove.text}
+          confirmLabel="Remove"
+          isPending={removing}
+          onCancel={() => {
+            setConfirmRemove(null);
+            setEdgeFlowIds(null);
+          }}
+          onConfirm={async () => {
+            setRemoving(true);
+            setRemoveError(null);
+            try {
+              await onRemoveRelationship(confirmRemove.id);
+              setConfirmRemove(null);
+              setEdgeFlowIds(null);
+            } catch (err) {
+              setRemoveError(err instanceof Error ? err.message : "Could not remove");
+              setConfirmRemove(null);
+            } finally {
+              setRemoving(false);
+            }
+          }}
+        />
+      )}
+
+      {/* Clicking any system box opens the standard Add Relationship form with that system as the source. */}
+      {linkingFromObj && (
+        <RelationshipForm
+          fromObject={linkingFromObj}
+          onClose={() => setLinkingFromId(null)}
+          onSuccess={() => {
+            setLinkingFromId(null);
+            onRelationshipCreated();
+          }}
+        />
+      )}
 
       {/* Standard Add Relationship modal triggered by + Link on a gap card */}
       {linkingGap && linkingSourceObj && (

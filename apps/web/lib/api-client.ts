@@ -357,6 +357,8 @@ export type SetupProgress = {
   setupDismissedAt: string | null;
   setupStep: number | null;
   mapReadyShownAt: string | null;
+  /** Live system diagrams this member drew (Blueprints > System diagrams). */
+  systemDiagrams?: { systemId: string; depth: number; drawnAt: string | null }[];
 };
 
 export const setupApi = {
@@ -365,7 +367,13 @@ export const setupApi = {
   save: (
     orgSlug: string,
     workspaceSlug: string,
-    body: { setupDismissedAt?: string | null; setupStep?: number | null; clearDismissed?: boolean; mapReadyShownAt?: string | null },
+    body: {
+      setupDismissedAt?: string | null;
+      setupStep?: number | null;
+      clearDismissed?: boolean;
+      mapReadyShownAt?: string | null;
+      systemDiagrams?: { systemId: string; depth: number; drawnAt: string | null }[];
+    },
     token: string,
   ) =>
     apiFetch<SetupProgress>(`${wsBase(orgSlug, workspaceSlug)}/setup`, {
