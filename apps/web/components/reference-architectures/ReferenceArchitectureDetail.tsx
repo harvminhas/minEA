@@ -10,7 +10,9 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Download,
   GitBranch,
   GripVertical,
@@ -192,7 +194,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   // Interactive pickers / dialogs
   const [slottingRoleKey, setSlottingRoleKey] = useState<{ layerId: string; roleId: string } | null>(null);
   const [slotSearch, setSlotSearch] = useState("");
-  // Inline "+ Add as Planned" inside the Slot system picker. A manual type pick
+  // Inline "+ Add as Planned" inside the Set standard picker. A manual type pick
   // sticks while the picker stays open; otherwise the type is inferred.
   const [slotCreateTypeOverride, setSlotCreateTypeOverride] = useState<QuickCreateSlotType | null>(null);
   const [slotCreating, setSlotCreating] = useState(false);
@@ -446,7 +448,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     [roadmaps, alignedRoadmapIdSet]
   );
 
-  // Place the Slot system picker with fixed positioning so narrow role cards
+  // Place the Set standard picker with fixed positioning so narrow role cards
   // still get a readable picker and the canvas card (overflow-hidden) never
   // clips it; it opens upward when there is more room above the role card.
   useLayoutEffect(() => {
@@ -748,9 +750,35 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       });
     }
 
+    // Collapse opposite-direction flows between the same pair into one double-headed arrow
+    const collapsedFlows: typeof spec.flows = [];
+    const consumedFlowIds = new Set<string>();
+    for (const f of spec.flows) {
+      if (consumedFlowIds.has(f.id)) continue;
+      const rev = spec.flows.find(
+        (o) =>
+          !consumedFlowIds.has(o.id) &&
+          o.id !== f.id &&
+          o.from_role_id === f.to_role_id &&
+          o.to_role_id === f.from_role_id
+      );
+      if (rev) {
+        consumedFlowIds.add(f.id);
+        consumedFlowIds.add(rev.id);
+        const l1 = f.label?.trim() || "";
+        const l2 = rev.label?.trim() || "";
+        const combined =
+          l1 && l2 ? (l1 === l2 ? l1 : `${l1} / ${l2}`) : l1 || l2 || undefined;
+        collapsedFlows.push({ ...f, label: combined, bidirectional: true });
+      } else {
+        consumedFlowIds.add(f.id);
+        collapsedFlows.push(f);
+      }
+    }
+
     const out: MeasuredFlow[] = [];
     const drawable: { flow: (typeof spec.flows)[number]; a: FlowRect; b: FlowRect; isPillar: boolean }[] = [];
-    for (const flow of spec.flows) {
+    for (const flow of collapsedFlows) {
       const fromEl = roleRefs.current.get(flow.from_role_id);
       const toEl = roleRefs.current.get(flow.to_role_id);
       if (!fromEl || !toEl) continue;
@@ -1047,6 +1075,36 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     });
   };
 
+  const handleInsertLayerAt = (horizontalIndex: number) => {
+    const pillarsList = spec.layers.filter((l) => l.kind === "pillar");
+    const horizontals = spec.layers.filter((l) => l.kind !== "pillar");
+    const clamped = Math.max(0, Math.min(horizontals.length, horizontalIndex));
+    const newId = makeId("layer");
+    const nextH = [...horizontals];
+    nextH.splice(clamped, 0, {
+      id: newId,
+      name: "New layer",
+      kind: "layer",
+      roles: [],
+    });
+    saveSpec({ ...spec, layers: [...pillarsList, ...nextH] });
+    setEditingLayerId(newId);
+    setLayerNameDraft("New layer");
+  };
+
+  const handleMoveLayerStep = (layerId: string, direction: "up" | "down") => {
+    const pillarsList = spec.layers.filter((l) => l.kind === "pillar");
+    const horizontals = spec.layers.filter((l) => l.kind !== "pillar");
+    const idx = horizontals.findIndex((l) => l.id === layerId);
+    if (idx < 0) return;
+    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= horizontals.length) return;
+    const nextH = [...horizontals];
+    const [moved] = nextH.splice(idx, 1);
+    nextH.splice(targetIdx, 0, moved!);
+    saveSpec({ ...spec, layers: [...pillarsList, ...nextH] });
+  };
+
   const handleAddRole = (layerId: string) => {
     const name = newRoleName.trim();
     if (!name) return;
@@ -1241,6 +1299,9 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     if (!canEdit || e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest("button, a, input, select, textarea, [data-connect-port], [data-resize-handle]")) return;
+    e.preventDefault();
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
     const startX = e.clientX;
     const startY = e.clientY;
     let active = false;
@@ -1268,7 +1329,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
-      document.body.style.userSelect = "";
+      document.body.style.userSelect = prevUserSelect;
       roleDragRef.current = null;
       setRoleDrag(null);
     };
@@ -1307,6 +1368,8 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     if (!canEdit || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
     const startY = e.clientY;
     let active = false;
     const onMove = (ev: PointerEvent) => {
@@ -1325,7 +1388,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
-      document.body.style.userSelect = "";
+      document.body.style.userSelect = prevUserSelect;
       layerDragRef.current = null;
       setLayerDrag(null);
     };
@@ -1914,7 +1977,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 type="text"
                 autoFocus
                 data-testid={"role-name-input-" + role.id}
-                aria-label="Role name"
+                aria-label="Component name"
                 value={roleNameDraft}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setRoleNameDraft(e.target.value)}
@@ -1962,7 +2025,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             {canEdit && (
               <button
                 type="button"
-                title="Delete role"
+                title="Delete component"
                 onClick={() => handleDeleteRole(layer.id, role.id)}
                 className="p-0.5 rounded text-slate-300 hover:text-red-500 hover:bg-red-50 transition-colors"
               >
@@ -1974,7 +2037,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
 
         {isEmpty ? (
           <div className="mt-2 space-y-2">
-            <div className="text-[11px] text-slate-400">No system slotted</div>
+            <div className="text-[11px] text-slate-400">No standard set</div>
             <div className="flex flex-wrap items-center gap-1.5">
               {canEdit && (
                 <button
@@ -1987,7 +2050,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
                 >
                   <Plus className="w-3 h-3" />
-                  Slot system
+                  Set standard
                 </button>
               )}
             </div>
@@ -2339,7 +2402,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
             {/* Live pulse line */}
             <div data-testid="pattern-pulse-line" className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
               <span className="font-semibold text-slate-900">
-                {stats.filledRoles} of {stats.totalRoles} roles filled
+                {stats.filledRoles} of {stats.totalRoles} components filled
               </span>
               <span>·</span>
               <span>
@@ -2479,7 +2542,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 {spec.status === "current" ? "Current state" : "Target reference architecture"} · {stats.layerCount} {stats.layerCount === 1 ? "layer" : "layers"}
                 {stats.pillarCount > 0 &&
                   ` + ${stats.pillarCount} ${stats.pillarCount === 1 ? "pillar" : "pillars"}`}{" "}
-                · {stats.totalRoles} {stats.totalRoles === 1 ? "role" : "roles"}
+                · {stats.totalRoles} {stats.totalRoles === 1 ? "component" : "components"}
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <button
@@ -2525,7 +2588,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 <div className="hidden sm:flex items-center gap-3 text-[11px] text-slate-500">
                   <span className="inline-flex items-center gap-1">
                     <span className="w-2.5 h-2.5 rounded-xs border border-indigo-300 bg-indigo-50" />
-                    Slotted system
+                    Standard set
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="w-3.5 h-0.5 bg-slate-400" />
@@ -2652,6 +2715,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           stroke={stroke}
                           strokeWidth={isHighlighted ? 2.4 : 1.5}
                           strokeDasharray={dashed ? "5 3" : undefined}
+                          markerStart={flow.bidirectional ? markerEnd : undefined}
                           markerEnd={markerEnd}
                         />
                         {!flow.label && canEdit && (
@@ -2929,7 +2993,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                                   value={newRoleName}
                                   onChange={(e) => setNewRoleName(e.target.value)}
                                   onKeyDown={(e) => e.key === "Enter" && handleAddRole(pillar.id)}
-                                  placeholder="Role name…"
+                                  placeholder="Component name…"
                                   className="flex-1 min-w-0 px-2 py-1 rounded-md border border-indigo-300 bg-white text-xs"
                                 />
                                 <button
@@ -2950,7 +3014,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                                 className="w-full py-2 rounded-xl border border-dashed border-indigo-200 text-xs font-medium text-indigo-600 hover:bg-indigo-50/70 transition-colors inline-flex items-center justify-center gap-1"
                               >
                                 <Plus className="w-3.5 h-3.5" />
-                                Add role
+                                Add component
                               </button>
                             )
                           )}
@@ -2962,7 +3026,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                 })()}
 
                 {/* Right horizontal layers stack */}
-                <div className="flex-1 min-w-0 space-y-7">
+                <div className="flex-1 min-w-0 space-y-8">
                   {hLayers.map((layer, idx) => {
                     const filledCount = layer.roles.filter((r) =>
                       r.object_ids.some((id) => objectById.has(id))
@@ -3033,10 +3097,23 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           className="pointer-events-none absolute left-0 top-0 bottom-0 rounded-l-2xl"
                           style={{ width: LAYER_SURFACE.stripe, backgroundColor: layerAccent(idx).accent }}
                         />
-                        {/* Layer header: coloured LAYER N pill (+ drag grip) left, name & filled count right
-                            so vertical arrows never cross titles */}
+                        {canEdit && idx > 0 && (
+                          <div className="group/ins absolute -top-6 left-0 right-0 h-5 flex items-center justify-center z-30">
+                            <div className="w-full border-t border-dashed border-transparent group-hover/ins:border-indigo-300 transition-colors" />
+                            <button
+                              type="button"
+                              data-testid={`ref-insert-layer-${idx}`}
+                              onClick={() => handleInsertLayerAt(idx)}
+                              className="absolute inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-[#5b4ce6] shadow-xs opacity-0 group-hover/ins:opacity-100 focus:opacity-100 hover:bg-indigo-50 transition-opacity"
+                            >
+                              <Plus className="w-3 h-3" />
+                              Add layer here
+                            </button>
+                          </div>
+                        )}
+                        {/* Layer header: bold coloured layer name left, filled count & controls right */}
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1.5 flex-1 min-w-0">
                           {canEdit && (
                             <span
                               data-testid={`layer-grip-${layer.id}`}
@@ -3045,50 +3122,68 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                               title="Drag to reorder layer"
                               onPointerDown={(e) => startLayerDrag(e, layer.id)}
                               style={{ touchAction: "none" }}
-                              className="-ml-1 p-0.5 rounded text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 cursor-grab active:cursor-grabbing"
+                              className="-ml-1 p-0.5 rounded text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 cursor-grab active:cursor-grabbing select-none"
                             >
                               <GripVertical className="w-3.5 h-3.5" />
                             </span>
                           )}
                           <span
                             data-testid={`layer-badge-${layer.id}`}
-                            className="inline-flex items-center h-[17px] px-2 rounded-full text-[9px] font-bold tracking-wider uppercase"
-                            style={{
-                              backgroundColor: layerAccent(idx).badgeBg,
-                              color: layerAccent(idx).badgeText,
-                            }}
+                            className="inline-flex items-center min-w-0"
                           >
-                            Layer {idx + 1}
+                            {renderLayerName(layer, "text-[13px] font-bold tracking-tight whitespace-nowrap", {
+                              color: layerAccent(idx).badgeText,
+                            })}
                           </span>
                           </div>
-                          <div data-layer-heading="" className="flex items-center justify-end gap-2 min-w-0">
-                          {renderLayerName(layer, "font-semibold text-slate-700")}
-                          <span className="text-slate-400">·</span>
-                          <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                          <div data-layer-heading="" className="flex items-center justify-end gap-1.5 shrink-0">
+                          <span className="text-[11px] text-slate-500 whitespace-nowrap mr-0.5">
                             {filledCount} of {layer.roles.length} filled
                           </span>
                           {canEdit && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAddingRoleLayerId(addingRoleLayerId === layer.id ? null : layer.id);
-                                setNewRoleName("");
-                              }}
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-700"
-                            >
-                              <Plus className="w-3 h-3" />
-                              Role
-                            </button>
-                          )}
-                          {canEdit && (
-                            <button
-                              type="button"
-                              title="Delete layer"
-                              onClick={() => handleDeleteLayer(layer.id)}
-                              className="p-0.5 rounded text-slate-300 hover:text-red-500 hover:bg-red-50"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                data-testid={`ref-layer-move-up-${layer.id}`}
+                                title="Move layer up"
+                                aria-label={`Move ${layer.name} up`}
+                                disabled={idx === 0}
+                                onClick={() => handleMoveLayerStep(layer.id, "up")}
+                                className="p-0.5 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-30 disabled:pointer-events-none"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`ref-layer-move-down-${layer.id}`}
+                                title="Move layer down"
+                                aria-label={`Move ${layer.name} down`}
+                                disabled={idx === hLayers.length - 1}
+                                onClick={() => handleMoveLayerStep(layer.id, "down")}
+                                className="p-0.5 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-30 disabled:pointer-events-none"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAddingRoleLayerId(addingRoleLayerId === layer.id ? null : layer.id);
+                                  setNewRoleName("");
+                                }}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-700"
+                              >
+                                <Plus className="w-3 h-3" />
+                                Component
+                              </button>
+                              <button
+                                type="button"
+                                title="Delete layer"
+                                onClick={() => handleDeleteLayer(layer.id)}
+                                className="p-0.5 rounded text-slate-300 hover:text-red-500 hover:bg-red-50"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </>
                           )}
                           </div>
                         </div>
@@ -3119,7 +3214,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                                 value={newRoleName}
                                 onChange={(e) => setNewRoleName(e.target.value)}
                                 onKeyDown={(e) => e.key === "Enter" && handleAddRole(layer.id)}
-                                placeholder="Role name…"
+                                placeholder="Component name…"
                                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
                               />
                               <div className="flex items-center gap-1.5">
@@ -3128,7 +3223,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                                   onClick={() => handleAddRole(layer.id)}
                                   className="px-2.5 py-1 rounded-md bg-indigo-600 text-white text-xs font-medium"
                                 >
-                                  Add role
+                                  Add component
                                 </button>
                                 <button
                                   type="button"
@@ -3217,7 +3312,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                       type="text"
                       value={aiPrompt}
                       onChange={(e) => setAiPrompt(e.target.value)}
-                      placeholder="Edit with AI… e.g. 'add an Observability layer with logging and tracing roles'"
+                      placeholder="Edit with AI… e.g. 'add an Observability layer with logging and tracing components'"
                       className="w-full text-xs text-slate-800 placeholder:text-slate-400 bg-transparent focus:outline-none"
                     />
                   </div>

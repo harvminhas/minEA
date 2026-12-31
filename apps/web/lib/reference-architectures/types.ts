@@ -61,6 +61,7 @@ export interface RefArchFlow {
   to_role_id: string;
   label?: string;
   dashed?: boolean;
+  bidirectional?: boolean;
 }
 
 export interface ReferenceArchitectureSpec {

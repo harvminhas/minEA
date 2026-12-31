@@ -2,20 +2,18 @@
 
 import { modelPath } from "@/lib/mvp-paths";
 
-export type ConnectionsType = "flows" | "apis" | "events" | "tools";
+export type ConnectionsType = "flows" | "apis" | "events";
 
 export const CONNECTIONS_TYPE_LABEL: Record<ConnectionsType, string> = {
   flows: "Flows",
   apis: "APIs",
   events: "Events",
-  tools: "Integration infra",
 };
 
 export const INTEGRATION_PATH_TO_TYPE: Record<string, ConnectionsType> = {
   flows: "flows",
   apis: "apis",
   events: "events",
-  tools: "tools",
 };
 
 export function connectionsPath(basePath: string, type?: ConnectionsType | "all" | null, open?: string | null): string {
@@ -56,7 +54,10 @@ export function legacyListRedirect(basePath: string, pathname: string, search = 
     return platformsPath(basePath, "locations");
   }
 
-  const integration = pathname.match(/\/integration\/(flows|apis|events|tools)\/?$/);
+  if (/\/integration\/tools\/?$/.test(pathname)) {
+    return open ? null : platformsPath(basePath);
+  }
+  const integration = pathname.match(/\/integration\/(flows|apis|events)\/?$/);
   if (integration) {
     const type = INTEGRATION_PATH_TO_TYPE[integration[1]!];
     return connectionsPath(basePath, type, open);

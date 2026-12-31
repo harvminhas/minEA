@@ -142,6 +142,8 @@ ALLOWED_TRIPLES: set[tuple[str, str, str]] = {
     ("escalates_to", "agent", "application"),
     ("accesses", "tool", "data_object"),
     ("connects_to", "tool", "application"),
+    ("sends_data_to", "application", "tool"),
+    ("sends_data_to", "tool", "application"),
     ("runs_on", "model", "model"),
     ("runs_on", "model", "cloud_service"),
     ("runs_on", "cloud_service", "model"),

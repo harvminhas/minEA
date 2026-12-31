@@ -9,23 +9,23 @@ const layout = readFileSync(
 );
 const chat = readFileSync(new URL("../ai/ChatPanel.tsx", import.meta.url), "utf8");
 
-test("Connections hub creates each type with the existing Create panels, not a new dialog", () => {
+test("Connections hub lists only connections (All/Flows/APIs/Events), supports Via + Both ways, and reuses Create panels", () => {
   assert.match(hub, /<CreateFlowPanel/);
   assert.match(hub, /<CreateApiPanel/);
   assert.match(hub, /<CreateEventPanel/);
-  assert.match(hub, /<CreateIntegrationInfraPanel/);
+  assert.doesNotMatch(hub, /<CreateIntegrationInfraPanel/);
+  assert.doesNotMatch(hub, /Integration infra/);
   assert.match(hub, /data-testid="connections-add"/);
-  assert.match(hub, /data-testid="connections-add-menu"/);
-  assert.match(hub, /onPick=\{startCreate\}/);
   assert.doesNotMatch(hub, /CreateConnectionDialog|NewConnectionModal|one-off/);
-  // "+ Add" opens the inline From → To panel on every tab except Integration infra, which keeps its form.
-  assert.match(hub, /type !== "tools"/);
   assert.match(hub, /<ConnectionAddPanel/);
   assert.match(hub, /initialKind=\{panelKind\}/);
   assert.match(hub, /creating === "flows"/);
   assert.match(hub, /creating === "apis"/);
   assert.match(hub, /creating === "events"/);
-  assert.match(hub, /creating === "tools"/);
+  assert.match(hub, /connection-via-badge/);
+  const panel = readFileSync(new URL("./ConnectionAddPanel.tsx", import.meta.url), "utf8");
+  assert.match(panel, /data-testid="connection-both-ways"/);
+  assert.match(panel, /data-testid="connection-via"/);
 });
 
 test("the floating AI button is hidden by a flag and the component is still there", () => {

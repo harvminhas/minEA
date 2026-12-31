@@ -78,7 +78,7 @@ export function shapeCatalog(body: CatalogBody): WorkspaceCatalog {
     relationships,
     rows,
     connections: objects.filter((object) =>
-      object.type === "integration_flow" || object.type === "api" || object.type === "event" || object.type === "tool"
+      object.type === "integration_flow" || object.type === "api" || object.type === "event"
     ),
     locations: objects.filter((object) => object.type === "location"),
     parties: objects.filter((object) => object.type === "external_party"),

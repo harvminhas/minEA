@@ -435,7 +435,7 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
           <p className="mt-1.5 text-[13.5px] leading-5 text-slate-500 text-center">
             {reviewingDraft
               ? "Check the AI draft below, then save it to open and map it to your real systems."
-              : "Describe your target architecture — BuboMap draws the layers, roles, and flows, ready to map to your real systems."}
+              : "Describe your target architecture — BuboMap draws the layers, components, and flows, ready to map to your real systems."}
           </p>
           </>
           )}
@@ -1167,7 +1167,7 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-3.5 mt-3 border-t border-slate-100 text-xs">
                         <div className="flex flex-wrap items-center gap-2.5 text-slate-600">
                           <span className="font-semibold text-slate-800">
-                            {stats.filledRoles} of {stats.totalRoles} roles filled
+                            {stats.filledRoles} of {stats.totalRoles} components filled
                           </span>
                           <span className="inline-flex items-center gap-1 text-slate-500">
                             <Calendar className="w-3.5 h-3.5 text-slate-400" />

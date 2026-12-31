@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ApiConsumerRef, ApiProviderRef, EventProducerRef, EventSubscriberRef, FlowEndpointRef } from "@minea/types";
+import type { ApiConsumerRef, ApiProviderRef, EventProducerRef, EventSubscriberRef, FlowEndpointRef, MinEAObject } from "@minea/types";
 import { objectsApi } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
 import { syncApiRelationships } from "@/lib/api-relationship-utils";
 import { syncEventRelationships } from "@/lib/event-relationship-utils";
-import { catalogQueryKey } from "@/lib/use-model-catalog";
+import { catalogQueryKey, useModelCatalog } from "@/lib/use-model-catalog";
 import { FlowEndpointSelect, useFlowEndpointOptions } from "@/components/integration/FlowEndpointSelect";
 
 export type ConnectionKind = "flow" | "api" | "event";
@@ -22,6 +22,33 @@ const KINDS: { key: ConnectionKind; label: string }[] = [
 export function connectionName(from: FlowEndpointRef | null, to: FlowEndpointRef | null): string {
   if (!from || !to) return "";
   return `${from.endpoint_name} → ${to.endpoint_name}`;
+}
+
+export function isIntegrationToolObject(obj: Pick<MinEAObject, "type" | "properties">): boolean {
+  if (obj.type === "tool") return true;
+  const props = (obj.properties ?? {}) as Record<string, unknown>;
+  return props.platform_kind === "integration";
+}
+
+export function readConnectionViaName(
+  obj: Pick<MinEAObject, "properties">,
+  objectsById?: ReadonlyMap<string, MinEAObject>
+): string | null {
+  const props = (obj.properties ?? {}) as Record<string, unknown>;
+  if (typeof props.via_name === "string" && props.via_name.trim()) return props.via_name.trim();
+  if (typeof props.via_id === "string" && props.via_id.trim()) {
+    const found = objectsById?.get(props.via_id.trim());
+    if (found?.name) return found.name;
+  }
+  const carrier = props.carrier as Record<string, unknown> | undefined;
+  if (carrier && typeof carrier === "object") {
+    if (typeof carrier.carrier_name === "string" && carrier.carrier_name.trim()) return carrier.carrier_name.trim();
+    if (typeof carrier.carrier_id === "string" && carrier.carrier_id.trim()) {
+      const found = objectsById?.get(carrier.carrier_id.trim());
+      if (found?.name) return found.name;
+    }
+  }
+  return null;
 }
 
 const FIELD =
@@ -43,14 +70,26 @@ export function ConnectionAddPanel({
   const { getToken } = useAuth();
   const { orgSlug, workspaceSlug } = useTenancy();
   const queryClient = useQueryClient();
+  const catalog = useModelCatalog();
   const { options, isLoading } = useFlowEndpointOptions();
   const [kind, setKind] = useState<ConnectionKind>(initialKind);
   const [from, setFrom] = useState<FlowEndpointRef | null>(null);
   const [to, setTo] = useState<FlowEndpointRef | null>(null);
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
+  const [bothWays, setBothWays] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const [viaId, setViaId] = useState("");
   const [error, setError] = useState("");
   const autoName = connectionName(from, to);
+
+  const integrationTools = useMemo(
+    () =>
+      (catalog.data?.objects ?? [])
+        .filter((o) => isIntegrationToolObject(o))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [catalog.data?.objects]
+  );
 
   useEffect(() => {
     if (!nameEdited) setName(autoName);
@@ -65,44 +104,76 @@ export function ConnectionAddPanel({
   })();
   const canSave = Boolean(from && to && name.trim() && !problem);
 
+  const createOne = async (
+    token: string,
+    src: FlowEndpointRef,
+    dst: FlowEndpointRef,
+    connName: string,
+    viaProps: Record<string, unknown>
+  ) => {
+    if (!orgSlug || !workspaceSlug) throw new Error("Workspace missing");
+    if (kind === "flow") {
+      return objectsApi.create(orgSlug, workspaceSlug, {
+        type: "integration_flow",
+        name: connName,
+        status: "planned",
+        properties: { from: src, to: dst, mechanism: "manual", manual_trigger: "per_transaction", ...viaProps },
+      }, token);
+    }
+    if (kind === "api") {
+      const provider: ApiProviderRef = {
+        provider_id: src.endpoint_id,
+        provider_name: src.endpoint_name,
+        provider_kind: src.endpoint_kind === "component" ? "component" : "application",
+        ...(src.context_label && src.endpoint_kind === "component" ? { system_name: src.context_label } : {}),
+      };
+      const consumers: ApiConsumerRef[] = [{ consumer_id: dst.endpoint_id, consumer_name: dst.endpoint_name, consumer_kind: "application" }];
+      const api = await objectsApi.create(orgSlug, workspaceSlug, {
+        type: "api",
+        name: connName,
+        properties: { provider, consumers, ...viaProps },
+      }, token);
+      await syncApiRelationships(orgSlug, workspaceSlug, api.id, provider, consumers, null, token);
+      return api;
+    }
+    const producer: EventProducerRef = {
+      producer_id: src.endpoint_id,
+      producer_name: src.endpoint_name,
+      producer_kind: src.endpoint_kind === "component" ? "component" : src.endpoint_kind === "data_object" ? "data_object" : "application",
+    };
+    const subscribers: EventSubscriberRef[] = [{
+      subscriber_id: dst.endpoint_id,
+      subscriber_name: dst.endpoint_name,
+      subscriber_kind: dst.endpoint_kind === "component" ? "component" : "application",
+    }];
+    const event = await objectsApi.create(orgSlug, workspaceSlug, {
+      type: "event",
+      name: connName,
+      properties: { topic: connName, producer, subscribers, ...viaProps },
+    }, token);
+    await syncEventRelationships(orgSlug, workspaceSlug, event.id, producer, subscribers, null, token);
+    return event;
+  };
+
   const save = useMutation({
     mutationFn: async () => {
       const token = await getToken();
       if (!token || !orgSlug || !workspaceSlug) throw new Error("Not signed in");
       if (!from || !to) throw new Error("Pick From and To");
-      if (kind === "flow") {
-        return objectsApi.create(orgSlug, workspaceSlug, {
-          type: "integration_flow",
-          name: name.trim(),
-          status: "planned",
-          properties: { from, to, mechanism: "manual", manual_trigger: "per_transaction" },
-        }, token);
+      const viaObj = viaId ? integrationTools.find((t) => t.id === viaId) ?? null : null;
+      const viaProps: Record<string, unknown> = viaObj
+        ? {
+            via_id: viaObj.id,
+            via_name: viaObj.name,
+            carrier: { carrier_id: viaObj.id, carrier_name: viaObj.name, carrier_kind: "tool" },
+          }
+        : {};
+      const first = await createOne(token, from, to, name.trim(), viaProps);
+      if (bothWays) {
+        const revName = connectionName(to, from);
+        await createOne(token, to, from, revName, viaProps);
       }
-      if (kind === "api") {
-        const provider: ApiProviderRef = {
-          provider_id: from.endpoint_id,
-          provider_name: from.endpoint_name,
-          provider_kind: from.endpoint_kind === "component" ? "component" : "application",
-          ...(from.context_label && from.endpoint_kind === "component" ? { system_name: from.context_label } : {}),
-        };
-        const consumers: ApiConsumerRef[] = [{ consumer_id: to.endpoint_id, consumer_name: to.endpoint_name, consumer_kind: "application" }];
-        const api = await objectsApi.create(orgSlug, workspaceSlug, { type: "api", name: name.trim(), properties: { provider, consumers } }, token);
-        await syncApiRelationships(orgSlug, workspaceSlug, api.id, provider, consumers, null, token);
-        return api;
-      }
-      const producer: EventProducerRef = {
-        producer_id: from.endpoint_id,
-        producer_name: from.endpoint_name,
-        producer_kind: from.endpoint_kind === "component" ? "component" : from.endpoint_kind === "data_object" ? "data_object" : "application",
-      };
-      const subscribers: EventSubscriberRef[] = [{
-        subscriber_id: to.endpoint_id,
-        subscriber_name: to.endpoint_name,
-        subscriber_kind: to.endpoint_kind === "component" ? "component" : "application",
-      }];
-      const event = await objectsApi.create(orgSlug, workspaceSlug, { type: "event", name: name.trim(), properties: { topic: name.trim(), producer, subscribers } }, token);
-      await syncEventRelationships(orgSlug, workspaceSlug, event.id, producer, subscribers, null, token);
-      return event;
+      return first;
     },
     onSuccess: () => {
       if (orgSlug && workspaceSlug) void queryClient.invalidateQueries({ queryKey: catalogQueryKey(orgSlug, workspaceSlug) });
@@ -130,7 +201,7 @@ export function ConnectionAddPanel({
             <FlowEndpointSelect value={from} onChange={setFrom} options={options} placeholder={isLoading ? "Loading…" : "Pick a system"} disabled={isLoading} />
           </div>
         </div>
-        <span aria-hidden className="pb-2.5 text-[18px] text-[#8b90a0]">→</span>
+        <span aria-hidden className="pb-2.5 text-[18px] text-[#8b90a0]">{bothWays ? "↔" : "→"}</span>
         <div className="min-w-[200px] flex-1">
           <label className="mb-1 block text-[12px] font-medium text-[#4b5163]">To</label>
           <div className="[&_select]:h-[42px] [&_select]:rounded-xl [&_select]:border-2 [&_select]:border-[#c9c3f7] [&_select]:text-[14px]" data-testid="connection-to">
@@ -147,30 +218,77 @@ export function ConnectionAddPanel({
           type="button"
           data-testid="connection-add-submit"
           disabled={!canSave || save.isPending}
-          onClick={() => save.mutate()}
-          className="h-[42px] shrink-0 rounded-xl bg-[#5b4ce6] px-4 text-[14px] font-semibold text-white disabled:cursor-not-allowed disabled:bg-[#c9c3f7]"
+          onClick={() => { setError(""); save.mutate(); }}
+          className="h-[42px] rounded-xl bg-[#5b4ce6] px-4 text-[13px] font-semibold text-white hover:bg-[#4c3ed4] disabled:opacity-40"
         >
-          Add connection
+          {save.isPending ? "Adding…" : "Add"}
         </button>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[#6b7289]">
-        <label htmlFor="connection-name">Name</label>
+      <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[12px]">
+        <label htmlFor="connection-name" className="font-medium text-[#6b7289]">Name</label>
         <input
           id="connection-name"
           data-testid="connection-name"
           value={name}
           onChange={(event) => {
             setName(event.target.value);
-            setNameEdited(event.target.value.trim().length > 0);
+            setNameEdited(event.target.value.trim().length > 0 && event.target.value !== autoName);
           }}
           placeholder="Fills in from the two systems"
-          className="h-8 w-[280px] max-w-full rounded-lg border border-[#e6e8ee] px-2 text-[13px] text-[#1c2230] outline-none focus:border-[#5b4ce6]"
+          className="h-8 w-[260px] max-w-full rounded-lg border border-[#e6e8ee] px-2 text-[13px] text-[#1c2230] outline-none focus:border-[#5b4ce6]"
         />
-        <button type="button" className="font-medium text-[#3f35b5] hover:underline" onClick={() => onMoreDetails(kind, from, to, name.trim())}>
-          More details
+        <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#4b5163] cursor-pointer select-none">
+          <input
+            type="checkbox"
+            data-testid="connection-both-ways"
+            checked={bothWays}
+            onChange={(e) => setBothWays(e.target.checked)}
+            className="accent-[#5b4ce6]"
+          />
+          Both ways
+        </label>
+        <button
+          type="button"
+          data-testid="connection-more-details"
+          className="font-medium text-[#3f35b5] hover:underline"
+          onClick={() => setShowMore((v) => !v)}
+        >
+          {showMore ? "Hide details" : "More details"}
         </button>
         <button type="button" className="ml-auto text-[#6b7289] hover:underline" onClick={onClose}>Cancel</button>
       </div>
+      {showMore && (
+        <div
+          data-testid="connection-more-details-panel"
+          className="mt-2.5 flex flex-wrap items-center gap-3 rounded-xl border border-[#e6e8ee] bg-[#fafafb] px-3 py-2.5 text-[12px]"
+        >
+          <label htmlFor="connection-via" className="font-medium text-[#4b5163]">
+            Via <span className="font-normal text-[#8b90a0]">(optional)</span>
+          </label>
+          <select
+            id="connection-via"
+            data-testid="connection-via"
+            value={viaId}
+            onChange={(e) => setViaId(e.target.value)}
+            className="h-8 min-w-[200px] rounded-lg border border-[#d6d9e4] bg-white px-2 text-[13px] text-[#1c2230] outline-none focus:border-[#5b4ce6]"
+          >
+            <option value="">Direct (no integration tool)</option>
+            {integrationTools.map((tool) => (
+              <option key={tool.id} value={tool.id}>
+                {tool.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            data-testid="connection-full-form"
+            className="ml-auto font-medium text-[#3f35b5] hover:underline"
+            onClick={() => onMoreDetails(kind, from, to, name.trim())}
+          >
+            Open full form →
+          </button>
+        </div>
+      )}
       {(problem || error) && <p className="mt-2 text-[12px] text-[#b42318]">{problem || error}</p>}
     </div>
   );

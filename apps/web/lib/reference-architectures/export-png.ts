@@ -348,11 +348,13 @@ function buildPatternExportParts(
   parts.push(`<rect x="0" y="0" width="${width}" height="${height}" rx="16" fill="#ffffff"/>`);
   parts.push(`<rect x="1" y="1" width="${width - 2}" height="${height - 2}" rx="15" fill="none" stroke="#e2e8f0" stroke-width="1"/>`);
 
+  const isCurrentState = spec.status === "current";
+
   // Header
   const font = "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
   parts.push(`<text x="${pad}" y="${pad + 22}" font-family="${font}" font-size="20" font-weight="700" fill="#0f172a">${esc(trunc(name, 64))}</text>`);
   const subtitle = [
-    `${stats.filledRoles} of ${stats.totalRoles} roles filled`,
+    isCurrentState ? `${stats.filledRoles} ${stats.filledRoles === 1 ? "system" : "systems"}` : `${stats.filledRoles} of ${stats.totalRoles} components filled`,
     alignedCount > 0 ? `${alignedCount} aligned roadmap ${alignedCount === 1 ? "item" : "items"}` : null,
   ].filter(Boolean).join(" · ");
   parts.push(`<text x="${pad}" y="${pad + 44}" font-family="${font}" font-size="12.5" font-weight="500" fill="#475569">${esc(subtitle)}</text>`);
@@ -365,7 +367,13 @@ function buildPatternExportParts(
     parts.push(`<rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${PILLAR_SURFACE.topBar}" fill="${PILLAR_ACCENT.accent}" clip-path="url(#ra-clip-pillar)"/>`);
     parts.push(`<text x="${pb.x + 14}" y="${pb.y + 20}" font-family="${font}" font-size="9.5" font-weight="700" letter-spacing="0.06em" fill="${PILLAR_SURFACE.eyebrow}">CROSS-CUTTING</text>`);
     parts.push(`<text x="${pb.x + 14}" y="${pb.y + 36}" font-family="${font}" font-size="13" font-weight="700" fill="${PILLAR_SURFACE.title}">${esc(trunc(pb.layer.name, 24))}</text>`);
-    parts.push(`<text x="${pb.x + 14}" y="${pb.y + 49}" font-family="${font}" font-size="10.5" fill="#64748b">${pb.filledCount} of ${pb.layer.roles.length} filled</text>`);
+    const pMissing = pb.layer.roles.length - pb.filledCount;
+    const pCountText = isCurrentState
+      ? (pMissing > 0 ? `${pMissing} missing` : "")
+      : `${pb.filledCount} of ${pb.layer.roles.length} filled`;
+    if (pCountText) {
+      parts.push(`<text x="${pb.x + 14}" y="${pb.y + 49}" font-family="${font}" font-size="10.5" fill="#64748b">${pCountText}</text>`);
+    }
   }
 
   // Horizontal layers
@@ -374,14 +382,16 @@ function buildPatternExportParts(
     parts.push(`<rect x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12" fill="${LAYER_SURFACE.fill}" stroke="${LAYER_SURFACE.border}" stroke-width="1.2"/>`);
     parts.push(`<clipPath id="ra-clip-layer-${lb.idx}"><rect x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12"/></clipPath>`);
     parts.push(`<rect x="${lb.x}" y="${lb.y}" width="${LAYER_SURFACE.stripe}" height="${lb.h}" fill="${acc.accent}" clip-path="url(#ra-clip-layer-${lb.idx})"/>`);
-    const badge = `LAYER ${lb.idx + 1}`;
-    const badgeW = 44 + String(lb.idx + 1).length * 6;
-    parts.push(`<rect x="${lb.x + 16}" y="${lb.y + 7}" width="${badgeW}" height="17" rx="8.5" fill="${acc.badgeBg}"/>`);
-    parts.push(`<text x="${lb.x + 16 + badgeW / 2}" y="${lb.y + 19}" text-anchor="middle" font-family="${font}" font-size="9" font-weight="700" letter-spacing="0.06em" fill="${acc.badgeText}">${badge}</text>`);
-    parts.push(`<text x="${lb.x + lb.w - 14}" y="${lb.y + 19.5}" text-anchor="end" font-family="${font}" font-size="10.5" font-weight="600" fill="#334155">${esc(trunc(lb.layer.name, 56))}  ·  <tspan fill="#64748b">${lb.filledCount} of ${lb.layer.roles.length} filled</tspan></text>`);
+    parts.push(`<text x="${lb.x + 16}" y="${lb.y + 20}" font-family="${font}" font-size="12" font-weight="700" fill="${acc.badgeText}">${esc(trunc(lb.layer.name, 56))}</text>`);
+    const missingCount = lb.layer.roles.length - lb.filledCount;
+    const rightMeta = isCurrentState
+      ? (missingCount > 0 ? `${missingCount} missing` : "")
+      : `${lb.filledCount} of ${lb.layer.roles.length} filled`;
+    if (rightMeta) {
+      parts.push(`<text x="${lb.x + lb.w - 14}" y="${lb.y + 19.5}" text-anchor="end" font-family="${font}" font-size="10.5" font-weight="500" fill="#64748b">${rightMeta}</text>`);
+    }
   }
 
-  const isCurrentState = spec.status === "current";
   const sharedSignIn = collapseSharedSignIn(spec);
 
   // Role cards
@@ -554,9 +564,9 @@ function buildPatternExportParts(
             ...headingZones.map((z) => ({ x: z.left, y: z.top + 5, w: z.right - z.left, h: 21 })),
             ...layerBoxes.map((lb) => ({
               x: lb.x + 16,
-              y: lb.y + 7,
-              w: 44 + String(lb.idx + 1).length * 6,
-              h: 17,
+              y: lb.y + 6,
+              w: Math.min(260, lb.layer.name.length * 7.5 + 12),
+              h: 18,
             })),
           ],
         }
@@ -569,7 +579,8 @@ function buildPatternExportParts(
       const stroke = isPillarFlow ? FLOW_COLORS.pillar : FLOW_COLORS.normal;
       const dash = isPillarFlow || flow.dashed ? 'stroke-dasharray="5 3"' : "";
       const marker = isPillarFlow ? "url(#arr-indigo)" : "url(#arr-slate)";
-      parts.push(`<path d="${routed.d}" fill="none" stroke="${stroke}" stroke-width="1.6" ${dash} marker-end="${marker}"/>`);
+      const startMarker = flow.bidirectional ? `marker-start="${marker}"` : "";
+      parts.push(`<path d="${routed.d}" fill="none" stroke="${stroke}" stroke-width="1.6" ${dash} ${startMarker} marker-end="${marker}"/>`);
       if (flow.label) {
         const lw = Math.max(36, flow.label.length * 6.2 + 12);
         const lx = routed.labelX;

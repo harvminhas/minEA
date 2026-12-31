@@ -118,6 +118,7 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
   const [selectedTarget, setSelectedTarget] = useState<MinEAObject | null>(() => initialTarget ?? null);
   const [selectedOptionKey, setSelectedOptionKey] = useState("");
   const [direction, setDirection] = useState<RelDirection>("outbound");
+  const [bothWays, setBothWays] = useState(false);
   const [flowHow, setFlowHow] = useState("");
   const [flowFrequency, setFlowFrequency] = useState("");
   const [createError, setCreateError] = useState("");
@@ -240,6 +241,13 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
   const isValidTriple = resolvedTriple
     ? allowedTriple(resolvedTriple.type, resolvedTriple.fromType, resolvedTriple.toType)
     : false;
+  const canBothWays = Boolean(
+    isValidTriple &&
+    resolvedTriple &&
+    selectedTarget &&
+    !isSideLinkType(String(selectedTarget.type)) &&
+    allowedTriple(resolvedTriple.type, resolvedTriple.toType, resolvedTriple.fromType)
+  );
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -346,7 +354,18 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
         try {
           const created: Relationship[] = [];
           const results: { status: number; body: Relationship }[] = [];
-          for (const rel of patch.addRel ?? []) {
+          const toCreate = [...(patch.addRel ?? [])];
+          if (bothWays && canBothWays && resolvedTriple) {
+            toCreate.push({
+              type: resolvedTriple.type as never,
+              from_object_id: resolvedTriple.toId,
+              from_type: resolvedTriple.toType,
+              to_object_id: resolvedTriple.fromId,
+              to_type: resolvedTriple.fromType,
+              attributes: {},
+            });
+          }
+          for (const rel of toCreate) {
             const result = await relationshipsApi.createWithStatus(orgSlug, workspaceSlug, rel, token);
             results.push(result);
             created.push(result.body);
@@ -376,6 +395,15 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
         }
       }
 
+      const attrs = {
+        ...(resolvedTriple.type === "sends_data_to"
+          ? {
+              ...(flowHow ? { how: flowHow } : {}),
+              ...(flowFrequency ? { frequency: flowFrequency } : {}),
+            }
+          : {}),
+        ...(resolvedTriple.type === "supported_by" ? { fitness } : {}),
+      };
       const created = await relationshipsApi.createWithStatus(
         orgSlug,
         workspaceSlug,
@@ -385,18 +413,29 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
           from_type: resolvedTriple.fromType,
           to_object_id: resolvedTriple.toId,
           to_type: resolvedTriple.toType,
-          attributes: {
-            ...(resolvedTriple.type === "sends_data_to"
-              ? {
-                  ...(flowHow ? { how: flowHow } : {}),
-                  ...(flowFrequency ? { frequency: flowFrequency } : {}),
-                }
-              : {}),
-            ...(resolvedTriple.type === "supported_by" ? { fitness } : {}),
-          },
+          attributes: attrs,
         },
         token
       );
+      let reverseCreated: { status: number; body: Relationship } | null = null;
+      if (bothWays && canBothWays) {
+        reverseCreated = await relationshipsApi.createWithStatus(
+          orgSlug,
+          workspaceSlug,
+          {
+            type: resolvedTriple.type as never,
+            from_object_id: resolvedTriple.toId,
+            from_type: resolvedTriple.toType,
+            to_object_id: resolvedTriple.fromId,
+            to_type: resolvedTriple.fromType,
+            attributes: attrs,
+          },
+          token
+        );
+        if (orgSlug && workspaceSlug) {
+          applyCatalogWrite(queryClient, orgSlug, workspaceSlug, { relationship: reverseCreated.body });
+        }
+      }
 
       if (
         direction === "inverse" &&
@@ -407,7 +446,7 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
         await appendComponentSystemRef(orgSlug, workspaceSlug, selectedTarget, source, token);
       }
 
-      return { relationship: created.body, existed: created.status === 200 };
+      return { relationship: created.body, existed: created.status === 200 && (!reverseCreated || reverseCreated.status === 200) };
     },
     onSuccess: (result) => {
       if (!result) return;
@@ -771,6 +810,18 @@ export function RelationshipForm({ fromObject, onClose, onSuccess, initialTarget
                     </button>
                   </span>
                 </div>
+              )}
+              {canBothWays && (
+                <label className="mt-2.5 inline-flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-testid="relationship-both-ways"
+                    checked={bothWays}
+                    onChange={(e) => setBothWays(e.target.checked)}
+                    className="accent-indigo-600"
+                  />
+                  Both ways (also create the reverse relationship)
+                </label>
               )}
               {detailsHint && <p className="mt-2 text-xs text-gray-500">{detailsHint}</p>}
               {selectedOption?.type === "sends_data_to" && (

@@ -161,6 +161,16 @@ export function classifySystemLayer(
     return "data";
   }
 
+  // 2b. Integration tools & integration-kind platforms always stay in Integration
+  if (
+    INTEGRATION_OBJECT_TYPES.has(obj.type) ||
+    props.platform_kind === "integration" ||
+    category === "Integration" ||
+    INTEGRATION_KINDS.has(kind)
+  ) {
+    return "integration";
+  }
+
   // 3. Hosting layer
   const isHostingTarget =
     obj.id !== selectedId &&
@@ -356,9 +366,29 @@ export function detectSystemGaps(
 
   const hasIdentityLink = (app: MinEAObject): boolean => {
     if (isOwnLogin(app.properties)) return true;
-    return allRelationships.some(
-      (r) => r.type === SIGN_IN_EDGE && r.from_object_id === app.id
-    );
+    const props = (app.properties ?? {}) as Record<string, unknown>;
+    if (
+      (typeof props.sign_in_id === "string" && props.sign_in_id.trim().length > 0) ||
+      (typeof props.identity_provider_id === "string" && props.identity_provider_id.trim().length > 0) ||
+      (typeof props.sso_provider === "string" && props.sso_provider.trim().length > 0)
+    ) {
+      return true;
+    }
+    return allRelationships.some((r) => {
+      if (r.type === SIGN_IN_EDGE && (r.from_object_id === app.id || r.to_object_id === app.id)) {
+        return true;
+      }
+      const otherId =
+        r.from_object_id === app.id
+          ? r.to_object_id
+          : r.to_object_id === app.id
+            ? r.from_object_id
+            : null;
+      if (!otherId) return false;
+      const other = objectsById.get(otherId);
+      if (!other) return false;
+      return nodeLayers.get(other.id) === "identity" || isIdentityProvider(other);
+    });
   };
 
   const hasDataLink = (app: MinEAObject): boolean =>
@@ -458,6 +488,128 @@ export interface SystemDiagramResult {
   };
 }
 
+/** Combine two-way relationship types between two systems into a single plain label. */
+export function combineTwoWayFlowLabel(
+  forwardTypes: ReadonlySet<string>,
+  reverseTypes: ReadonlySet<string>,
+  fromType: string,
+  toType: string
+): string {
+  const all = new Set([...forwardTypes, ...reverseTypes]);
+  if (all.has("reads") && all.has("writes")) return "Reads/writes";
+  if (
+    (forwardTypes.has("sends_data_to") && reverseTypes.has("sends_data_to")) ||
+    (all.has("sends_data_to") && all.has("receives_data_from"))
+  ) {
+    return "Sends & receives data";
+  }
+  if (all.has("connects_to") || all.has("integrates_with")) {
+    return "Connects both ways";
+  }
+  if (forwardTypes.has("calls") && reverseTypes.has("calls")) {
+    return "Calls both ways";
+  }
+  if (forwardTypes.has("depends_on") && reverseTypes.has("depends_on")) {
+    return "Mutual dependency";
+  }
+  const fwdFirst = Array.from(forwardTypes)[0]!;
+  const revFirst = Array.from(reverseTypes)[0]!;
+  const fwdLabel = relationshipLabelFor(fwdFirst, fromType, toType).forward;
+  const revLabel = relationshipLabelFor(revFirst, toType, fromType).forward;
+  if (fwdLabel === revLabel) return fwdLabel + " (both ways)";
+  return fwdLabel + " / " + revLabel;
+}
+
+/**
+ * Collapse parallel AND opposite-direction relationships between the same pair of systems
+ * into one diagram edge (marking opposite-direction pairs as bidirectional).
+ */
+export function buildCombinedSystemFlows(
+  edges: readonly Relationship[],
+  objectsById: ReadonlyMap<string, MinEAObject>,
+  roleIdFor: (objId: string) => string
+): { flows: RefArchFlow[]; flowLinks: SystemDiagramFlowLink[] } {
+  const pairMap = new Map<
+    string,
+    {
+      a: MinEAObject;
+      b: MinEAObject;
+      abTypes: Set<string>;
+      baTypes: Set<string>;
+      dashed: boolean;
+      relationshipIds: string[];
+    }
+  >();
+
+  for (const rel of edges) {
+    const from = objectsById.get(rel.from_object_id);
+    const to = objectsById.get(rel.to_object_id);
+    if (!from || !to) continue;
+    const canonical = from.id < to.id;
+    const key = canonical ? from.id + "<->" + to.id : to.id + "<->" + from.id;
+    let entry = pairMap.get(key);
+    if (!entry) {
+      entry = {
+        a: canonical ? from : to,
+        b: canonical ? to : from,
+        abTypes: new Set(),
+        baTypes: new Set(),
+        dashed: false,
+        relationshipIds: [],
+      };
+      pairMap.set(key, entry);
+    }
+    if (canonical) entry.abTypes.add(rel.type);
+    else entry.baTypes.add(rel.type);
+    entry.relationshipIds.push(rel.id);
+    if (rel.type === SIGN_IN_EDGE) entry.dashed = true;
+  }
+
+  const flows: RefArchFlow[] = [];
+  const flowLinks: SystemDiagramFlowLink[] = [];
+  let flowIdx = 0;
+  for (const entry of pairMap.values()) {
+    flowIdx += 1;
+    const hasAB = entry.abTypes.size > 0;
+    const hasBA = entry.baTypes.size > 0;
+    const bidirectional = hasAB && hasBA;
+    const from = hasAB ? entry.a : entry.b;
+    const to = hasAB ? entry.b : entry.a;
+
+    let label: string;
+    if (bidirectional) {
+      label = combineTwoWayFlowLabel(entry.abTypes, entry.baTypes, entry.a.type, entry.b.type);
+    } else {
+      const types = hasAB ? entry.abTypes : entry.baTypes;
+      if (types.has("reads") && types.has("writes")) {
+        label = "Reads/writes";
+      } else {
+        const firstType = Array.from(types)[0]!;
+        label = relationshipLabelFor(firstType, from.type, to.type).forward;
+      }
+    }
+
+    const flowId = "sys-flow-" + flowIdx;
+    flows.push({
+      id: flowId,
+      from_role_id: roleIdFor(from.id),
+      to_role_id: roleIdFor(to.id),
+      label,
+      ...(entry.dashed ? { dashed: true } : {}),
+      ...(bidirectional ? { bidirectional: true } : {}),
+    });
+    flowLinks.push({
+      flowId,
+      relationshipIds: entry.relationshipIds,
+      fromObjectId: from.id,
+      toObjectId: to.id,
+      label,
+      signIn: entry.dashed,
+    });
+  }
+  return { flows, flowLinks };
+}
+
 export function buildSystemDiagramSpec(input: {
   selectedId: string;
   depth: SystemDiagramDepth;
@@ -534,54 +686,7 @@ export function buildSystemDiagramSpec(input: {
     });
   }
 
-  // Collapse parallel relationships between the same ordered pair (e.g. reads + writes -> "Reads/writes").
-  const pairMap = new Map<
-    string,
-    { from: MinEAObject; to: MinEAObject; types: Set<string>; dashed: boolean; relationshipIds: string[] }
-  >();
-  for (const rel of expanded.edges) {
-    const from = objectsById.get(rel.from_object_id);
-    const to = objectsById.get(rel.to_object_id);
-    if (!from || !to) continue;
-    const key = from.id + "->" + to.id;
-    let entry = pairMap.get(key);
-    if (!entry) {
-      entry = { from, to, types: new Set(), dashed: false, relationshipIds: [] };
-      pairMap.set(key, entry);
-    }
-    entry.types.add(rel.type);
-    entry.relationshipIds.push(rel.id);
-    if (rel.type === SIGN_IN_EDGE) entry.dashed = true;
-  }
-
-  const flows: RefArchFlow[] = [];
-  const flowLinks: SystemDiagramFlowLink[] = [];
-  let flowIdx = 0;
-  for (const entry of pairMap.values()) {
-    flowIdx += 1;
-    let label: string;
-    if (entry.types.has("reads") && entry.types.has("writes")) {
-      label = "Reads/writes";
-    } else {
-      const firstType = Array.from(entry.types)[0]!;
-      label = relationshipLabelFor(firstType, entry.from.type, entry.to.type).forward;
-    }
-    flows.push({
-      id: "sys-flow-" + flowIdx,
-      from_role_id: roleIdFor(entry.from.id),
-      to_role_id: roleIdFor(entry.to.id),
-      label,
-      ...(entry.dashed ? { dashed: true } : {}),
-    });
-    flowLinks.push({
-      flowId: "sys-flow-" + flowIdx,
-      relationshipIds: entry.relationshipIds,
-      fromObjectId: entry.from.id,
-      toObjectId: entry.to.id,
-      label,
-      signIn: entry.dashed,
-    });
-  }
+  const { flows, flowLinks } = buildCombinedSystemFlows(expanded.edges, objectsById, roleIdFor);
 
   const depthPhrase = input.depth === 1 ? "direct connections" : "two steps out";
   const spec: ReferenceArchitectureSpec = {

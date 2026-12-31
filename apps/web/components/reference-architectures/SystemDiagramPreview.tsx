@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   Eye,
   EyeOff,
@@ -46,6 +48,8 @@ import {
   addLayerToLayout,
   deleteLayerFromLayout,
   hideSystemInLayout,
+  insertLayerInLayout,
+  moveHorizontalLayerStep,
   moveSystemInLayout,
   placeAddedRoleSystemInLayout,
   renameLayerInLayout,
@@ -375,6 +379,22 @@ export function SystemDiagramPreview({
     setLayerNameDraft(defaultName);
   };
 
+  const handleInsertLayerAt = (horizontalIndex: number) => {
+    if (!editable || !onSaveLayout) return;
+    const id = "sys-custom-" + crypto.randomUUID().slice(0, 8);
+    const defaultName = "New layer";
+    const next = insertLayerInLayout(layoutRef.current, horizontalIndex, id, defaultName);
+    onSaveLayout(next);
+    setEditingLayerId(id);
+    setLayerNameDraft(defaultName);
+  };
+
+  const handleMoveLayerStep = (layerId: string, direction: "up" | "down") => {
+    if (!editable || !onSaveLayout) return;
+    const next = moveHorizontalLayerStep(layoutRef.current, layerId, direction);
+    if (next !== layoutRef.current) onSaveLayout(next);
+  };
+
   const commitLayerRename = (layerId: string) => {
     const cancelled = cancelRenameRef.current;
     cancelRenameRef.current = false;
@@ -430,6 +450,9 @@ export function SystemDiagramPreview({
     if (!editable || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("button, a, input, select, textarea")) return;
+    e.preventDefault();
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
     const initial: CardDragState = {
       systemId,
       startX: e.clientX,
@@ -458,6 +481,7 @@ export function SystemDiagramPreview({
     };
 
     const onUp = () => {
+      document.body.style.userSelect = prevUserSelect;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
@@ -488,7 +512,10 @@ export function SystemDiagramPreview({
   // ─── Pointer drag: horizontal layer reorder ─────────────────────────────────
   const startLayerDrag = (e: React.PointerEvent, layerId: string) => {
     if (!editable || e.button !== 0) return;
+    e.preventDefault();
     e.stopPropagation();
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
     const initial: LayerDragState = {
       layerId,
       startY: e.clientY,
@@ -519,6 +546,7 @@ export function SystemDiagramPreview({
     };
 
     const onUp = () => {
+      document.body.style.userSelect = prevUserSelect;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
@@ -1029,9 +1057,11 @@ export function SystemDiagramPreview({
                             color: PILLAR_SURFACE.title,
                           })}
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          {linkedCount} linked{missingCount > 0 ? " · " + missingCount + " missing" : ""}
-                        </div>
+                        {missingCount > 0 && (
+                          <div className="text-[11px] text-amber-700 font-medium mt-0.5">
+                            {missingCount} missing
+                          </div>
+                        )}
                       </div>
                       {editable && customLayerIds.has(pillar.id) && (
                         <button
@@ -1171,7 +1201,7 @@ export function SystemDiagramPreview({
                             data-testid="sys-add-role-input"
                             value={newRoleName}
                             onChange={(e) => setNewRoleName(e.target.value)}
-                            placeholder="Role name…"
+                            placeholder="Label (optional)…"
                             className="w-full rounded-md border border-slate-200 px-2 py-1 text-xs focus:outline-none focus:border-indigo-400"
                           />
                           <div className="flex items-center gap-1.5">
@@ -1216,7 +1246,7 @@ export function SystemDiagramPreview({
                             className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-violet-700 hover:text-violet-900"
                           >
                             <Plus className="w-3 h-3" />
-                            Add role
+                            Add system
                           </button>
                         )
                       )}
@@ -1236,8 +1266,22 @@ export function SystemDiagramPreview({
                   const isLayerDropBefore = layerDrag?.moved && layerDrag.beforeLayerId === layer.id;
                   const colCount = Math.max(1, layer.roles.length + (editable && addingRoleLayerId === layer.id ? 1 : 0));
                   return (
+                    <div key={layer.id} className="relative">
+                      {editable && idx > 0 && (
+                        <div className="group/ins absolute -top-7 left-0 right-0 h-5 flex items-center justify-center z-30">
+                          <div className="w-full border-t border-dashed border-transparent group-hover/ins:border-indigo-300 transition-colors" />
+                          <button
+                            type="button"
+                            data-testid={"sys-insert-layer-" + idx}
+                            onClick={() => handleInsertLayerAt(idx)}
+                            className="absolute inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-[#5b4ce6] shadow-xs opacity-0 group-hover/ins:opacity-100 focus:opacity-100 hover:bg-indigo-50 transition-opacity"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Add layer here
+                          </button>
+                        </div>
+                      )}
                     <div
-                      key={layer.id}
                       ref={(el) => {
                         if (el) layerBoxRefs.current.set(layer.id, el);
                         else layerBoxRefs.current.delete(layer.id);
@@ -1262,7 +1306,7 @@ export function SystemDiagramPreview({
                         style={{ width: LAYER_SURFACE.stripe, backgroundColor: acc.accent }}
                       />
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           {editable && (
                             <span
                               role="button"
@@ -1271,7 +1315,7 @@ export function SystemDiagramPreview({
                               title="Drag to reorder layer"
                               onPointerDown={(e) => startLayerDrag(e, layer.id)}
                               style={{ touchAction: "none" }}
-                              className="-ml-1 p-0.5 rounded text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 cursor-grab active:cursor-grabbing"
+                              className="-ml-1 p-0.5 rounded text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 cursor-grab active:cursor-grabbing select-none"
                             >
                               <GripVertical className="w-3.5 h-3.5" />
                             </span>
@@ -1281,10 +1325,11 @@ export function SystemDiagramPreview({
                               if (el) layerBadgeRefs.current.set(layer.id, el);
                               else layerBadgeRefs.current.delete(layer.id);
                             }}
-                            className="inline-flex items-center px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider"
-                            style={{ backgroundColor: acc.badgeBg, color: acc.badgeText }}
+                            className="inline-flex items-center"
                           >
-                            Layer {idx + 1}
+                            {renderLayerName(layer.id, layer.name, "text-[13px] font-bold tracking-tight", {
+                              color: acc.badgeText,
+                            })}
                           </span>
                           {isCustom && (
                             <span
@@ -1300,15 +1345,37 @@ export function SystemDiagramPreview({
                             if (el) layerHeadingRefs.current.set(layer.id, el);
                             else layerHeadingRefs.current.delete(layer.id);
                           }}
-                          className="flex items-center gap-2 text-[11px] font-semibold text-slate-700"
+                          className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 shrink-0"
                         >
-                          {renderLayerName(layer.id, layer.name, "font-semibold text-slate-700")}
-                          <span className="font-normal text-slate-500 whitespace-nowrap">
-                            · {linkedCount} linked
-                            {missingCount > 0 ? " · " + missingCount + " missing" : ""}
-                          </span>
+                          {missingCount > 0 && (
+                            <span className="font-medium text-amber-700 whitespace-nowrap mr-1">
+                              {missingCount} missing
+                            </span>
+                          )}
                           {editable && (
                             <>
+                              <button
+                                type="button"
+                                data-testid={"sys-layer-move-up-" + layer.id}
+                                title="Move layer up"
+                                aria-label={"Move " + layer.name + " up"}
+                                disabled={idx === 0}
+                                onClick={() => handleMoveLayerStep(layer.id, "up")}
+                                className="p-0.5 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-30 disabled:pointer-events-none"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={"sys-layer-move-down-" + layer.id}
+                                title="Move layer down"
+                                aria-label={"Move " + layer.name + " down"}
+                                disabled={idx === hLayers.length - 1}
+                                onClick={() => handleMoveLayerStep(layer.id, "down")}
+                                className="p-0.5 rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 disabled:opacity-30 disabled:pointer-events-none"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 data-testid={"sys-add-role-" + layer.id}
@@ -1319,7 +1386,7 @@ export function SystemDiagramPreview({
                                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-700"
                               >
                                 <Plus className="w-3 h-3" />
-                                Add role
+                                Add system
                               </button>
                               <button
                                 type="button"
@@ -1340,7 +1407,7 @@ export function SystemDiagramPreview({
                           {isDropTarget
                             ? "Drop system here"
                             : editable
-                              ? "Drag a system here or click + Add role"
+                              ? "Drag a system here or click + Add system"
                               : "No systems in this layer"}
                         </div>
                       ) : (
@@ -1524,7 +1591,7 @@ export function SystemDiagramPreview({
                                     setNewRoleName("");
                                   }
                                 }}
-                                placeholder="Role name (e.g. Billing warehouse)…"
+                                placeholder="Label (optional, e.g. Billing warehouse)…"
                                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
                               />
                               <div className="flex items-center gap-1.5">
@@ -1561,6 +1628,7 @@ export function SystemDiagramPreview({
                         </div>
                       )}
                     </div>
+                    </div>
                   );
                 })}
 
@@ -1593,7 +1661,7 @@ export function SystemDiagramPreview({
                       refY="5"
                       markerWidth="6.5"
                       markerHeight="6.5"
-                      orient="auto"
+                      orient="auto-start-reverse"
                     >
                       <path d="M 0 1 L 9 5 L 0 9 z" fill={FLOW_COLORS.normal} />
                     </marker>
@@ -1604,7 +1672,7 @@ export function SystemDiagramPreview({
                       refY="5"
                       markerWidth="6.5"
                       markerHeight="6.5"
-                      orient="auto"
+                      orient="auto-start-reverse"
                     >
                       <path d="M 0 1 L 9 5 L 0 9 z" fill={FLOW_COLORS.pillar} />
                     </marker>
@@ -1630,6 +1698,7 @@ export function SystemDiagramPreview({
                           stroke={stroke}
                           strokeWidth={isHighlighted ? 2.2 : 1.5}
                           strokeDasharray={dashed ? "5 3" : undefined}
+                          markerStart={flow.bidirectional ? markerEnd : undefined}
                           markerEnd={markerEnd}
                         />
                         {clickable && (
@@ -1637,18 +1706,30 @@ export function SystemDiagramPreview({
                             d={d}
                             fill="none"
                             stroke="transparent"
-                            strokeWidth={14}
+                            strokeWidth={8}
+                            strokeLinecap="butt"
                             style={{ pointerEvents: "stroke", cursor: "pointer" }}
                             data-testid={"sys-edge-hit-" + flow.id}
-                            onClick={() => setEdgeFlowIds([flow.id])}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEdgeFlowIds([flow.id]);
+                            }}
                           >
-                            <title>{(flow.label ?? "Connection") + " (click to remove this relationship)"}</title>
+                            <title>{(flow.label ?? "Connection") + " (click to see or remove relationship)"}</title>
                           </path>
                         )}
                         {flow.label && (
                           <g
+                            data-testid={"sys-edge-label-" + flow.id}
                             style={clickable ? { pointerEvents: "all", cursor: "pointer" } : undefined}
-                            onClick={clickable ? () => setEdgeFlowIds([flow.id]) : undefined}
+                            onClick={
+                              clickable
+                                ? (e) => {
+                                    e.stopPropagation();
+                                    setEdgeFlowIds([flow.id]);
+                                  }
+                                : undefined
+                            }
                           >
                             <rect
                               x={labelX - Math.max(22, flow.label.length * 3.3 + 8)}

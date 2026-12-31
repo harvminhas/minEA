@@ -161,7 +161,7 @@ export function ModelDetailPanel({
 
   return (
     <>
-    <aside className="flex h-full w-full sm:w-[640px] lg:w-[680px] flex-shrink-0 flex-col border-l border-[#e7e8ee] bg-white">
+    <aside className="flex h-full w-full max-w-full min-w-0 sm:w-[640px] lg:w-[680px] flex-shrink-0 flex-col overflow-x-hidden border-l border-[#e7e8ee] bg-white">
       <div className="flex items-start gap-3 border-b border-[#eef0f4] px-5 py-4">
         <div className="min-w-0 flex-1">
           {nameDef ? (
@@ -210,7 +210,7 @@ export function ModelDetailPanel({
         />
       </div>
 
-      <div className="flex-1 overflow-y-auto px-5 py-4">
+      <div className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-4">
         {tab === "details" && (
           <div className="space-y-6">
             {row.object.type === "application" && <AppLocationEditor app={row.object} />}

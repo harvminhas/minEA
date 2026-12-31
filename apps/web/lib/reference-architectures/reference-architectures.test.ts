@@ -517,7 +517,7 @@ function harnessSpec() {
   });
 }
 
-test("export PNG uses the signature accent stripes, LAYER badges, violet pillar bar and logo", () => {
+test("export PNG uses the signature accent stripes, bold layer names (no LAYER n), violet pillar bar and logo", () => {
   const azure = { id: "azure", name: "Azure" } as unknown as MinEAObject;
   const out = buildPatternExportSvg({
     name: "Enterprise AI Harness Reference Architecture",
@@ -528,7 +528,8 @@ test("export PNG uses the signature accent stripes, LAYER badges, violet pillar 
   });
   assert.ok(out.svg.includes(`fill="${layerAccent(0).accent}"`), "layer 1 sky stripe");
   assert.ok(out.svg.includes(`fill="${layerAccent(1).accent}"`), "layer 2 indigo stripe");
-  assert.ok(out.svg.includes(">LAYER 1</text>") && out.svg.includes(">LAYER 2</text>"));
+  assert.ok(!out.svg.includes(">LAYER 1</text>") && !out.svg.includes(">LAYER 2</text>"));
+  assert.ok(out.svg.includes(harnessSpec().layers.find((l) => l.kind !== "pillar")!.name));
   assert.ok(out.svg.includes(`fill="${PILLAR_ACCENT.accent}"`), "violet pillar top bar");
   assert.ok(out.svg.includes(`fill="${layerAccent(0).chipBg}"`), "Azure pill tinted sky");
   assert.ok(out.svg.includes('aria-label="BuboMap"'), "logo in footer");

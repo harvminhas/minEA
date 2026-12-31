@@ -5,6 +5,7 @@ import {
 } from "@minea/types";
 import { SIGN_IN_EDGE } from "../sign-in";
 import {
+  buildCombinedSystemFlows,
   buildSystemDiagramSpec,
   classifySystemLayer,
   isArchitecturalRelationship,
@@ -366,65 +367,15 @@ function buildLiveFlows(
   objectsById: ReadonlyMap<string, MinEAObject>,
   relationships: readonly Relationship[]
 ): { flows: RefArchFlow[]; flowLinks: SystemDiagramFlowLink[] } {
-  const roleIdFor = (objId: string) => "sys-" + objId;
-  const pairMap = new Map<
-    string,
-    { from: MinEAObject; to: MinEAObject; types: Set<string>; dashed: boolean; relationshipIds: string[] }
-  >();
-
-  for (const rel of relationships) {
-    if (!visibleNodeIds.has(rel.from_object_id) || !visibleNodeIds.has(rel.to_object_id)) continue;
-    if (!isArchitecturalRelationship(rel, objectsById)) continue;
-    const from = objectsById.get(rel.from_object_id);
-    const to = objectsById.get(rel.to_object_id);
-    if (!from || !to) continue;
-    const key = from.id + "->" + to.id;
-    let entry = pairMap.get(key);
-    if (!entry) {
-      entry = { from, to, types: new Set(), dashed: false, relationshipIds: [] };
-      pairMap.set(key, entry);
-    }
-    entry.types.add(rel.type);
-    entry.relationshipIds.push(rel.id);
-    if (rel.type === SIGN_IN_EDGE) entry.dashed = true;
-  }
-
-  const flows: RefArchFlow[] = [];
-  const flowLinks: SystemDiagramFlowLink[] = [];
-  let flowIdx = 0;
-  for (const entry of pairMap.values()) {
-    flowIdx += 1;
-    let label: string;
-    if (entry.types.has("reads") && entry.types.has("writes")) {
-      label = "Reads/writes";
-    } else {
-      const firstType = Array.from(entry.types)[0]!;
-      label = relationshipLabelFor(firstType, entry.from.type, entry.to.type).forward;
-    }
-    flows.push({
-      id: "sys-flow-" + flowIdx,
-      from_role_id: roleIdFor(entry.from.id),
-      to_role_id: roleIdFor(entry.to.id),
-      label,
-      ...(entry.dashed ? { dashed: true } : {}),
-    });
-    flowLinks.push({
-      flowId: "sys-flow-" + flowIdx,
-      relationshipIds: entry.relationshipIds,
-      fromObjectId: entry.from.id,
-      toObjectId: entry.to.id,
-      label,
-      signIn: entry.dashed,
-    });
-  }
-  return { flows, flowLinks };
+  const activeEdges = relationships.filter(
+    (rel) =>
+      isArchitecturalRelationship(rel, objectsById) &&
+      visibleNodeIds.has(rel.from_object_id) &&
+      visibleNodeIds.has(rel.to_object_id)
+  );
+  return buildCombinedSystemFlows(activeEdges, objectsById, (objId) => "sys-" + objId);
 }
 
-/**
- * Merge live map objects and relationships with an optional saved workspace layout.
- * Contents (boxes + lines) always come live from the map; saved layer order, custom layers,
- * box placements, custom role labels, hidden systems, and pinned systems are preserved.
- */
 export function mergeSystemDiagramWithLayout(input: {
   selectedId: string;
   depth: SystemDiagramDepth;
@@ -681,6 +632,45 @@ export function addLayerToLayout(
     ...layout,
     layers: kind === "pillar" ? [nextLayer, ...layout.layers] : [...layout.layers, nextLayer],
   };
+}
+
+/** Insert a custom horizontal layer at a specific horizontal index (0 = top, hLayers.length = bottom). */
+export function insertLayerInLayout(
+  layout: SystemArchitectureLayout,
+  horizontalIndex: number,
+  id: string,
+  name: string
+): SystemArchitectureLayout {
+  const pillars = layout.layers.filter((l) => l.kind === "pillar");
+  const horizontals = layout.layers.filter((l) => l.kind !== "pillar");
+  const clamped = Math.max(0, Math.min(horizontals.length, horizontalIndex));
+  const nextH = [...horizontals];
+  nextH.splice(clamped, 0, {
+    id,
+    name: name.trim() || "New layer",
+    kind: "layer",
+    systemIds: [],
+    custom: true,
+  });
+  return { ...layout, layers: [...pillars, ...nextH] };
+}
+
+/** Move a horizontal layer one step up or down. */
+export function moveHorizontalLayerStep(
+  layout: SystemArchitectureLayout,
+  layerId: string,
+  direction: "up" | "down"
+): SystemArchitectureLayout {
+  const pillars = layout.layers.filter((l) => l.kind === "pillar");
+  const horizontals = layout.layers.filter((l) => l.kind !== "pillar");
+  const idx = horizontals.findIndex((l) => l.id === layerId);
+  if (idx < 0) return layout;
+  const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= horizontals.length) return layout;
+  const nextH = [...horizontals];
+  const [moved] = nextH.splice(idx, 1);
+  nextH.splice(targetIdx, 0, moved!);
+  return { ...layout, layers: [...pillars, ...nextH] };
 }
 
 export function renameLayerInLayout(

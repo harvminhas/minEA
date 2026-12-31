@@ -121,12 +121,12 @@ export function ModelSidebar({
     return objects.filter((object) => wanted.has(object.type)).length;
   };
 
-  const connections = countTypes(["integration_flow", "api", "event", "tool"]);
+  const connections = countTypes(["integration_flow", "api", "event"]);
   const people = extras
     ? (extras["people/teams"] ?? 0) + (extras["people/contacts"] ?? 0)
     : undefined;
   const locations = catalog.data ? catalog.data.locations?.length ?? 0 : undefined;
-  const platforms = countTypes(["cloud_service"]);
+  const platforms = countTypes(["cloud_service", "tool"]);
 
   const counts: Record<string, number | undefined> = {
     applications: countTypes(["application"]),

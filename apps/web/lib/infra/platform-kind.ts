@@ -7,7 +7,7 @@
 import { infraConfig } from "@/lib/infra/infraConfig";
 import { providerInfo, regionLabel, tenantProvider, type CloudProvider, type CustomRegion } from "@/lib/hosting/cloud";
 
-export type PlatformKindGroup = "tenant" | "saas_suite" | "paas" | "self_hosted" | "unset";
+export type PlatformKindGroup = "tenant" | "saas_suite" | "paas" | "self_hosted" | "integration" | "unset";
 export type PlatformHostingKey = "cloud" | "saas" | "paas" | "self_hosted" | "hybrid" | "unset";
 
 export const PLATFORM_KIND_FILTERS: { key: PlatformKindGroup; label: string }[] = [
@@ -15,6 +15,7 @@ export const PLATFORM_KIND_FILTERS: { key: PlatformKindGroup; label: string }[] 
   { key: "saas_suite", label: "SaaS suites" },
   { key: "paas", label: "PaaS" },
   { key: "self_hosted", label: "Self-hosted platforms" },
+  { key: "integration", label: "Integration" },
   { key: "unset", label: "Kind not set" },
 ];
 
@@ -50,7 +51,7 @@ export type PlatformKindView = {
   hosting: string;
 };
 
-type PlatformLike = { name: string; properties?: Record<string, unknown> | null };
+type PlatformLike = { name: string; type?: string; properties?: Record<string, unknown> | null };
 
 function namedProvider(props: Record<string, unknown>, name: string): CloudProvider | null {
   // Saved provider, else the name ("Azure tenant", "Microsoft 365"); never the bare vendor here.
@@ -75,7 +76,8 @@ export function platformKindView(object: PlatformLike, regionKeys: string[] = []
   const namedKind = named ? providerInfo(named)?.kind : undefined;
 
   let group: PlatformKindGroup = "unset";
-  if (saved === "cloud_account") group = "tenant";
+  if (object.type === "tool" || saved === "integration") group = "integration";
+  else if (saved === "cloud_account") group = "tenant";
   else if (saved === "saas_suite" || saved === "paas" || saved === "self_hosted") group = saved;
   else if (namedKind === "cloud") group = "tenant";
   else if (namedKind === "saas") group = "saas_suite";
@@ -83,7 +85,7 @@ export function platformKindView(object: PlatformLike, regionKeys: string[] = []
     const fromHosting = infraConfig.platformKindFromHosting[hostingModel];
     if (fromHosting === "saas_suite" || fromHosting === "paas" || fromHosting === "self_hosted") group = fromHosting;
   }
-  const inferred = group !== "unset" && !["cloud_account", "saas_suite", "paas", "self_hosted"].includes(saved);
+  const inferred = group !== "unset" && !["cloud_account", "saas_suite", "paas", "self_hosted", "integration"].includes(saved) && object.type !== "tool";
 
   // A tenant's provider may also come from its vendor (Microsoft cloud account -> Azure).
   const provider = group === "tenant" ? tenantProvider(props, object.name) : group === "saas_suite" && namedKind === "saas" ? named : null;
@@ -95,6 +97,14 @@ export function platformKindView(object: PlatformLike, regionKeys: string[] = []
   else if (group === "saas_suite") chip = info ? `SaaS suite · ${info.label}` : "SaaS suite";
   else if (group === "paas") chip = "PaaS";
   else if (group === "self_hosted") chip = "Self-hosted platform";
+  else if (group === "integration") {
+    const sub =
+      (typeof props.tool_kind === "string" && props.tool_kind.trim()) ||
+      (typeof props.integration_kind === "string" && props.integration_kind.trim()) ||
+      (typeof props.kind === "string" && props.kind.trim()) ||
+      "";
+    chip = sub ? `Integration · ${sub.replaceAll("_", " ")}` : "Integration";
+  }
 
   let hostingKey: PlatformHostingKey = HOSTING_KEY[hostingModel] ?? "unset";
   if (group === "tenant") hostingKey = "cloud";

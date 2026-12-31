@@ -71,6 +71,7 @@ function KindChip({ view, onEdit }: { view: ReturnType<typeof platformKindView>;
         "inline-block max-w-full rounded-full px-2 py-0.5 text-left text-[11px] font-medium leading-snug",
         view.group === "tenant" && "bg-[#ece9ff] text-[#5b4ce6]",
         view.group === "saas_suite" && "bg-[#ecfdf3] text-[#067647]",
+        view.group === "integration" && "bg-[#fef3c7] text-[#92400e]",
         (view.group === "paas" || view.group === "self_hosted") && "bg-[#f3f4f8] text-[#4b5163]",
         view.group === "unset" && "text-[#a0a4b3] hover:text-[#5b4ce6]",
       )}

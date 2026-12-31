@@ -49,3 +49,14 @@ test("the table filters on the derived kind / hosting keys and shows a chip, not
   assert.match(src, /<KindChip view=\{kindView\}/);
   assert.doesNotMatch(src, /field=\{platformKind\}/);
 });
+
+test("integration tool records and platform_kind=integration classify as Integration at read time", () => {
+  const tool = platformKindView({ name: "MuleSoft", type: "tool", properties: { tool_kind: "ipaas" } });
+  assert.equal(tool.group, "integration");
+  assert.equal(tool.chip, "Integration · ipaas");
+  const bare = platformKindView({ name: "Azure API Management", type: "tool", properties: {} });
+  assert.equal(bare.group, "integration");
+  assert.equal(bare.chip, "Integration");
+  const plat = platformKindView({ name: "Boomi", type: "cloud_service", properties: { platform_kind: "integration" } });
+  assert.equal(plat.group, "integration");
+});

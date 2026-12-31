@@ -159,7 +159,7 @@ export function rowFromObject(object: MinEAObject): CatalogRow | null {
     kind = "application";
   } else if (object.type === "model") {
     kind = "runtime";
-  } else if (object.type === "cloud_service") {
+  } else if (object.type === "cloud_service" || object.type === "tool") {
     kind = "platform";
   }
   if (!kind) return null;

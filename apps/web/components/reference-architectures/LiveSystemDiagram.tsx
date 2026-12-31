@@ -48,7 +48,7 @@ export function LiveSystemDiagram({
   const queryClient = useQueryClient();
   const enabled = useAuthQueryEnabled();
   const urlDepth = parseSystemDiagramDepth(searchParams?.get("depth"));
-  const [localDepth, setLocalDepth] = useState<SystemDiagramDepth>(urlDepth);
+  const [localDepth, setLocalDepth] = useState<SystemDiagramDepth>(embedded ? 1 : urlDepth);
   const depth = embedded ? localDepth : urlDepth;
   const [optimisticLayout, setOptimisticLayout] = useState<SystemArchitectureLayout | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);

@@ -7,6 +7,8 @@ import {
   deleteLayerFromLayout,
   groupSystemArchitectureLayouts,
   hideSystemInLayout,
+  insertLayerInLayout,
+  moveHorizontalLayerStep,
   isSystemArchitectureObject,
   isSystemArchitectureProperties,
   layoutFromLiveResult,
@@ -23,6 +25,7 @@ import {
   groupBlueprintFamilies,
 } from "./versioning";
 import { workspaceHasApprovedBlueprint } from "../ai/agents-page";
+import { buildSystemDiagramSpec, classifySystemLayer } from "./system-diagram";
 
 function makeObj(
   id: string,
@@ -380,5 +383,66 @@ describe("system-layout: live merge, editing, legacy copies & reference filterin
     );
     assert.equal(workspaceHasApprovedBlueprint([legacyCurrent, newSystemLayout]), false);
     assert.equal(workspaceHasApprovedBlueprint(all), true);
+  });
+
+  it("inserts a custom layer at any horizontal position and moves layers up/down", () => {
+    const initial = mergeSystemDiagramWithLayout({
+      selectedId: "sf",
+      objects: baseObjects,
+      relationships: baseRels,
+      depth: 1,
+      savedLayout: null,
+    })!;
+    let layout = layoutFromLiveResult(initial);
+    const beforeH = layout.layers.filter((l) => l.kind !== "pillar").map((l) => l.id);
+    layout = insertLayerInLayout(layout, 1, "custom-mid", "Middle tier");
+    const afterInsert = layout.layers.filter((l) => l.kind !== "pillar").map((l) => l.id);
+    assert.equal(afterInsert[1], "custom-mid");
+    assert.equal(afterInsert.length, beforeH.length + 1);
+
+    layout = moveHorizontalLayerStep(layout, "custom-mid", "up");
+    assert.equal(layout.layers.filter((l) => l.kind !== "pillar")[0]?.id, "custom-mid");
+    layout = moveHorizontalLayerStep(layout, "custom-mid", "down");
+    assert.equal(layout.layers.filter((l) => l.kind !== "pillar")[1]?.id, "custom-mid");
+  });
+
+  it("merges two-way relationships into one bidirectional edge with combined label and both relationship IDs", () => {
+    const jde = makeObj("jde", "JD Edwards", "application", { category: "ERP" });
+    const mule = makeObj("mule", "MuleSoft", "tool", { category: "Integration" });
+    const twoWayRels = [
+      makeRel("r-fwd", "jde", "mule", "sends_data_to"),
+      makeRel("r-rev", "mule", "jde", "sends_data_to"),
+    ];
+    const spec = buildSystemDiagramSpec({
+      selectedId: "jde",
+      depth: 1,
+      objects: [jde, mule],
+      relationships: twoWayRels,
+    })!;
+    assert.equal(spec.spec.flows.length, 1);
+    assert.equal(spec.spec.flows[0]?.bidirectional, true);
+    assert.equal(spec.spec.flows[0]?.label, "Sends & receives data");
+    assert.deepEqual(spec.flowLinks[0]?.relationshipIds.sort(), ["r-fwd", "r-rev"]);
+    assert.equal(classifySystemLayer(mule, twoWayRels, "jde"), "integration");
+    const intPlat = makeObj("boomi", "Boomi", "cloud_service", { platform_kind: "integration" });
+    assert.equal(classifySystemLayer(intPlat, [], "jde"), "integration");
+  });
+
+  it("does not emit false identity gap when an app signs in via identity provider or SSO relationship", () => {
+    const entra = makeObj("entra", "Entra ID", "cloud_service", { category: "Identity" });
+    const appA = makeObj("app-a", "App A", "application");
+    const appB = makeObj("app-b", "App B", "application", { sso_provider: "Entra ID" });
+    const rels = [
+      makeRel("auth-1", "app-a", "entra", "authenticates_via"),
+      makeRel("link-ab", "app-a", "app-b", "sends_data_to"),
+    ];
+    const spec = buildSystemDiagramSpec({
+      selectedId: "app-a",
+      depth: 1,
+      objects: [appA, appB, entra],
+      relationships: rels,
+    })!;
+    const idGaps = spec.gaps.filter((g) => g.kind === "identity");
+    assert.equal(idGaps.length, 0);
   });
 });

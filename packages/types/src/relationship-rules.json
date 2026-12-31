@@ -1093,5 +1093,35 @@
     "aligns_to",
     "roadmap_item",
     "reference_architecture"
+  ],
+  [
+    "sends_data_to",
+    "application",
+    "tool"
+  ],
+  [
+    "sends_data_to",
+    "tool",
+    "application"
+  ],
+  [
+    "sends_data_to",
+    "solution",
+    "tool"
+  ],
+  [
+    "sends_data_to",
+    "tool",
+    "solution"
+  ],
+  [
+    "sends_data_to",
+    "technical_capability",
+    "tool"
+  ],
+  [
+    "sends_data_to",
+    "tool",
+    "technical_capability"
   ]
 ]
