@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
-  Check,
   ChevronDown,
   ChevronUp,
   Download,
@@ -14,7 +12,6 @@ import {
   Loader2,
   Pencil,
   Plus,
-  Search,
   X,
 } from "lucide-react";
 import type { MinEAObject, Relationship } from "@minea/types";
@@ -53,6 +50,8 @@ import {
   moveSystemInLayout,
   placeAddedRoleSystemInLayout,
   renameLayerInLayout,
+  resizeBoxInLayout,
+  resizeLayerInLayout,
   reorderHorizontalLayersInLayout,
   restoreHiddenSystemInLayout,
   type MergedSystemDiagramResult,
@@ -146,6 +145,18 @@ interface LayerDragState {
   beforeLayerId: string | null;
 }
 
+
+/** Kind shown on a diagram box chip. Integration tools say "Integration", as on Platforms & cloud. */
+function diagramKindLabel(obj: MinEAObject, preferCategory = false): string {
+  const cat =
+    typeof obj.properties?.category === "string" && obj.properties.category.trim()
+      ? obj.properties.category.trim()
+      : "";
+  if (obj.type === "tool" || /^integration infra(structure)?$/i.test(cat)) return "Integration";
+  if (preferCategory && cat) return cat;
+  return uiTypeLabel(obj.type, true);
+}
+
 export function SystemDiagramPreview({
   result,
   depth,
@@ -157,7 +168,7 @@ export function SystemDiagramPreview({
   hasSavedLayout = false,
   backupHref,
   backupCount = 0,
-  onChangeSystem,
+  onChangeSystem: _onChangeSystem,
   onChangeDepth,
   onSaveLayout,
   onRelationshipCreated,
@@ -172,6 +183,12 @@ export function SystemDiagramPreview({
 
   const [exporting, setExporting] = useState(false);
   const [hoveredRoleId, setHoveredRoleId] = useState<string | null>(null);
+  const [resizePreview, setResizePreview] = useState<
+    | { kind: "box"; systemId: string; width_px?: number; min_height?: number }
+    | { kind: "layer"; layerId: string; width_px?: number; min_height?: number }
+    | null
+  >(null);
+  const resizePreviewRef = useRef<typeof resizePreview>(null);
   const [linkingGap, setLinkingGap] = useState<RefArchRoleGap | null>(null);
   /** A clicked system box: the standard Add Relationship form opens with it as the source. */
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
@@ -189,9 +206,7 @@ export function SystemDiagramPreview({
   // Add role -> Pick a system -> standard RelationshipForm
   const [addingRoleLayerId, setAddingRoleLayerId] = useState<string | null>(null);
   const [newRoleName, setNewRoleName] = useState("");
-  const [pickingSystemFor, setPickingSystemFor] = useState<{ layerId: string; layerName: string; roleName: string } | null>(null);
-  const [systemPickerSearch, setSystemPickerSearch] = useState("");
-  const [pickedSystemId, setPickedSystemId] = useState<string | null>(null);
+  const [addSearchIndex, setAddSearchIndex] = useState(0);
   const [pendingRoleRel, setPendingRoleRel] = useState<{
     layerId: string;
     roleName: string;
@@ -349,7 +364,9 @@ export function SystemDiagramPreview({
       ro.disconnect();
       window.clearTimeout(t);
     };
-  }, [recomputeFlows, spec.layers]);
+    for (const el of roleRefs.current.values()) ro.observe(el);
+    for (const el of layerBoxRefs.current.values()) ro.observe(el);
+  }, [recomputeFlows, spec.layers, resizePreview, effectiveLayout.boxSizes]);
 
   const handleExportPng = async () => {
     if (exporting) return;
@@ -446,10 +463,233 @@ export function SystemDiagramPreview({
     return { targetLayerId, beforeSystemId };
   };
 
+
+  const canvasScale = () => {
+    const container = canvasRef.current;
+    if (!container) return 1;
+    const layoutW = parseFloat(getComputedStyle(container).width);
+    const rectW = container.getBoundingClientRect().width;
+    return layoutW > 0 && rectW > 0 ? rectW / layoutW : 1;
+  };
+
+  const startBoxResize = (
+    e: React.PointerEvent,
+    systemId: string,
+    mode: "width" | "height" | "both"
+  ) => {
+    if (!editable || e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const cardEl = roleRefs.current.get("sys-" + systemId);
+    if (!cardEl) return;
+    const scale = canvasScale() || 1;
+    const rect = cardEl.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = rect.width / scale;
+    const startH = rect.height / scale;
+    let moved = false;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = mode === "width" ? "ew-resize" : mode === "height" ? "ns-resize" : "nwse-resize";
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      if (!moved && Math.hypot(dx, dy) < 2) return;
+      moved = true;
+      ev.preventDefault();
+      const next: { kind: "box"; systemId: string; width_px?: number; min_height?: number } = { kind: "box", systemId };
+      if (mode === "width" || mode === "both") next.width_px = Math.round(Math.min(1800, Math.max(96, startW + dx)));
+      if (mode === "height" || mode === "both") next.min_height = Math.round(Math.min(480, Math.max(48, startH + dy)));
+      resizePreviewRef.current = next;
+      setResizePreview(next);
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = "";
+    };
+    const onCancel = () => {
+      cleanup();
+      resizePreviewRef.current = null;
+      setResizePreview(null);
+    };
+    const onUp = () => {
+      const preview = resizePreviewRef.current;
+      cleanup();
+      resizePreviewRef.current = null;
+      setResizePreview(null);
+      if (!moved || !preview || preview.kind !== "box" || !onSaveLayout) return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => (suppressClickRef.current = false), 0);
+      onSaveLayout(
+        resizeBoxInLayout(layoutRef.current, systemId, {
+          ...(preview.width_px !== undefined ? { width_px: preview.width_px } : {}),
+          ...(preview.min_height !== undefined ? { min_height: preview.min_height } : {}),
+        })
+      );
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const startLayerSizeResize = (e: React.PointerEvent, layerId: string, mode: "width" | "height") => {
+    if (!editable || e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const el = layerBoxRefs.current.get(layerId);
+    if (!el) return;
+    const scale = canvasScale() || 1;
+    const rect = el.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = rect.width / scale;
+    const startH = rect.height / scale;
+    let moved = false;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = mode === "width" ? "ew-resize" : "ns-resize";
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      if (!moved && Math.hypot(dx, dy) < 2) return;
+      moved = true;
+      ev.preventDefault();
+      const next =
+        mode === "width"
+          ? { kind: "layer" as const, layerId, width_px: Math.round(Math.min(520, Math.max(140, startW + dx))) }
+          : { kind: "layer" as const, layerId, min_height: Math.round(Math.min(900, Math.max(80, startH + dy))) };
+      resizePreviewRef.current = next;
+      setResizePreview(next);
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = "";
+    };
+    const onCancel = () => {
+      cleanup();
+      resizePreviewRef.current = null;
+      setResizePreview(null);
+    };
+    const onUp = () => {
+      const preview = resizePreviewRef.current;
+      cleanup();
+      resizePreviewRef.current = null;
+      setResizePreview(null);
+      if (!moved || !preview || preview.kind !== "layer" || !onSaveLayout) return;
+      suppressClickRef.current = true;
+      window.setTimeout(() => (suppressClickRef.current = false), 0);
+      onSaveLayout(
+        resizeLayerInLayout(layoutRef.current, layerId, {
+          ...(preview.width_px !== undefined ? { width_px: preview.width_px } : {}),
+          ...(preview.min_height !== undefined ? { min_height: preview.min_height } : {}),
+        })
+      );
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const boxSizeOf = (systemId: string) => {
+    const saved = effectiveLayout.boxSizes?.[systemId];
+    if (resizePreview?.kind === "box" && resizePreview.systemId === systemId) {
+      return {
+        width_px: resizePreview.width_px ?? saved?.width_px,
+        min_height: resizePreview.min_height ?? saved?.min_height,
+      };
+    }
+    return saved;
+  };
+
+  const renderBoxResizeHandles = (systemId: string, name: string, pillar: boolean) => {
+    if (!editable) return null;
+    const show = hoveredRoleId === "sys-" + systemId || (resizePreview?.kind === "box" && resizePreview.systemId === systemId);
+    const vis = show ? "opacity-100" : "opacity-0 pointer-events-none";
+    return (
+      <>
+        {!pillar && (
+          <span
+            data-resize-handle="box-width"
+            data-testid={"sys-resize-w-" + systemId}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={"Resize width of " + name}
+            title="Drag to resize width (double-click to reset)"
+            onPointerDown={(e) => startBoxResize(e, systemId, "width")}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (onSaveLayout) onSaveLayout(resizeBoxInLayout(layoutRef.current, systemId, { width_px: null }));
+            }}
+            style={{ touchAction: "none" }}
+            className={cn(
+              "absolute z-20 -right-[3px] top-[calc(50%+8px)] bottom-[16px] w-[7px] flex items-center justify-center cursor-ew-resize",
+              vis
+            )}
+          >
+            <span className="w-[3px] h-full max-h-[24px] rounded-full bg-slate-300/90" />
+          </span>
+        )}
+        <span
+          data-resize-handle="box-height"
+          data-testid={"sys-resize-h-" + systemId}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={"Resize height of " + name}
+          title="Drag to resize height (double-click to reset)"
+          onPointerDown={(e) => startBoxResize(e, systemId, "height")}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (onSaveLayout) onSaveLayout(resizeBoxInLayout(layoutRef.current, systemId, { min_height: null }));
+          }}
+          style={{ touchAction: "none" }}
+          className={cn(
+            "absolute z-20 -bottom-[3px] left-[14px] right-[calc(50%+10px)] h-[7px] flex items-center justify-center cursor-ns-resize",
+            vis
+          )}
+        >
+          <span className="h-[3px] w-full max-w-[36px] rounded-full bg-slate-300/90" />
+        </span>
+        <span
+          data-resize-handle="box-corner"
+          data-testid={"sys-resize-corner-" + systemId}
+          role="button"
+          aria-label={"Resize " + name}
+          title={pillar ? "Drag to resize height (double-click to reset)" : "Drag to resize width and height (double-click to reset)"}
+          onPointerDown={(e) => startBoxResize(e, systemId, pillar ? "height" : "both")}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            if (onSaveLayout) {
+              onSaveLayout(
+                resizeBoxInLayout(layoutRef.current, systemId, pillar ? { min_height: null } : { width_px: null, min_height: null })
+              );
+            }
+          }}
+          style={{ touchAction: "none" }}
+          className={cn("absolute z-30 right-[2px] bottom-[2px] w-[14px] h-[14px] flex items-end justify-end", pillar ? "cursor-ns-resize" : "cursor-nwse-resize", vis)}
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+            <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </span>
+      </>
+    );
+  };
+
   const startCardDrag = (e: React.PointerEvent, systemId: string) => {
     if (!editable || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest("button, a, input, select, textarea")) return;
+    if (target?.closest("button, a, input, select, textarea, [data-resize-handle]")) return;
     e.preventDefault();
     const prevUserSelect = document.body.style.userSelect;
     document.body.style.userSelect = "none";
@@ -563,10 +803,18 @@ export function SystemDiagramPreview({
     window.addEventListener("pointercancel", onUp);
   };
 
+
+  const chooseSystemForLayer = (layerId: string, target: MinEAObject) => {
+    setPendingRoleRel({ layerId, roleName: "", target });
+    setAddingRoleLayerId(null);
+    setNewRoleName("");
+    setAddSearchIndex(0);
+  };
+
   // ─── Picker choices for Add Role ────────────────────────────────────────────
   const pickableSystems = useMemo(() => {
     const source = allObjects.length > 0 ? allObjects : Array.from(objectsById.values());
-    const q = systemPickerSearch.trim().toLowerCase();
+    const q = newRoleName.trim().toLowerCase();
     return source
       .filter((o) => o.id !== selectedObject.id && isArchitecturalObject(o))
       .filter((o) => {
@@ -575,7 +823,7 @@ export function SystemDiagramPreview({
         return o.name.toLowerCase().includes(q) || vendor.includes(q) || uiTypeLabel(o.type, true).toLowerCase().includes(q);
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [allObjects, objectsById, selectedObject.id, systemPickerSearch]);
+  }, [allObjects, objectsById, selectedObject.id, newRoleName]);
 
   // ─── Relationships for the Remove Box dialog ────────────────────────────────
   const removingBoxRelationships = useMemo(() => {
@@ -964,30 +1212,16 @@ export function SystemDiagramPreview({
 
       {/* Scope & hint toolbar */}
       {!compact && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              data-testid="system-change-btn"
-              onClick={onChangeSystem}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              All systems
-            </button>
-            {depthToggle}
-          </div>
-
-          {editable ? (
-            <p className="text-xs text-slate-500" data-testid="system-edit-hint">
-              Drag to arrange · Click a box to connect · Click a line to remove
-            </p>
-          ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2" data-testid="system-toolbar">
+          {!editable ? (
             <p className="text-xs text-slate-500 inline-flex items-center gap-1.5" data-testid="system-view-only-note">
               <Eye className="w-3.5 h-3.5 text-slate-400" />
               View only · Ask a workspace editor to arrange or connect systems
             </p>
+          ) : (
+            <span />
           )}
+          <div className="ml-auto">{depthToggle}</div>
         </div>
       )}
 
@@ -1010,6 +1244,7 @@ export function SystemDiagramPreview({
                 wordBreak: "normal",
                 overflowWrap: "normal",
                 hyphens: "none",
+                paddingRight: 88,
                 ...(fitted
                   ? {
                       width: fit.width!,
@@ -1042,6 +1277,13 @@ export function SystemDiagramPreview({
                       borderColor: PILLAR_SURFACE.border,
                       borderTopWidth: PILLAR_SURFACE.topBar,
                       borderTopColor: PILLAR_ACCENT.accent,
+                      ...(() => {
+                        const w =
+                          resizePreview?.kind === "layer" && resizePreview.layerId === pillar.id && resizePreview.width_px !== undefined
+                            ? resizePreview.width_px
+                            : pillar.width_px;
+                        return w ? { width: w } : {};
+                      })(),
                     }}
                   >
                     <div className="flex items-start justify-between gap-1">
@@ -1076,6 +1318,27 @@ export function SystemDiagramPreview({
                       )}
                     </div>
 
+
+                    {editable && (
+                      <span
+                        data-resize-handle="pillar-width"
+                        data-testid={"sys-pillar-resize-" + pillar.id}
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={"Resize width of " + pillar.name}
+                        title="Drag to resize width (double-click to reset)"
+                        onPointerDown={(e) => startLayerSizeResize(e, pillar.id, "width")}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (onSaveLayout) onSaveLayout(resizeLayerInLayout(layoutRef.current, pillar.id, { width_px: null }));
+                        }}
+                        style={{ touchAction: "none" }}
+                        className="absolute z-20 -right-[5px] top-6 bottom-6 w-[10px] flex items-center justify-center cursor-ew-resize"
+                      >
+                        <span className="w-[3px] h-8 rounded-full bg-slate-300" />
+                      </span>
+                    )}
                     <div className="flex flex-col gap-2.5 mt-1">
                       {pillar.roles.map((role) => {
                         const obj = role.object_ids[0] ? objectsById.get(role.object_ids[0]) : undefined;
@@ -1128,6 +1391,7 @@ export function SystemDiagramPreview({
                               borderTopWidth: LAYER_SURFACE.roleTopBar,
                               borderTopColor: PILLAR_ACCENT.accent,
                               ...(editable ? { touchAction: "none" } : {}),
+                              ...(boxSizeOf(obj.id)?.min_height ? { minHeight: boxSizeOf(obj.id)!.min_height } : {}),
                             }}
                             className={cn(
                               "relative z-10 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-xs transition-all",
@@ -1179,7 +1443,7 @@ export function SystemDiagramPreview({
                                   color: PILLAR_ACCENT.chipText,
                                 }}
                               >
-                                {uiTypeLabel(obj.type, true)}
+                                {diagramKindLabel(obj)}
                                 {lifecycle ? " · " + lifecycle : ""}
                               </span>
                               {roleLabel && (
@@ -1189,67 +1453,98 @@ export function SystemDiagramPreview({
                               )}
                               {ssoBadge(role.id)}
                             </div>
+                            {renderBoxResizeHandles(obj.id, obj.name, true)}
                           </div>
                         );
                       })}
 
-                      {editable && addingRoleLayerId === pillar.id ? (
-                        <div className="rounded-xl border border-indigo-300 bg-white p-2.5 space-y-2" data-testid="sys-add-role-inline">
-                          <input
-                            type="text"
-                            autoFocus
-                            data-testid="sys-add-role-input"
-                            value={newRoleName}
-                            onChange={(e) => setNewRoleName(e.target.value)}
-                            placeholder="Label (optional)…"
-                            className="w-full rounded-md border border-slate-200 px-2 py-1 text-xs focus:outline-none focus:border-indigo-400"
-                          />
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              data-testid="sys-add-role-pick-btn"
-                              onClick={() => {
-                                setPickingSystemFor({
-                                  layerId: pillar.id,
-                                  layerName: pillar.name,
-                                  roleName: newRoleName.trim(),
-                                });
-                                setSystemPickerSearch("");
-                                setPickedSystemId(null);
-                                setAddingRoleLayerId(null);
-                              }}
-                              className="px-2 py-1 rounded-md bg-[#5b4ce6] text-white text-[11px] font-semibold hover:bg-[#4c3ed4]"
+                      {editable && addingRoleLayerId === pillar.id && (
+                            <div
+                              data-testid="sys-add-role-inline"
+                              className="relative z-30 rounded-xl border border-indigo-300 bg-white p-2.5 flex flex-col gap-2 shadow-xs"
                             >
-                              Pick a system →
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAddingRoleLayerId(null);
-                                setNewRoleName("");
-                              }}
-                              className="px-1.5 py-1 text-[11px] text-slate-500 hover:text-slate-800"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        editable && (
-                          <button
-                            type="button"
-                            data-testid={"sys-add-role-" + pillar.id}
-                            onClick={() => {
-                              setAddingRoleLayerId(pillar.id);
-                              setNewRoleName("");
-                            }}
-                            className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-violet-700 hover:text-violet-900"
-                          >
-                            <Plus className="w-3 h-3" />
-                            Add system
-                          </button>
-                        )
-                      )}
+                              <input
+                                type="search"
+                                autoFocus
+                                role="combobox"
+                                aria-expanded="true"
+                                aria-label="Search systems in your map"
+                                data-testid="sys-add-role-input"
+                                value={newRoleName}
+                                onChange={(e) => {
+                                  setNewRoleName(e.target.value);
+                                  setAddSearchIndex(0);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "ArrowDown") {
+                                    e.preventDefault();
+                                    setAddSearchIndex((i) => Math.min(i + 1, Math.max(0, pickableSystems.length - 1)));
+                                  } else if (e.key === "ArrowUp") {
+                                    e.preventDefault();
+                                    setAddSearchIndex((i) => Math.max(0, i - 1));
+                                  } else if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    const pick = pickableSystems[addSearchIndex] ?? pickableSystems[0];
+                                    if (pick) chooseSystemForLayer(pillar.id, pick);
+                                  } else if (e.key === "Escape") {
+                                    setAddingRoleLayerId(null);
+                                    setNewRoleName("");
+                                  }
+                                }}
+                                placeholder="Search systems…"
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+                              />
+                              <div
+                                role="listbox"
+                                data-testid="sys-add-role-results"
+                                className="max-h-48 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200"
+                              >
+                                {pickableSystems.length === 0 ? (
+                                  <p className="px-3 py-3 text-center text-xs text-slate-400">
+                                    No matching systems found in your map.
+                                  </p>
+                                ) : (
+                                  pickableSystems.slice(0, 12).map((sys, idx) => {
+                                    const alreadyHere = visibleNodeIds.has(sys.id);
+                                    const lifecycle = formatLifecycleLabel(sys);
+                                    return (
+                                      <button
+                                        key={sys.id}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={idx === addSearchIndex}
+                                        data-testid={"sys-add-role-option-" + sys.id}
+                                        onClick={() => chooseSystemForLayer(pillar.id, sys)}
+                                        className={cn(
+                                          "w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition-colors",
+                                          idx === addSearchIndex ? "bg-indigo-50 text-indigo-900" : "hover:bg-slate-50 text-slate-800"
+                                        )}
+                                      >
+                                        <span className="min-w-0">
+                                          <span className="block font-semibold truncate">{sys.name}</span>
+                                          <span className="block text-[11px] text-slate-500">
+                                            {diagramKindLabel(sys)}
+                                            {lifecycle ? " · " + lifecycle : ""}
+                                            {alreadyHere ? " · Already on this diagram" : ""}
+                                          </span>
+                                        </span>
+                                      </button>
+                                    );
+                                  })
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAddingRoleLayerId(null);
+                                  setNewRoleName("");
+                                }}
+                                className="self-start px-1.5 py-0.5 text-[11px] text-slate-500 hover:text-slate-800"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
                     </div>
                   </div>
                 );
@@ -1295,6 +1590,13 @@ export function SystemDiagramPreview({
                       style={{
                         backgroundColor: isDropTarget ? undefined : LAYER_SURFACE.fill,
                         borderColor: isDropTarget ? undefined : LAYER_SURFACE.border,
+                        ...(() => {
+                          const h =
+                            resizePreview?.kind === "layer" && resizePreview.layerId === layer.id && resizePreview.min_height !== undefined
+                              ? resizePreview.min_height
+                              : layer.min_height;
+                          return h ? { minHeight: h } : {};
+                        })(),
                       }}
                     >
                       {isLayerDropBefore && (
@@ -1305,6 +1607,27 @@ export function SystemDiagramPreview({
                         className="pointer-events-none absolute left-0 top-0 bottom-0 rounded-l-2xl"
                         style={{ width: LAYER_SURFACE.stripe, backgroundColor: acc.accent }}
                       />
+                      {editable && (
+                        <span
+                          data-resize-handle="layer-height"
+                          data-testid={"sys-layer-resize-" + layer.id}
+                          role="separator"
+                          aria-orientation="horizontal"
+                          aria-label={"Resize height of " + layer.name}
+                          title="Drag to resize height (double-click to reset)"
+                          onPointerDown={(e) => startLayerSizeResize(e, layer.id, "height")}
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            if (onSaveLayout) onSaveLayout(resizeLayerInLayout(layoutRef.current, layer.id, { min_height: null }));
+                          }}
+                          style={{ touchAction: "none" }}
+                          className="absolute z-20 left-8 right-8 -bottom-[4px] h-[8px] flex items-center justify-center cursor-ns-resize"
+                        >
+                          <span className="h-[3px] w-10 rounded-full bg-slate-300" />
+                        </span>
+                      )}
+
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-1.5 min-w-0">
                           {editable && (
@@ -1413,9 +1736,8 @@ export function SystemDiagramPreview({
                       ) : (
                         <div
                           data-diagram-grid
-                          className="grid"
+                          className="flex flex-wrap items-stretch"
                           style={{
-                            gridTemplateColumns: "repeat(" + colCount + ", minmax(0, 1fr))",
                             gap: (colCount >= 4 ? Math.min(colGap, 68) : colGap) + "px",
                           }}
                         >
@@ -1459,10 +1781,7 @@ export function SystemDiagramPreview({
                             const roleLabel = roleLabels[obj.id];
                             const lifecycle = formatLifecycleLabel(obj);
                             const isRetiring = lifecycle === "Retiring";
-                            const category =
-                              typeof obj.properties?.category === "string" && obj.properties.category.trim()
-                                ? obj.properties.category.trim()
-                                : uiTypeLabel(obj.type, true);
+                            const category = diagramKindLabel(obj, true);
 
                             return (
                               <div
@@ -1491,6 +1810,10 @@ export function SystemDiagramPreview({
                                   borderTopWidth: LAYER_SURFACE.roleTopBar,
                                   borderTopColor: isSelected ? "#5b4ce6" : acc.accent,
                                   ...(editable ? { touchAction: "none" } : {}),
+                                  ...(boxSizeOf(obj.id)?.width_px
+                                    ? { width: boxSizeOf(obj.id)!.width_px, flex: "0 0 auto" }
+                                    : { flex: "1 1 0", minWidth: 140 }),
+                                  ...(boxSizeOf(obj.id)?.min_height ? { minHeight: boxSizeOf(obj.id)!.min_height } : {}),
                                 }}
                               >
                                 <div className="flex items-start justify-between gap-1.5">
@@ -1560,6 +1883,7 @@ export function SystemDiagramPreview({
                                   )}
                                   {ssoBadge(role.id)}
                                 </div>
+                                {renderBoxResizeHandles(obj.id, obj.name, false)}
                               </div>
                             );
                           })}
@@ -1567,62 +1891,88 @@ export function SystemDiagramPreview({
                           {editable && addingRoleLayerId === layer.id && (
                             <div
                               data-testid="sys-add-role-inline"
-                              className="relative z-10 rounded-xl border border-indigo-300 bg-white p-3 flex flex-col justify-center gap-2 shadow-xs"
+                              className="relative z-30 rounded-xl border border-indigo-300 bg-white p-2.5 flex flex-col gap-2 shadow-xs"
                             >
                               <input
-                                type="text"
+                                type="search"
                                 autoFocus
+                                role="combobox"
+                                aria-expanded="true"
+                                aria-label="Search systems in your map"
                                 data-testid="sys-add-role-input"
                                 value={newRoleName}
-                                onChange={(e) => setNewRoleName(e.target.value)}
+                                onChange={(e) => {
+                                  setNewRoleName(e.target.value);
+                                  setAddSearchIndex(0);
+                                }}
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
-                                    setPickingSystemFor({
-                                      layerId: layer.id,
-                                      layerName: layer.name,
-                                      roleName: newRoleName.trim(),
-                                    });
-                                    setSystemPickerSearch("");
-                                    setPickedSystemId(null);
-                                    setAddingRoleLayerId(null);
-                                  }
-                                  if (e.key === "Escape") {
+                                  if (e.key === "ArrowDown") {
+                                    e.preventDefault();
+                                    setAddSearchIndex((i) => Math.min(i + 1, Math.max(0, pickableSystems.length - 1)));
+                                  } else if (e.key === "ArrowUp") {
+                                    e.preventDefault();
+                                    setAddSearchIndex((i) => Math.max(0, i - 1));
+                                  } else if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    const pick = pickableSystems[addSearchIndex] ?? pickableSystems[0];
+                                    if (pick) chooseSystemForLayer(layer.id, pick);
+                                  } else if (e.key === "Escape") {
                                     setAddingRoleLayerId(null);
                                     setNewRoleName("");
                                   }
                                 }}
-                                placeholder="Label (optional, e.g. Billing warehouse)…"
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+                                placeholder="Search systems…"
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
                               />
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  data-testid="sys-add-role-pick-btn"
-                                  onClick={() => {
-                                    setPickingSystemFor({
-                                      layerId: layer.id,
-                                      layerName: layer.name,
-                                      roleName: newRoleName.trim(),
-                                    });
-                                    setSystemPickerSearch("");
-                                    setPickedSystemId(null);
-                                    setAddingRoleLayerId(null);
-                                  }}
-                                  className="px-2.5 py-1 rounded-md bg-[#5b4ce6] text-white text-xs font-semibold hover:bg-[#4c3ed4]"
-                                >
-                                  Pick a system →
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAddingRoleLayerId(null);
-                                    setNewRoleName("");
-                                  }}
-                                  className="px-2 py-1 text-xs text-slate-500 hover:text-slate-800"
-                                >
-                                  Cancel
-                                </button>
+                              <div
+                                role="listbox"
+                                data-testid="sys-add-role-results"
+                                className="max-h-48 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200"
+                              >
+                                {pickableSystems.length === 0 ? (
+                                  <p className="px-3 py-3 text-center text-xs text-slate-400">
+                                    No matching systems found in your map.
+                                  </p>
+                                ) : (
+                                  pickableSystems.slice(0, 12).map((sys, idx) => {
+                                    const alreadyHere = visibleNodeIds.has(sys.id);
+                                    const lifecycle = formatLifecycleLabel(sys);
+                                    return (
+                                      <button
+                                        key={sys.id}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={idx === addSearchIndex}
+                                        data-testid={"sys-add-role-option-" + sys.id}
+                                        onClick={() => chooseSystemForLayer(layer.id, sys)}
+                                        className={cn(
+                                          "w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition-colors",
+                                          idx === addSearchIndex ? "bg-indigo-50 text-indigo-900" : "hover:bg-slate-50 text-slate-800"
+                                        )}
+                                      >
+                                        <span className="min-w-0">
+                                          <span className="block font-semibold truncate">{sys.name}</span>
+                                          <span className="block text-[11px] text-slate-500">
+                                            {diagramKindLabel(sys)}
+                                            {lifecycle ? " · " + lifecycle : ""}
+                                            {alreadyHere ? " · Already on this diagram" : ""}
+                                          </span>
+                                        </span>
+                                      </button>
+                                    );
+                                  })
+                                )}
                               </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAddingRoleLayerId(null);
+                                  setNewRoleName("");
+                                }}
+                                className="self-start px-1.5 py-0.5 text-[11px] text-slate-500 hover:text-slate-800"
+                              >
+                                Cancel
+                              </button>
                             </div>
                           )}
                         </div>
@@ -1790,117 +2140,6 @@ export function SystemDiagramPreview({
           <span className="font-semibold text-slate-500">BuboMap · Architecture</span>
         </div>
       </div>
-
-      {/* Add role Step 2: Pick a real system (no empty unmapped roles) */}
-      {pickingSystemFor && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 px-4"
-          onClick={() => setPickingSystemFor(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Pick a system"
-            data-testid="sys-pick-system-modal"
-            className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900">Pick a system</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {pickingSystemFor.roleName ? pickingSystemFor.roleName + " · " : ""}
-                  {pickingSystemFor.layerName}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setPickingSystemFor(null)}
-                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-3">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  autoFocus
-                  data-testid="sys-pick-system-search"
-                  value={systemPickerSearch}
-                  onChange={(e) => setSystemPickerSearch(e.target.value)}
-                  placeholder="Search systems in your map…"
-                  className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-indigo-400"
-                />
-              </div>
-              <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200">
-                {pickableSystems.length === 0 ? (
-                  <p className="px-3 py-4 text-center text-xs text-slate-400">
-                    No matching systems found in your map.
-                  </p>
-                ) : (
-                  pickableSystems.map((sys) => {
-                    const selected = pickedSystemId === sys.id;
-                    const alreadyHere = visibleNodeIds.has(sys.id);
-                    const lifecycle = formatLifecycleLabel(sys);
-                    return (
-                      <button
-                        key={sys.id}
-                        type="button"
-                        data-testid={"sys-pick-option-" + sys.id}
-                        onClick={() => setPickedSystemId(sys.id)}
-                        className={cn(
-                          "w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left text-xs transition-colors",
-                          selected ? "bg-indigo-50 text-indigo-900" : "hover:bg-slate-50 text-slate-800"
-                        )}
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold truncate">{sys.name}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {uiTypeLabel(sys.type, true)}
-                            {lifecycle ? " · " + lifecycle : ""}
-                            {alreadyHere ? " · Already on this diagram" : ""}
-                          </div>
-                        </div>
-                        {selected && <Check className="w-4 h-4 text-[#5b4ce6] shrink-0" />}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-            <div className="px-5 py-3.5 border-t border-slate-100 flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setPickingSystemFor(null)}
-                className="flex-1 rounded-lg border border-slate-200 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                data-testid="sys-pick-system-continue"
-                disabled={!pickedSystemId}
-                onClick={() => {
-                  const target = pickedSystemId ? objectsById.get(pickedSystemId) : null;
-                  if (!target) return;
-                  setPendingRoleRel({
-                    layerId: pickingSystemFor.layerId,
-                    roleName: pickingSystemFor.roleName,
-                    target,
-                  });
-                  setPickingSystemFor(null);
-                }}
-                className="flex-1 rounded-lg bg-[#5b4ce6] hover:bg-[#4c3ed4] disabled:opacity-50 py-2 text-xs font-semibold text-white"
-              >
-                Continue
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Add role Step 3: Standard Add Relationship form pre-filled with the picked system */}
       {pendingRoleRel && (

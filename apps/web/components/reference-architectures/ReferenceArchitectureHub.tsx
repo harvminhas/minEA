@@ -117,7 +117,7 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
   const drawMode: "target" | "system" = section === "systems" ? "system" : "target";
   const [systemSearch, setSystemSearch] = useState("");
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
-  const [systemDepth, setSystemDepth] = useState<SystemDiagramDepth>(2);
+  const [systemDepth, setSystemDepth] = useState<SystemDiagramDepth>(1);
 
   const [prompt, setPrompt] = useState("");
   const [aiPreview, setAiPreview] = useState<SuggestedRefArchPattern | null>(null);
@@ -955,7 +955,7 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
                     <div>
                       <div className="flex items-start justify-between gap-2">
                         <Link
-                          href={liveSystemDiagramPath(basePath, fam.systemId, parsed?.source_depth ?? 2)}
+                          href={liveSystemDiagramPath(basePath, fam.systemId, parsed?.source_depth ?? 1)}
                           className="text-sm font-semibold text-slate-900 hover:text-[#5b4ce6] truncate"
                         >
                           {obj.name}
@@ -980,7 +980,7 @@ export function ReferenceArchitectureHub({ section = "reference" }: { section?: 
                           {systemCount > 0 ? `${systemCount} systems · ` : ""}{layerCount} {layerCount === 1 ? "layer" : "layers"}
                         </span>
                         <Link
-                          href={liveSystemDiagramPath(basePath, fam.systemId, parsed?.source_depth ?? 2)}
+                          href={liveSystemDiagramPath(basePath, fam.systemId, parsed?.source_depth ?? 1)}
                           className="font-semibold text-[#5b4ce6] hover:underline"
                         >
                           Open →

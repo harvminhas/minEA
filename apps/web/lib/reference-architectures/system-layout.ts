@@ -147,6 +147,28 @@ export interface SystemArchitectureLayout {
   pinnedSystemIds: string[];
   /** System object IDs already seen on this diagram; newly appearing map systems get a "New" tag. */
   knownSystemIds: string[];
+  /** Manually resized boxes, keyed by system object ID. */
+  boxSizes?: Record<string, SystemBoxSize>;
+}
+
+export interface SystemBoxSize {
+  width_px?: number;
+  min_height?: number;
+}
+
+
+function cleanBoxSizes(raw: unknown): Record<string, SystemBoxSize> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, SystemBoxSize> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k.trim() || !v || typeof v !== "object" || Array.isArray(v)) continue;
+    const rec = v as Record<string, unknown>;
+    const size: SystemBoxSize = {};
+    if (typeof rec.width_px === "number" && Number.isFinite(rec.width_px)) size.width_px = Math.round(rec.width_px);
+    if (typeof rec.min_height === "number" && Number.isFinite(rec.min_height)) size.min_height = Math.round(rec.min_height);
+    if (size.width_px !== undefined || size.min_height !== undefined) out[k.trim()] = size;
+  }
+  return out;
 }
 
 function uniqueStrings(arr: unknown): string[] {
@@ -227,6 +249,7 @@ export function parseSystemArchitectureLayout(
       source_depth: rec.source_depth === 1 ? 1 : 2,
       layers,
       roleLabels: cleanRoleLabels(rec.roleLabels),
+      boxSizes: cleanBoxSizes(rec.boxSizes),
       hiddenSystemIds: hidden,
       pinnedSystemIds: pinned,
       knownSystemIds: known,
@@ -276,6 +299,7 @@ export function parseSystemArchitectureLayout(
     hiddenSystemIds: [],
     pinnedSystemIds: [],
     knownSystemIds: uniqueStrings(knownSystemIds),
+    boxSizes: {},
   };
 }
 
@@ -313,6 +337,7 @@ export function layoutFromLiveResult(result: SystemDiagramResult): SystemArchite
     hiddenSystemIds: [],
     pinnedSystemIds: [],
     knownSystemIds: result.nodes.map((n) => n.id),
+    boxSizes: {},
   };
 }
 
@@ -493,10 +518,13 @@ export function mergeSystemDiagramWithLayout(input: {
       seenInLayer.add(objId);
       const obj = objectsById.get(objId);
       if (!obj) continue;
+      const boxSize = saved.boxSizes?.[obj.id];
       roles.push({
         id: roleIdFor(obj.id),
         name: obj.name,
         object_ids: [obj.id],
+        ...(boxSize?.width_px ? { width_weight: Math.max(0.4, boxSize.width_px / 180) } : {}),
+        ...(boxSize?.min_height ? { min_height: boxSize.min_height } : {}),
       });
     }
     for (const gap of visibleGaps) {
@@ -550,6 +578,7 @@ export function mergeSystemDiagramWithLayout(input: {
     hiddenSystemIds: saved.hiddenSystemIds.filter((id) => id !== input.selectedId && objectsById.has(id)),
     pinnedSystemIds: validPinned,
     knownSystemIds: uniqueStrings([...saved.knownSystemIds, ...visibleNodes.map((n) => n.id)]),
+    boxSizes: { ...(saved.boxSizes ?? {}) },
   };
 
   return {
@@ -793,5 +822,51 @@ export function placeAddedRoleSystemInLayout(
     knownSystemIds: layout.knownSystemIds.includes(systemId)
       ? layout.knownSystemIds
       : [...layout.knownSystemIds, systemId],
+  };
+}
+
+/** Set or clear a box's manual size. Passing null for a field resets it. */
+export function resizeBoxInLayout(
+  layout: SystemArchitectureLayout,
+  systemId: string,
+  patch: { width_px?: number | null; min_height?: number | null }
+): SystemArchitectureLayout {
+  const current = { ...(layout.boxSizes?.[systemId] ?? {}) };
+  if (patch.width_px !== undefined) {
+    if (patch.width_px === null) delete current.width_px;
+    else current.width_px = Math.round(patch.width_px);
+  }
+  if (patch.min_height !== undefined) {
+    if (patch.min_height === null) delete current.min_height;
+    else current.min_height = Math.round(patch.min_height);
+  }
+  const boxSizes = { ...(layout.boxSizes ?? {}) };
+  if (current.width_px === undefined && current.min_height === undefined) delete boxSizes[systemId];
+  else boxSizes[systemId] = current;
+  return { ...layout, boxSizes };
+}
+
+/** Set or clear a layer's manual width (pillars) or minimum height. */
+export function resizeLayerInLayout(
+  layout: SystemArchitectureLayout,
+  layerId: string,
+  patch: { width_px?: number | null; min_height?: number | null }
+): SystemArchitectureLayout {
+  if (!layout.layers.some((l) => l.id === layerId)) return layout;
+  return {
+    ...layout,
+    layers: layout.layers.map((l) => {
+      if (l.id !== layerId) return l;
+      const next = { ...l };
+      if (patch.width_px !== undefined) {
+        if (patch.width_px === null) delete next.width_px;
+        else next.width_px = Math.round(patch.width_px);
+      }
+      if (patch.min_height !== undefined) {
+        if (patch.min_height === null) delete next.min_height;
+        else next.min_height = Math.round(patch.min_height);
+      }
+      return next;
+    }),
   };
 }

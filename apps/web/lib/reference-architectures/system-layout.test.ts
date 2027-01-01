@@ -17,6 +17,8 @@ import {
   parseSystemArchitectureLayout,
   placeAddedRoleSystemInLayout,
   renameLayerInLayout,
+  resizeBoxInLayout,
+  resizeLayerInLayout,
   restoreHiddenSystemInLayout,
 } from "./system-layout";
 import {
@@ -444,5 +446,28 @@ describe("system-layout: live merge, editing, legacy copies & reference filterin
     })!;
     const idGaps = spec.gaps.filter((g) => g.kind === "identity");
     assert.equal(idGaps.length, 0);
+  });
+
+  it("persists resized box and layer sizes in system_layout and reads them back", () => {
+    const base = layoutFromLiveResult(
+      buildSystemDiagramSpec({
+        selectedId: "jde",
+        depth: 1,
+        objects: [makeObj("jde", "JD Edwards", "application")],
+        relationships: [],
+      })!
+    );
+    const sized = resizeLayerInLayout(
+      resizeBoxInLayout(base, "jde", { width_px: 260.4, min_height: 120 }),
+      base.layers[0]!.id,
+      { min_height: 220 }
+    );
+    const props = buildSystemLayoutProperties(sized);
+    const obj = makeObj("layout", "JD Edwards architecture", "reference_architecture", props);
+    const parsed = parseSystemArchitectureLayout(obj)!;
+    assert.deepEqual(parsed.boxSizes?.jde, { width_px: 260, min_height: 120 });
+    assert.equal(parsed.layers.find((l) => l.id === base.layers[0]!.id)?.min_height, 220);
+    const reset = resizeBoxInLayout(parsed, "jde", { width_px: null, min_height: null });
+    assert.equal(reset.boxSizes?.jde, undefined);
   });
 });

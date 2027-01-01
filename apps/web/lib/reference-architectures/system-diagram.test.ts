@@ -275,7 +275,9 @@ test("saved current-state copies are read-only snapshots with a link to the live
   assert.equal(liveSystemDiagramPath("/orgs/o/workspaces/w", "sf", 2), "/orgs/o/workspaces/w/architecture/systems/sf?depth=two");
   assert.equal(parseSystemDiagramDepth("direct"), 1);
   assert.equal(parseSystemDiagramDepth("two"), 2);
-  assert.equal(parseSystemDiagramDepth(null), 2);
+  assert.equal(parseSystemDiagramDepth(null), 1);
+  assert.equal(parseSystemDiagramDepth(undefined), 1);
+  assert.equal(parseSystemDiagramDepth("2"), 2);
 });
 
 test("drawn system list keeps the latest draw first without duplicates", () => {

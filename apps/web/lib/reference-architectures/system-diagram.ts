@@ -784,5 +784,5 @@ export function liveSystemDiagramPath(basePath: string, systemId: string, depth:
 }
 
 export function parseSystemDiagramDepth(raw: string | null | undefined): SystemDiagramDepth {
-  return raw === "direct" || raw === "1" ? 1 : 2;
+  return raw === "two" || raw === "2" ? 2 : 1;
 }

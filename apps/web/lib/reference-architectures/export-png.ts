@@ -200,7 +200,7 @@ function buildPatternExportParts(
   // role cards instead of overlapping either card (widens for longer labels).
   const colGap = roleColumnGap(spec.flows, layerOfRole, showFlows);
   const mainW = 860;
-  const width = pad * 2 + pillarW + pillarGap + mainW;
+  const width = pad * 2 + pillarW + pillarGap + mainW + 88;
 
   const layerGap = 28;
   const layerPadX = 16;
@@ -427,9 +427,13 @@ function buildPatternExportParts(
           .map((o) => {
             if (isCurrentState) {
               const lc = formatLifecycleLabel(o);
-              const cat = typeof o.properties?.category === "string" && o.properties.category.trim()
+              const rawCat = typeof o.properties?.category === "string" && o.properties.category.trim()
                 ? o.properties.category.trim()
                 : "";
+              const cat =
+                o.type === "tool" || /^integration infra(structure)?$/i.test(rawCat)
+                  ? "Integration"
+                  : rawCat;
               const label = cat || (o.name !== role.name ? o.name : lc || "System");
               const cue = cat && lc ? `· ${lc}` : (o.name !== role.name && lc ? `· ${lc}` : undefined);
               return { name: label, planned: false, cue, retiring: lc === "Retiring" };
