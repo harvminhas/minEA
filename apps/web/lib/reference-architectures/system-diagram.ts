@@ -470,6 +470,8 @@ export interface SystemDiagramFlowLink {
   toObjectId: string;
   label: string;
   signIn: boolean;
+  /** Set when this arrow is one hop of a shown connection record. */
+  connectionId?: string;
 }
 
 export interface SystemDiagramResult {

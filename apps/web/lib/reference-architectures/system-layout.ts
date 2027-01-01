@@ -22,6 +22,13 @@ import {
   type RefArchRole,
   type ReferenceArchitectureSpec,
 } from "./types";
+import {
+  connectionHops,
+  isConnectionObject,
+  placeShownEntities,
+  resolveConnection,
+  type EntityStoreLink,
+} from "./system-connections";
 
 const STANDARD_LAYER_IDS = new Set(Object.values(SYSTEM_LAYER_META).map((m) => m.id));
 const HORIZONTAL_LAYER_ORDER: readonly Exclude<SystemLayerKey, "identity">[] = [
@@ -149,6 +156,14 @@ export interface SystemArchitectureLayout {
   knownSystemIds: string[];
   /** Manually resized boxes, keyed by system object ID. */
   boxSizes?: Record<string, SystemBoxSize>;
+  /** Connection records (flows, APIs, events) picked with "+ Add connection". */
+  shownConnectionIds?: string[];
+  /** Data entities picked with "+ Add data entity". */
+  shownEntityIds?: string[];
+  /** Picked connections hidden from this diagram (restorable). */
+  hiddenConnectionIds?: string[];
+  /** Picked data entities hidden from this diagram (restorable). */
+  hiddenEntityIds?: string[];
 }
 
 export interface SystemBoxSize {
@@ -253,6 +268,10 @@ export function parseSystemArchitectureLayout(
       hiddenSystemIds: hidden,
       pinnedSystemIds: pinned,
       knownSystemIds: known,
+      shownConnectionIds: uniqueStrings(rec.shownConnectionIds),
+      shownEntityIds: uniqueStrings(rec.shownEntityIds),
+      hiddenConnectionIds: uniqueStrings(rec.hiddenConnectionIds),
+      hiddenEntityIds: uniqueStrings(rec.hiddenEntityIds),
     };
   }
 
@@ -407,6 +426,8 @@ export function mergeSystemDiagramWithLayout(input: {
   objects: readonly MinEAObject[];
   relationships: readonly Relationship[];
   savedLayout: SystemArchitectureLayout | null;
+  /** Entity-to-store links read from the data model. */
+  entityStoreLinks?: readonly EntityStoreLink[];
 }): MergedSystemDiagramResult | null {
   const base = buildSystemDiagramSpec({
     selectedId: input.selectedId,
@@ -461,9 +482,33 @@ export function mergeSystemDiagramWithLayout(input: {
     }
   }
 
+  // Connection records are opt-in: they never appear as boxes on their own.
+  for (let i = liveNodes.length - 1; i >= 0; i--) {
+    if (isConnectionObject(liveNodes[i]!)) liveNodes.splice(i, 1);
+  }
+
   if (!saved) {
     return {
       ...base,
+      nodes: base.nodes.filter((n) => !isConnectionObject(n)),
+      spec: {
+        ...base.spec,
+        layers: base.spec.layers.map((l) => ({
+          ...l,
+          roles: l.roles.filter((r) => {
+            const id = r.object_ids[0];
+            const o = id ? objectsById.get(id) : undefined;
+            return !o || !isConnectionObject(o);
+          }),
+        })),
+        flows: base.spec.flows.filter((f) => {
+          const from = f.from_role_id.replace(/^sys-/, "");
+          const to = f.to_role_id.replace(/^sys-/, "");
+          const a = objectsById.get(from);
+          const b = objectsById.get(to);
+          return !(a && isConnectionObject(a)) && !(b && isConnectionObject(b));
+        }),
+      },
       newSystemIds: new Set(),
       hiddenNodes: [],
       roleLabels: {},
@@ -508,21 +553,37 @@ export function mergeSystemDiagramWithLayout(input: {
   }
 
   const roleIdFor = (objId: string) => "sys-" + objId;
+
+  // Shown data entities: chips inside their data stores, or their own small box in Data.
+  const hiddenEntities = new Set(saved.hiddenEntityIds ?? []);
+  const shownEntities = uniqueStrings(saved.shownEntityIds).filter((id) => !hiddenEntities.has(id));
+  const storeIdsOnDiagram = new Set(visibleNodes.filter((n) => n.type === "data_store").map((n) => n.id));
+  const entityPlacement = placeShownEntities(shownEntities, objectsById, storeIdsOnDiagram, input.entityStoreLinks ?? []);
+  const looseEntityIds = new Set(entityPlacement.loose.map((e) => e.id));
+  if (entityPlacement.loose.length > 0) {
+    const dataLayer = insertStandardLayer(mergedSavedLayers, "data");
+    for (const e of entityPlacement.loose) {
+      if (!dataLayer.systemIds.includes(e.id)) dataLayer.systemIds.push(e.id);
+    }
+  }
   const visibleGaps = base.gaps.filter((g) => visibleNodeIds.has(g.for_object_id));
 
   const specLayers: RefArchLayer[] = mergedSavedLayers.map((sl) => {
     const roles: RefArchRole[] = [];
     const seenInLayer = new Set<string>();
     for (const objId of sl.systemIds) {
-      if (!visibleNodeIds.has(objId) || seenInLayer.has(objId)) continue;
+      const looseHere = looseEntityIds.has(objId);
+      if ((!visibleNodeIds.has(objId) && !looseHere) || seenInLayer.has(objId)) continue;
       seenInLayer.add(objId);
       const obj = objectsById.get(objId);
-      if (!obj) continue;
+      if (!obj || isConnectionObject(obj)) continue;
       const boxSize = saved.boxSizes?.[obj.id];
+      const chips = entityPlacement.chipsByStore.get(obj.id);
       roles.push({
         id: roleIdFor(obj.id),
         name: obj.name,
         object_ids: [obj.id],
+        ...(chips && chips.length > 0 ? { entity_chips: chips.map((e) => ({ id: e.id, name: e.name })) } : {}),
         ...(boxSize?.width_px ? { width_weight: Math.max(0.4, boxSize.width_px / 180) } : {}),
         ...(boxSize?.min_height ? { min_height: boxSize.min_height } : {}),
       });
@@ -550,7 +611,61 @@ export function mergeSystemDiagramWithLayout(input: {
     };
   });
 
-  const { flows, flowLinks } = buildLiveFlows(visibleNodeIds, objectsById, input.relationships);
+  const live = buildLiveFlows(visibleNodeIds, objectsById, input.relationships);
+  const flows = [...live.flows];
+  const flowLinks: SystemDiagramFlowLink[] = [...live.flowLinks];
+
+  const hiddenConnections = new Set(saved.hiddenConnectionIds ?? []);
+  const diagramIds = new Set(visibleNodeIds);
+  for (const e of entityPlacement.loose) diagramIds.add(e.id);
+  const interfacesByPlatform = new Map<string, { id: string; name: string; kind: string }[]>();
+  for (const connId of uniqueStrings(saved.shownConnectionIds)) {
+    if (hiddenConnections.has(connId)) continue;
+    const connObj = objectsById.get(connId);
+    if (!connObj) continue;
+    const conn = resolveConnection(connObj, input.relationships, objectsById);
+    if (!conn) continue;
+    if (conn.viaId && diagramIds.has(conn.viaId)) {
+      const list = interfacesByPlatform.get(conn.viaId) ?? [];
+      list.push({ id: conn.id, name: conn.name, kind: conn.kind });
+      interfacesByPlatform.set(conn.viaId, list);
+    }
+    for (const hop of connectionHops(conn, diagramIds)) {
+      flows.push({
+        id: hop.id,
+        from_role_id: roleIdFor(hop.fromObjectId),
+        to_role_id: roleIdFor(hop.toObjectId),
+        label: hop.label,
+      });
+      flowLinks.push({
+        flowId: hop.id,
+        relationshipIds: [],
+        fromObjectId: hop.fromObjectId,
+        toObjectId: hop.toObjectId,
+        label: hop.label,
+        signIn: false,
+        connectionId: conn.id,
+      });
+    }
+  }
+  if (interfacesByPlatform.size > 0) {
+    for (const layer of specLayers) {
+      for (const role of layer.roles) {
+        const id = role.object_ids[0];
+        const list = id ? interfacesByPlatform.get(id) : undefined;
+        if (list) role.interfaces = list;
+      }
+    }
+  }
+  // Give cards with listings or entity chips enough height in the PNG export.
+  for (const layer of specLayers) {
+    for (const role of layer.roles) {
+      const extra =
+        (role.interfaces?.length ?? 0) * 26 +
+        (role.entity_chips && role.entity_chips.length > 0 ? 36 + Math.ceil(role.entity_chips.length / 3) * 8 : 0);
+      if (extra > 0) role.min_height = Math.max(role.min_height ?? 0, 78 + extra);
+    }
+  }
   const depthPhrase = input.depth === 1 ? "direct connections" : "two steps out";
   const spec: ReferenceArchitectureSpec = {
     summary: "Current-state architecture of " + base.selectedObject.name + " (" + depthPhrase + ")",
@@ -579,6 +694,10 @@ export function mergeSystemDiagramWithLayout(input: {
     pinnedSystemIds: validPinned,
     knownSystemIds: uniqueStrings([...saved.knownSystemIds, ...visibleNodes.map((n) => n.id)]),
     boxSizes: { ...(saved.boxSizes ?? {}) },
+    shownConnectionIds: uniqueStrings(saved.shownConnectionIds).filter((id) => objectsById.has(id)),
+    shownEntityIds: uniqueStrings(saved.shownEntityIds).filter((id) => objectsById.has(id)),
+    hiddenConnectionIds: uniqueStrings(saved.hiddenConnectionIds).filter((id) => objectsById.has(id)),
+    hiddenEntityIds: uniqueStrings(saved.hiddenEntityIds).filter((id) => objectsById.has(id)),
   };
 
   return {
@@ -869,4 +988,34 @@ export function resizeLayerInLayout(
       return next;
     }),
   };
+}
+
+type ShownKind = "connection" | "entity";
+
+function shownKeys(kind: ShownKind) {
+  return kind === "connection"
+    ? ({ shown: "shownConnectionIds", hidden: "hiddenConnectionIds" } as const)
+    : ({ shown: "shownEntityIds", hidden: "hiddenEntityIds" } as const);
+}
+
+/** Pick a connection or data entity to show on this diagram. */
+export function showItemInLayout(layout: SystemArchitectureLayout, kind: ShownKind, id: string): SystemArchitectureLayout {
+  const k = shownKeys(kind);
+  return {
+    ...layout,
+    [k.shown]: uniqueStrings([...(layout[k.shown] ?? []), id]),
+    [k.hidden]: (layout[k.hidden] ?? []).filter((x) => x !== id),
+  };
+}
+
+/** Hide a shown connection or data entity (it stays picked, so it can be restored). */
+export function hideItemInLayout(layout: SystemArchitectureLayout, kind: ShownKind, id: string): SystemArchitectureLayout {
+  const k = shownKeys(kind);
+  if (!(layout[k.shown] ?? []).includes(id)) return layout;
+  return { ...layout, [k.hidden]: uniqueStrings([...(layout[k.hidden] ?? []), id]) };
+}
+
+export function restoreItemInLayout(layout: SystemArchitectureLayout, kind: ShownKind, id: string): SystemArchitectureLayout {
+  const k = shownKeys(kind);
+  return { ...layout, [k.hidden]: (layout[k.hidden] ?? []).filter((x) => x !== id) };
 }

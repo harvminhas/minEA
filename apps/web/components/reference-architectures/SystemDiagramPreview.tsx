@@ -54,10 +54,20 @@ import {
   resizeLayerInLayout,
   reorderHorizontalLayersInLayout,
   restoreHiddenSystemInLayout,
+  hideItemInLayout,
+  restoreItemInLayout,
+  showItemInLayout,
   type MergedSystemDiagramResult,
   type SystemArchitectureLayout,
 } from "@/lib/reference-architectures/system-layout";
 import type { RefArchFlow, RefArchRoleGap } from "@/lib/reference-architectures/types";
+import {
+  connectionInvolves,
+  connectionKindLabel,
+  isConnectionObject,
+  resolveConnection,
+  type EntityStoreLink,
+} from "@/lib/reference-architectures/system-connections";
 
 /** Minimum card width that keeps every word and every chip on one line. */
 function minimumCardWidth(card: HTMLElement, scale: number): number {
@@ -116,6 +126,8 @@ interface Props {
   /** Remove one map relationship (existing relationshipsApi.delete). Omit on read-only views. */
   onRemoveRelationship?: (relationshipId: string) => Promise<void>;
   relationships?: readonly Relationship[];
+  /** Entity-to-store links from the data model (read-only). */
+  entityStoreLinks?: readonly EntityStoreLink[];
   /** Compact variant inside an application record: slim toolbar and a diagram fitted to the width. */
   compact?: boolean;
   fullViewHref?: string;
@@ -174,6 +186,7 @@ export function SystemDiagramPreview({
   onRelationshipCreated,
   onRemoveRelationship,
   relationships = [],
+  entityStoreLinks = [],
   compact = false,
   fullViewHref,
 }: Props) {
@@ -207,6 +220,12 @@ export function SystemDiagramPreview({
   const [addingRoleLayerId, setAddingRoleLayerId] = useState<string | null>(null);
   const [newRoleName, setNewRoleName] = useState("");
   const [addSearchIndex, setAddSearchIndex] = useState(0);
+  // "+ Add connection" / "+ Add data entity" inline search
+  const [extraSearch, setExtraSearch] = useState<{ layerId: string; kind: "connection" | "entity" } | null>(null);
+  const [extraQuery, setExtraQuery] = useState("");
+  const [extraIndex, setExtraIndex] = useState(0);
+  const [openConnectionId, setOpenConnectionId] = useState<string | null>(null);
+  const [openEntityId, setOpenEntityId] = useState<string | null>(null);
   const [pendingRoleRel, setPendingRoleRel] = useState<{
     layerId: string;
     roleName: string;
@@ -816,7 +835,7 @@ export function SystemDiagramPreview({
     const source = allObjects.length > 0 ? allObjects : Array.from(objectsById.values());
     const q = newRoleName.trim().toLowerCase();
     return source
-      .filter((o) => o.id !== selectedObject.id && isArchitecturalObject(o))
+      .filter((o) => o.id !== selectedObject.id && isArchitecturalObject(o) && !isConnectionObject(o))
       .filter((o) => {
         if (!q) return true;
         const vendor = typeof o.properties?.vendor === "string" ? o.properties.vendor.toLowerCase() : "";
@@ -824,6 +843,67 @@ export function SystemDiagramPreview({
       })
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [allObjects, objectsById, selectedObject.id, newRoleName]);
+
+  const extraResults = useMemo(() => {
+    if (!extraSearch) return [];
+    const source = allObjects.length > 0 ? allObjects : Array.from(objectsById.values());
+    const q = extraQuery.trim().toLowerCase();
+    const layout = effectiveLayout;
+    if (extraSearch.kind === "connection") {
+      const shown = new Set(layout.shownConnectionIds ?? []);
+      const hidden = new Set(layout.hiddenConnectionIds ?? []);
+      return source
+        .filter((o) => isConnectionObject(o))
+        .map((o) => {
+          const conn = resolveConnection(o, relationships, objectsById)!;
+          const ends = [...conn.fromIds, ...conn.toIds].map((id) => objectsById.get(id)?.name).filter(Boolean);
+          const route = conn.fromIds.length && conn.toIds.length
+            ? (objectsById.get(conn.fromIds[0]!)?.name ?? "") + " → " + (objectsById.get(conn.toIds[0]!)?.name ?? "")
+            : ends.join(", ");
+          const via = conn.viaId ? objectsById.get(conn.viaId)?.name ?? conn.viaName : conn.viaName;
+          return {
+            id: o.id,
+            name: o.name,
+            detail: [connectionKindLabel(o.type), route, via ? "via " + via : ""].filter(Boolean).join(" · "),
+            involves: connectionInvolves(conn, selectedObject.id),
+            shown: shown.has(o.id) && !hidden.has(o.id),
+          };
+        })
+        .filter((item) => !q || item.name.toLowerCase().includes(q) || item.detail.toLowerCase().includes(q))
+        .sort((a, b) => Number(b.involves) - Number(a.involves) || a.name.localeCompare(b.name));
+    }
+    const shown = new Set(layout.shownEntityIds ?? []);
+    const hidden = new Set(layout.hiddenEntityIds ?? []);
+    return source
+      .filter((o) => o.type === "data_object")
+      .map((o) => {
+        const stores = entityStoreLinks.filter((l) => l.entityId === o.id).map((l) => objectsById.get(l.storeId)?.name).filter(Boolean);
+        const owners = Array.isArray(o.properties?.owner_system_ids) ? (o.properties!.owner_system_ids as unknown[]) : [];
+        const owner = typeof o.properties?.owner_system_id === "string" ? o.properties.owner_system_id : null;
+        const linked = relationships.some(
+          (r) =>
+            (r.from_object_id === o.id && r.to_object_id === selectedObject.id) ||
+            (r.to_object_id === o.id && r.from_object_id === selectedObject.id)
+        );
+        return {
+          id: o.id,
+          name: o.name,
+          detail: stores.length > 0 ? "Stored in " + stores.join(", ") : "No data store",
+          involves: linked || owner === selectedObject.id || owners.includes(selectedObject.id),
+          shown: shown.has(o.id) && !hidden.has(o.id),
+        };
+      })
+      .filter((item) => !q || item.name.toLowerCase().includes(q) || item.detail.toLowerCase().includes(q))
+      .sort((a, b) => Number(b.involves) - Number(a.involves) || a.name.localeCompare(b.name));
+  }, [extraSearch, extraQuery, allObjects, objectsById, relationships, effectiveLayout, selectedObject.id, entityStoreLinks]);
+
+  const chooseExtra = (id: string) => {
+    if (!extraSearch || !onSaveLayout) return;
+    onSaveLayout(showItemInLayout(layoutRef.current, extraSearch.kind, id));
+    setExtraSearch(null);
+    setExtraQuery("");
+    setExtraIndex(0);
+  };
 
   // ─── Relationships for the Remove Box dialog ────────────────────────────────
   const removingBoxRelationships = useMemo(() => {
@@ -870,6 +950,23 @@ export function SystemDiagramPreview({
   // ─── Box & edge clicks ──────────────────────────────────────────────────────
   const linkingSourceObj = linkingGap ? objectsById.get(linkingGap.for_object_id) ?? null : null;
   const linkingFromObj = linkingFromId ? objectsById.get(linkingFromId) ?? null : null;
+
+  const hiddenExtras = useMemo(() => {
+    const out: { id: string; name: string; kind: "connection" | "entity"; detail: string }[] = [];
+    for (const id of effectiveLayout.hiddenConnectionIds ?? []) {
+      if (!(effectiveLayout.shownConnectionIds ?? []).includes(id)) continue;
+      const o = objectsById.get(id);
+      if (o) out.push({ id, name: o.name, kind: "connection", detail: connectionKindLabel(o.type) });
+    }
+    for (const id of effectiveLayout.hiddenEntityIds ?? []) {
+      if (!(effectiveLayout.shownEntityIds ?? []).includes(id)) continue;
+      const o = objectsById.get(id);
+      if (o) out.push({ id, name: o.name, kind: "entity", detail: "Data entity" });
+    }
+    return out;
+  }, [effectiveLayout, objectsById]);
+  const hiddenCount = hiddenNodes.length + hiddenExtras.length;
+
   const canChangeLinks = canEdit && Boolean(onRemoveRelationship);
 
   const boxClickProps = (obj: MinEAObject) =>
@@ -1174,7 +1271,7 @@ export function SystemDiagramPreview({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {editable && hiddenNodes.length > 0 && (
+            {editable && hiddenCount > 0 && (
               <button
                 type="button"
                 data-testid="sys-hidden-systems-btn"
@@ -1182,7 +1279,7 @@ export function SystemDiagramPreview({
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 <EyeOff className="w-3.5 h-3.5 text-slate-500" />
-                Hidden systems ({hiddenNodes.length})
+                Hidden systems ({hiddenCount})
               </button>
             )}
             <button
@@ -1711,6 +1808,27 @@ export function SystemDiagramPreview({
                                 <Plus className="w-3 h-3" />
                                 Add system
                               </button>
+                              {(layer.id === "sys-layer-integration" || layer.id === "sys-layer-data") && (
+                                <button
+                                  type="button"
+                                  data-testid={layer.id === "sys-layer-integration" ? "sys-add-connection-" + layer.id : "sys-add-entity-" + layer.id}
+                                  onClick={() => {
+                                    const kind = layer.id === "sys-layer-integration" ? "connection" : "entity";
+                                    setExtraSearch(
+                                      extraSearch && extraSearch.layerId === layer.id && extraSearch.kind === kind
+                                        ? null
+                                        : { layerId: layer.id, kind }
+                                    );
+                                    setExtraQuery("");
+                                    setExtraIndex(0);
+                                    setAddingRoleLayerId(null);
+                                  }}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-700"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  {layer.id === "sys-layer-integration" ? "Add connection" : "Add data entity"}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 data-testid={"sys-delete-layer-" + layer.id}
@@ -1840,6 +1958,10 @@ export function SystemDiagramPreview({
                                           onPointerDown={(e) => e.stopPropagation()}
                                           onClick={(e) => {
                                             e.stopPropagation();
+                                            if (obj.type === "data_object") {
+                                              setOpenEntityId(obj.id);
+                                              return;
+                                            }
                                             openRemoveBoxDialog(obj);
                                           }}
                                           className="p-0.5 rounded text-slate-300 hover:text-red-500 hover:bg-red-50"
@@ -1883,10 +2005,130 @@ export function SystemDiagramPreview({
                                   )}
                                   {ssoBadge(role.id)}
                                 </div>
+                                {role.interfaces && role.interfaces.length > 0 && (
+                                  <div className="mt-2 border-t border-slate-100" data-testid={"sys-interfaces-" + obj.id}>
+                                    {role.interfaces.map((iface) => (
+                                      <button
+                                        key={iface.id}
+                                        type="button"
+                                        data-testid={"sys-interface-" + iface.id}
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenConnectionId(iface.id);
+                                        }}
+                                        className="w-full flex items-center justify-between gap-2 border-b border-slate-50 py-1.5 text-left text-xs text-slate-700 hover:text-indigo-700"
+                                      >
+                                        <span className="truncate">{iface.name}</span>
+                                        <span className="text-[11px] text-slate-500 shrink-0">{iface.kind}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                                {role.entity_chips && role.entity_chips.length > 0 && (
+                                  <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5" data-testid={"sys-entity-chips-" + obj.id}>
+                                    {role.entity_chips.map((chip) => (
+                                      <button
+                                        key={chip.id}
+                                        type="button"
+                                        data-testid={"sys-entity-chip-" + chip.id}
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenEntityId(chip.id);
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:border-teal-400"
+                                      >
+                                        {chip.name}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
                                 {renderBoxResizeHandles(obj.id, obj.name, false)}
                               </div>
                             );
                           })}
+
+                          {editable && extraSearch && extraSearch.layerId === layer.id && (
+                            <div
+                              data-testid={extraSearch.kind === "connection" ? "sys-add-connection-inline" : "sys-add-entity-inline"}
+                              className="relative z-30 rounded-xl border border-indigo-300 bg-white p-2.5 flex flex-col gap-2 shadow-xs mb-3"
+                            >
+                              <input
+                                type="search"
+                                autoFocus
+                                role="combobox"
+                                aria-expanded="true"
+                                aria-label={extraSearch.kind === "connection" ? "Search connections" : "Search data entities"}
+                                data-testid="sys-extra-search-input"
+                                value={extraQuery}
+                                onChange={(e) => {
+                                  setExtraQuery(e.target.value);
+                                  setExtraIndex(0);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "ArrowDown") {
+                                    e.preventDefault();
+                                    setExtraIndex((i) => Math.min(i + 1, Math.max(0, extraResults.length - 1)));
+                                  } else if (e.key === "ArrowUp") {
+                                    e.preventDefault();
+                                    setExtraIndex((i) => Math.max(0, i - 1));
+                                  } else if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    const pick = extraResults[extraIndex] ?? extraResults[0];
+                                    if (pick) chooseExtra(pick.id);
+                                  } else if (e.key === "Escape") {
+                                    setExtraSearch(null);
+                                    setExtraQuery("");
+                                  }
+                                }}
+                                placeholder={extraSearch.kind === "connection" ? "Search connections…" : "Search data entities…"}
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-400"
+                              />
+                              <div
+                                role="listbox"
+                                data-testid="sys-extra-search-results"
+                                className="max-h-48 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200"
+                              >
+                                {extraResults.length === 0 ? (
+                                  <p className="px-3 py-3 text-center text-xs text-slate-400">
+                                    {extraSearch.kind === "connection" ? "No matching connections in your map." : "No matching data entities in your map."}
+                                  </p>
+                                ) : (
+                                  extraResults.slice(0, 12).map((item, idx) => (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={idx === extraIndex}
+                                      data-testid={"sys-extra-option-" + item.id}
+                                      onClick={() => chooseExtra(item.id)}
+                                      className={cn(
+                                        "w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition-colors",
+                                        idx === extraIndex ? "bg-indigo-50 text-indigo-900" : "hover:bg-slate-50 text-slate-800"
+                                      )}
+                                    >
+                                      <span className="min-w-0">
+                                        <span className="block font-semibold truncate">{item.name}</span>
+                                        <span className="block text-[11px] text-slate-500">{item.detail}</span>
+                                      </span>
+                                      {item.shown && <span className="text-[11px] text-slate-400 shrink-0">Already shown</span>}
+                                    </button>
+                                  ))
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExtraSearch(null);
+                                  setExtraQuery("");
+                                }}
+                                className="self-start px-1.5 py-0.5 text-[11px] text-slate-500 hover:text-slate-800"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
 
                           {editable && addingRoleLayerId === layer.id && (
                             <div
@@ -2062,7 +2304,7 @@ export function SystemDiagramPreview({
                             data-testid={"sys-edge-hit-" + flow.id}
                             onClick={(e) => {
                               e.stopPropagation();
-                              setEdgeFlowIds([flow.id]);
+                              (() => { const cid = linkByFlowId.get(flow.id)?.connectionId; if (cid) setOpenConnectionId(cid); else setEdgeFlowIds([flow.id]); })();
                             }}
                           >
                             <title>{(flow.label ?? "Connection") + " (click to see or remove relationship)"}</title>
@@ -2076,7 +2318,7 @@ export function SystemDiagramPreview({
                               clickable
                                 ? (e) => {
                                     e.stopPropagation();
-                                    setEdgeFlowIds([flow.id]);
+                                    (() => { const cid = linkByFlowId.get(flow.id)?.connectionId; if (cid) setOpenConnectionId(cid); else setEdgeFlowIds([flow.id]); })();
                                   }
                                 : undefined
                             }
@@ -2308,6 +2550,71 @@ export function SystemDiagramPreview({
         </div>
       )}
 
+
+      {openConnectionId && (() => {
+        const connObj = objectsById.get(openConnectionId);
+        if (!connObj) return null;
+        const conn = resolveConnection(connObj, relationships, objectsById);
+        const from = conn?.fromIds.map((id) => objectsById.get(id)?.name).filter(Boolean).join(", ") || "Unknown";
+        const to = conn?.toIds.map((id) => objectsById.get(id)?.name).filter(Boolean).join(", ") || "Unknown";
+        const via = conn?.viaId ? objectsById.get(conn.viaId)?.name ?? conn.viaName : conn?.viaName;
+        return (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20 px-4" onClick={() => setOpenConnectionId(null)}>
+            <div role="dialog" aria-label="Connection" data-testid="sys-connection-panel" className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-4 shadow-lg" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">{connObj.name}</h3>
+                <button type="button" aria-label="Close" onClick={() => setOpenConnectionId(null)} className="text-xs text-slate-500 hover:text-slate-800">Close</button>
+              </div>
+              <p className="mt-2 text-xs text-slate-600">
+                {connectionKindLabel(connObj.type)} · {from} → {to}{via ? " · via " + via : ""}
+              </p>
+              {editable && onSaveLayout && (
+                <button
+                  type="button"
+                  data-testid="sys-connection-hide"
+                  onClick={() => {
+                    onSaveLayout(hideItemInLayout(layoutRef.current, "connection", connObj.id));
+                    setOpenConnectionId(null);
+                  }}
+                  className="mt-3 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Hide from this diagram
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {openEntityId && (() => {
+        const entity = objectsById.get(openEntityId);
+        if (!entity) return null;
+        return (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/20 px-4" onClick={() => setOpenEntityId(null)}>
+            <div role="dialog" aria-label="Data entity" data-testid="sys-entity-panel" className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-4 shadow-lg" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">{entity.name}</h3>
+                <button type="button" aria-label="Close" onClick={() => setOpenEntityId(null)} className="text-xs text-slate-500 hover:text-slate-800">Close</button>
+              </div>
+              <p className="mt-2 text-xs text-slate-600">Data entity</p>
+              {editable && onSaveLayout && (
+                <button
+                  type="button"
+                  data-testid="sys-entity-hide"
+                  onClick={() => {
+                    onSaveLayout(hideItemInLayout(layoutRef.current, "entity", entity.id));
+                    setOpenEntityId(null);
+                  }}
+                  className="mt-3 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Hide from this diagram
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Hidden systems restore dialog */}
       {showHiddenDialog && (
         <div
@@ -2324,7 +2631,7 @@ export function SystemDiagramPreview({
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
-                Hidden systems ({hiddenNodes.length})
+                Hidden systems ({hiddenCount})
               </h3>
               <button
                 type="button"
@@ -2338,6 +2645,28 @@ export function SystemDiagramPreview({
               These systems are still in your map and hidden only on this diagram.
             </p>
             <ul className="mt-3 space-y-2">
+              {hiddenExtras.map((item) => (
+                <li
+                  key={item.kind + item.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-800 truncate">{item.name}</div>
+                    <div className="text-[11px] text-slate-500">{item.detail}</div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={"sys-restore-node-" + item.id}
+                    onClick={() => {
+                      if (onSaveLayout) onSaveLayout(restoreItemInLayout(layoutRef.current, item.kind, item.id));
+                      if (hiddenCount <= 1) setShowHiddenDialog(false);
+                    }}
+                    className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-[#5b4ce6] hover:bg-indigo-100"
+                  >
+                    Restore
+                  </button>
+                </li>
+              ))}
               {hiddenNodes.map((node) => (
                 <li
                   key={node.id}

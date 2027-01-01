@@ -431,9 +431,11 @@ function buildPatternExportParts(
                 ? o.properties.category.trim()
                 : "";
               const cat =
-                o.type === "tool" || /^integration infra(structure)?$/i.test(rawCat)
-                  ? "Integration"
-                  : rawCat;
+                o.type === "data_object"
+                  ? "Data entity"
+                  : o.type === "tool" || /^integration infra(structure)?$/i.test(rawCat)
+                    ? "Integration"
+                    : rawCat;
               const label = cat || (o.name !== role.name ? o.name : lc || "System");
               const cue = cat && lc ? `· ${lc}` : (o.name !== role.name && lc ? `· ${lc}` : undefined);
               return { name: label, planned: false, cue, retiring: lc === "Retiring" };
@@ -497,6 +499,33 @@ function buildPatternExportParts(
             parts.push(`<text x="${r2(cx + 8)}" y="${chipY + 16 + lines.length * 14}" font-family="${font}" font-size="9.5" font-weight="500" fill="${chip.retiring ? "#9a3412" : "#64748b"}">${esc(cueText.replace(/^· /, ""))}</text>`);
           }
           cx += cw + 6;
+        }
+        if (role.interfaces && role.interfaces.length > 0) {
+          let iy = Math.max(chipY + rowH + 10, rect.y + 62);
+          parts.push(`<line x1="${rect.x + 10}" y1="${r2(iy)}" x2="${rect.x + rect.w - 10}" y2="${r2(iy)}" stroke="#f1f5f9" stroke-width="1"/>`);
+          iy += 16;
+          for (const iface of role.interfaces) {
+            if (iy > rect.y + rect.h - 6) break;
+            parts.push(`<text x="${rect.x + 10}" y="${r2(iy)}" font-family="${font}" font-size="11" font-weight="500" fill="#334155">${esc(trunc(iface.name, 28))}</text>`);
+            parts.push(`<text x="${rect.x + rect.w - 10}" y="${r2(iy)}" text-anchor="end" font-family="${font}" font-size="10" fill="#64748b">${esc(iface.kind)}</text>`);
+            iy += 22;
+          }
+        }
+        if (role.entity_chips && role.entity_chips.length > 0) {
+          let ey = Math.max(chipY + rowH + 12, rect.y + 62);
+          parts.push(`<line x1="${rect.x + 10}" y1="${r2(ey - 8)}" x2="${rect.x + rect.w - 10}" y2="${r2(ey - 8)}" stroke="#f1f5f9" stroke-width="1"/>`);
+          let ex = rect.x + 10;
+          for (const chip of role.entity_chips) {
+            const cw = Math.max(40, chipTextWidth(chip.name) + 16);
+            if (ex + cw > rect.x + rect.w - 8 && ex > rect.x + 10) {
+              ex = rect.x + 10;
+              ey += 26;
+            }
+            if (ey + 20 > rect.y + rect.h) break;
+            parts.push(`<rect x="${r2(ex)}" y="${r2(ey)}" width="${r2(cw)}" height="20" rx="5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" data-entity-chip="true"/>`);
+            parts.push(`<text x="${r2(ex + 8)}" y="${r2(ey + 14)}" font-family="${font}" font-size="11" font-weight="600" fill="#334155">${esc(chip.name)}</text>`);
+            ex += cw + 6;
+          }
         }
         const ssoBadge = isCurrentState ? sharedSignIn.badges.get(role.id) : undefined;
         if (ssoBadge) {

@@ -44,6 +44,10 @@ export interface RefArchRole {
   width_weight?: number;
   min_height?: number;
   gap?: RefArchRoleGap;
+  /** System architecture: shown connections listed inside an integration platform box. */
+  interfaces?: { id: string; name: string; kind: string }[];
+  /** System architecture: shown data entities stored in this data store. */
+  entity_chips?: { id: string; name: string }[];
 }
 
 export interface RefArchLayer {

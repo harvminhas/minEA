@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useTenancy } from "@/lib/tenancy";
 import { useAuthQueryEnabled } from "@/lib/use-auth-query-enabled";
 import { usePermissions } from "@/lib/use-permissions";
-import { objectsApi, orgsApi, relationshipsApi } from "@/lib/api-client";
+import { dataApi, objectsApi, orgsApi, relationshipsApi } from "@/lib/api-client";
 import { applyCatalogWrite } from "@/lib/use-model-catalog";
 import {
   liveSystemDiagramPath,
@@ -24,6 +24,7 @@ import {
   parseSystemArchitectureLayout,
   type SystemArchitectureLayout,
 } from "@/lib/reference-architectures/system-layout";
+import { entityStoreLinksFrom, type EntityStoreLink } from "@/lib/reference-architectures/system-connections";
 import { SystemDiagramPreview } from "./SystemDiagramPreview";
 
 /**
@@ -116,6 +117,74 @@ export function LiveSystemDiagram({
 
   const activeLayout = optimisticLayout ?? serverLayout;
 
+  // Read-only store links for data entities picked onto this diagram.
+  const entityIds = useMemo(
+    () => objects.filter((o) => o.type === "data_object").map((o) => o.id).sort(),
+    [objects]
+  );
+  const storeIds = useMemo(
+    () => objects.filter((o) => o.type === "data_store").map((o) => o.id).sort(),
+    [objects]
+  );
+  const { data: entityStoreLinks = [] } = useQuery({
+    queryKey: ["system-diagram-entity-stores", orgSlug, workspaceSlug, entityIds.join(","), storeIds.join(",")],
+    queryFn: async (): Promise<EntityStoreLink[]> => {
+      const token = await getToken();
+      if (!token) return [];
+      const raw: { subjectType: string; subjectId: string; entityKind: string; entityId: string; linkKind: string }[] = [];
+      await Promise.all([
+        ...entityIds.map(async (id) => {
+          try {
+            const detail = await dataApi.getEntity(orgSlug, workspaceSlug, id, token);
+            for (const link of detail.links ?? []) {
+              raw.push({
+                subjectType: "data_entity",
+                subjectId: id,
+                entityKind: link.entity_kind,
+                entityId: link.entity_id,
+                linkKind: link.link_kind,
+              });
+            }
+          } catch {
+            // A missing entity simply has no store links.
+          }
+        }),
+        ...storeIds.map(async (id) => {
+          try {
+            const detail = await dataApi.getStore(orgSlug, workspaceSlug, id, token);
+            for (const link of detail.links ?? []) {
+              raw.push({
+                subjectType: "data_store",
+                subjectId: id,
+                entityKind: link.entity_kind,
+                entityId: link.entity_id,
+                linkKind: link.link_kind,
+              });
+            }
+          } catch {
+            // A missing store simply has no entity links.
+          }
+        }),
+      ]);
+      return entityStoreLinksFrom(raw, []);
+    },
+    enabled: enabled && (entityIds.length > 0 || storeIds.length > 0),
+  });
+
+  const placedEntityStoreLinks = useMemo(
+    () => entityStoreLinksFrom(
+      entityStoreLinks.map((l) => ({
+        subjectType: "data_entity",
+        subjectId: l.entityId,
+        entityKind: "data_store",
+        entityId: l.storeId,
+        linkKind: "stored_in",
+      })),
+      relationships
+    ),
+    [entityStoreLinks, relationships]
+  );
+
   const result = useMemo(() => {
     if (!objectsById.has(systemId)) return null;
     return mergeSystemDiagramWithLayout({
@@ -124,8 +193,9 @@ export function LiveSystemDiagram({
       objects,
       relationships,
       savedLayout: activeLayout,
+      entityStoreLinks: placedEntityStoreLinks,
     });
-  }, [systemId, depth, objects, relationships, objectsById, activeLayout]);
+  }, [systemId, depth, objects, relationships, objectsById, activeLayout, placedEntityStoreLinks]);
 
   // Remember this live diagram in the per-user recent list.
   const remembered = useRef<string>("");
@@ -289,6 +359,7 @@ export function LiveSystemDiagram({
             onRelationshipCreated={refreshMap}
             onRemoveRelationship={canEdit ? removeRelationship : undefined}
             relationships={relationships}
+            entityStoreLinks={placedEntityStoreLinks}
             compact={embedded}
             fullViewHref={embedded ? liveSystemDiagramPath(basePath, systemId, depth) : undefined}
           />
