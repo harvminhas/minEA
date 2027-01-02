@@ -1,6 +1,8 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
+from sqlalchemy import or_
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -243,6 +245,71 @@ async def get_flow_endpoint_catalog(
     assert ctx.workspace
     catalog = await flow_endpoint_catalog(db, ctx.workspace.id, ctx.org_id)
     return FlowEndpointCatalog(**catalog)
+
+
+class EntityStoreLinkRead(BaseModel):
+    entity_id: UUID
+    store_id: UUID
+
+
+class EntityStoreLinksResponse(BaseModel):
+    items: list[EntityStoreLinkRead]
+
+
+@router.get("/entity-store-links", response_model=EntityStoreLinksResponse)
+async def list_entity_store_links(
+    entity_ids: str = Query("", description="Comma-separated data entity ids"),
+    ctx: TenancyContext = Depends(get_workspace_context),
+    db: AsyncSession = Depends(get_db),
+) -> EntityStoreLinksResponse:
+    """Read-only: store links for the given data entities, in one query.
+
+    Includes links stored from the entity side (stored_in) and from the store side (stores).
+    """
+    await ctx.require_read(db)
+    assert ctx.workspace
+    ids: list[UUID] = []
+    for raw in entity_ids.split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            value = UUID(raw)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid entity id")
+        if value not in ids:
+            ids.append(value)
+    if not ids:
+        return EntityStoreLinksResponse(items=[])
+    if len(ids) > 500:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Too many entity ids")
+
+    result = await db.execute(
+        select(DataLink.subject_type, DataLink.subject_id, DataLink.entity_kind, DataLink.entity_id, DataLink.link_kind).where(
+            DataLink.workspace_id == ctx.workspace.id,
+            DataLink.org_id == ctx.org_id,
+            or_(
+                (DataLink.subject_type == "data_entity")
+                & (DataLink.subject_id.in_(ids))
+                & (DataLink.entity_kind == "data_store")
+                & (DataLink.link_kind == "stored_in"),
+                (DataLink.subject_type == "data_store")
+                & (DataLink.entity_kind == "data_object")
+                & (DataLink.entity_id.in_(ids))
+                & (DataLink.link_kind == "stores"),
+            ),
+        )
+    )
+    items: list[EntityStoreLinkRead] = []
+    for subject_type, subject_id, _entity_kind, entity_id, _link_kind in result.all():
+        pair = (
+            EntityStoreLinkRead(entity_id=subject_id, store_id=entity_id)
+            if subject_type == "data_entity"
+            else EntityStoreLinkRead(entity_id=entity_id, store_id=subject_id)
+        )
+        if pair not in items:
+            items.append(pair)
+    return EntityStoreLinksResponse(items=items)
 
 
 # ─── Data Entities ───────────────────────────────────────────────────────────

@@ -117,71 +117,41 @@ export function LiveSystemDiagram({
 
   const activeLayout = optimisticLayout ?? serverLayout;
 
-  // Read-only store links for data entities picked onto this diagram.
-  const entityIds = useMemo(
-    () => objects.filter((o) => o.type === "data_object").map((o) => o.id).sort(),
-    [objects]
-  );
-  const storeIds = useMemo(
-    () => objects.filter((o) => o.type === "data_store").map((o) => o.id).sort(),
-    [objects]
-  );
-  const { data: entityStoreLinks = [] } = useQuery({
-    queryKey: ["system-diagram-entity-stores", orgSlug, workspaceSlug, entityIds.join(","), storeIds.join(",")],
+  // Read-only store links for data entities picked onto this diagram: one batched read for the
+  // shown entities, cached for the diagram session. Shown entities are held back until it resolves,
+  // so an entity stored in a data store never flashes as a standalone box.
+  const shownEntityKey = useMemo(() => {
+    const hidden = new Set(activeLayout?.hiddenEntityIds ?? []);
+    return (activeLayout?.shownEntityIds ?? []).filter((id) => !hidden.has(id)).sort().join(",");
+  }, [activeLayout]);
+  const shownEntityIds = useMemo(() => (shownEntityKey ? shownEntityKey.split(",") : []), [shownEntityKey]);
+  const linksQuery = useQuery({
+    queryKey: ["system-diagram-entity-store-links", orgSlug, workspaceSlug, shownEntityKey],
     queryFn: async (): Promise<EntityStoreLink[]> => {
       const token = await getToken();
       if (!token) return [];
-      const raw: { subjectType: string; subjectId: string; entityKind: string; entityId: string; linkKind: string }[] = [];
-      await Promise.all([
-        ...entityIds.map(async (id) => {
-          try {
-            const detail = await dataApi.getEntity(orgSlug, workspaceSlug, id, token);
-            for (const link of detail.links ?? []) {
-              raw.push({
-                subjectType: "data_entity",
-                subjectId: id,
-                entityKind: link.entity_kind,
-                entityId: link.entity_id,
-                linkKind: link.link_kind,
-              });
-            }
-          } catch {
-            // A missing entity simply has no store links.
-          }
-        }),
-        ...storeIds.map(async (id) => {
-          try {
-            const detail = await dataApi.getStore(orgSlug, workspaceSlug, id, token);
-            for (const link of detail.links ?? []) {
-              raw.push({
-                subjectType: "data_store",
-                subjectId: id,
-                entityKind: link.entity_kind,
-                entityId: link.entity_id,
-                linkKind: link.link_kind,
-              });
-            }
-          } catch {
-            // A missing store simply has no entity links.
-          }
-        }),
-      ]);
-      return entityStoreLinksFrom(raw, []);
+      const res = await dataApi.entityStoreLinks(orgSlug, workspaceSlug, shownEntityIds, token);
+      return res.items.map((l) => ({ entityId: l.entity_id, storeId: l.store_id }));
     },
-    enabled: enabled && (entityIds.length > 0 || storeIds.length > 0),
+    enabled: enabled && shownEntityIds.length > 0,
+    staleTime: Infinity,
+    gcTime: 30 * 60 * 1000,
   });
+  const entityLinksReady = shownEntityIds.length === 0 || linksQuery.isSuccess || linksQuery.isError;
+  const entityStoreLinks = linksQuery.data ?? [];
 
   const placedEntityStoreLinks = useMemo(
-    () => entityStoreLinksFrom(
-      entityStoreLinks.map((l) => ({
-        subjectType: "data_entity",
-        subjectId: l.entityId,
-        entityKind: "data_store",
-        entityId: l.storeId,
-        linkKind: "stored_in",
-      })),
-      relationships
-    ),
+    () =>
+      entityStoreLinksFrom(
+        entityStoreLinks.map((l) => ({
+          subjectType: "data_entity",
+          subjectId: l.entityId,
+          entityKind: "data_store",
+          entityId: l.storeId,
+          linkKind: "stored_in",
+        })),
+        relationships
+      ),
     [entityStoreLinks, relationships]
   );
 
@@ -194,8 +164,9 @@ export function LiveSystemDiagram({
       relationships,
       savedLayout: activeLayout,
       entityStoreLinks: placedEntityStoreLinks,
+      holdShownEntities: !entityLinksReady,
     });
-  }, [systemId, depth, objects, relationships, objectsById, activeLayout, placedEntityStoreLinks]);
+  }, [systemId, depth, objects, relationships, objectsById, activeLayout, placedEntityStoreLinks, entityLinksReady]);
 
   // Remember this live diagram in the per-user recent list.
   const remembered = useRef<string>("");

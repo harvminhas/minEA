@@ -1429,6 +1429,13 @@ export const peopleApi = {
 // ─── Data Layer ──────────────────────────────────────────────────────────────
 
 export const dataApi = {
+  /** One read-only request: store links for the given data entities. */
+  entityStoreLinks: (orgSlug: string, workspaceSlug: string, entityIds: readonly string[], token: string) =>
+    apiFetch<{ items: { entity_id: string; store_id: string }[] }>(
+      `${wsBase(orgSlug, workspaceSlug)}/data/entity-store-links?entity_ids=${encodeURIComponent(entityIds.join(","))}`,
+      { token }
+    ),
+
   getEntity: (orgSlug: string, workspaceSlug: string, entityId: string, token: string) =>
     apiFetch<DataObjectDetail>(`${wsBase(orgSlug, workspaceSlug)}/data/entities/${entityId}`, { token }),
 

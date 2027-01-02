@@ -32,7 +32,7 @@ import {
   roleColumnGap,
   type FlowRect,
 } from "@/lib/reference-architectures/flow-routing";
-import { downloadPatternPng } from "@/lib/reference-architectures/export-png";
+import { downloadPatternPng, type MeasuredDiagramLayout } from "@/lib/reference-architectures/export-png";
 import { placeSystemLabels } from "@/lib/reference-architectures/label-placement";
 import {
   collapseSharedSignIn,
@@ -362,7 +362,7 @@ export function SystemDiagramPreview({
       if (r.width > 0 && r.height > 0) avoidZones.push(box(r));
     }
     for (const el of layerBadgeRefs.current.values()) {
-      const r = el.getBoundingClientRect();
+      const r = (el.querySelector<HTMLElement>("[data-layer-name-text]") ?? el).getBoundingClientRect();
       if (r.width > 0 && r.height > 0) avoidZones.push(box(r));
     }
 
@@ -439,14 +439,37 @@ export function SystemDiagramPreview({
     if (!container) return;
     const ro = new ResizeObserver(() => recomputeFlows());
     ro.observe(container);
+    for (const el of roleRefs.current.values()) ro.observe(el);
+    for (const el of layerBoxRefs.current.values()) ro.observe(el);
     const t = window.setTimeout(recomputeFlows, 60);
     return () => {
       ro.disconnect();
       window.clearTimeout(t);
     };
-    for (const el of roleRefs.current.values()) ro.observe(el);
-    for (const el of layerBoxRefs.current.values()) ro.observe(el);
   }, [recomputeFlows, spec.layers, resizePreview, effectiveLayout.boxSizes]);
+
+  /** Geometry of the live canvas, in canvas CSS px, so the PNG matches the screen. */
+  const measureDiagramLayout = (): MeasuredDiagramLayout | undefined => {
+    const container = canvasRef.current;
+    if (!container) return undefined;
+    const cRect = container.getBoundingClientRect();
+    const layoutW = parseFloat(getComputedStyle(container).width) || container.offsetWidth;
+    const scale = layoutW > 0 && cRect.width > 0 ? cRect.width / layoutW : 1;
+    const rectOf = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      return {
+        x: (r.left - cRect.left) / scale,
+        y: (r.top - cRect.top) / scale,
+        w: r.width / scale,
+        h: r.height / scale,
+      };
+    };
+    const layers: MeasuredDiagramLayout["layers"] = {};
+    for (const [id, el] of layerBoxRefs.current) layers[id] = rectOf(el);
+    const roles: MeasuredDiagramLayout["roles"] = {};
+    for (const [id, el] of roleRefs.current) roles[id] = rectOf(el);
+    return { width: layoutW, height: container.offsetHeight, layers, roles };
+  };
 
   const handleExportPng = async () => {
     if (exporting) return;
@@ -455,6 +478,7 @@ export function SystemDiagramPreview({
       await downloadPatternPng({
         name: selectedObject.name + " architecture",
         systemArchitecture: true,
+        measuredLayout: measureDiagramLayout(),
         spec,
         objectById: objectsById,
         alignedCount: 0,
@@ -1255,7 +1279,7 @@ export function SystemDiagramPreview({
     }
     if (!editable) {
       return (
-        <span className={className} style={style}>
+        <span data-layer-name-text="" className={cn("min-w-0 break-words", className, "uppercase tracking-[0.06em]")} style={style}>
           {name}
         </span>
       );
@@ -1272,12 +1296,12 @@ export function SystemDiagramPreview({
           setEditingLayerId(layerId);
         }}
         className={cn(
-          "group/lname inline-flex items-center gap-1 rounded px-1 -mx-1 hover:bg-slate-200/60 transition-colors",
+          "group/lname inline-flex min-w-0 max-w-full items-center gap-1 rounded px-1 -mx-1 hover:bg-slate-200/60 transition-colors",
           className
         )}
         style={style}
       >
-        <span>{name}</span>
+        <span data-layer-name-text="" className="min-w-0 whitespace-normal break-words uppercase tracking-[0.06em]">{name}</span>
         <Pencil className="w-3 h-3 text-slate-400 opacity-0 group-hover/lname:opacity-100 transition-opacity" aria-hidden />
       </button>
     );
@@ -1485,7 +1509,7 @@ export function SystemDiagramPreview({
                     }}
                   >
                     <div data-diagram-layer-header className="flex items-start justify-between gap-1">
-                      <div>
+                      <div className="flex-1 min-w-0">
                         <div
                           className="text-[9.5px] font-bold uppercase tracking-wider"
                           style={{ color: PILLAR_SURFACE.eyebrow }}
@@ -1833,7 +1857,7 @@ export function SystemDiagramPreview({
                       )}
 
                       <div data-diagram-layer-header className="flex items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex flex-1 items-center gap-1.5 min-w-0">
                           {editable && (
                             <span
                               role="button"
@@ -1852,7 +1876,7 @@ export function SystemDiagramPreview({
                               if (el) layerBadgeRefs.current.set(layer.id, el);
                               else layerBadgeRefs.current.delete(layer.id);
                             }}
-                            className="inline-flex items-center"
+                            className="flex flex-1 items-center min-w-0"
                           >
                             {renderLayerName(layer.id, layer.name, "text-[13px] font-bold tracking-tight", {
                               color: acc.badgeText,
@@ -2028,6 +2052,7 @@ export function SystemDiagramPreview({
                                   "relative z-10 rounded-xl border bg-white px-3 py-2.5 shadow-xs transition-all",
                                   isStore && "!rounded-none !border-0 !bg-transparent !shadow-none",
                                   isEntity && "!rounded-[5px] !border-[#d4a85f] !p-0 flex flex-col",
+                                  isEntity && !boxSizeOf(obj.id)?.min_height && "self-start",
                                   editable
                                     ? "cursor-grab active:cursor-grabbing hover:border-indigo-300"
                                     : canEdit && "cursor-pointer hover:border-indigo-300",

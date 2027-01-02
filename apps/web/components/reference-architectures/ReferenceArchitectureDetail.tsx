@@ -819,7 +819,10 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
           avoid: [
             ...headingZones.map((z) => ({ x: z.left, y: z.top + 4, w: z.right - z.left, h: Math.max(1, z.bottom - z.top - 8) })),
             ...[...container.querySelectorAll<HTMLElement>('[data-testid^="layer-badge-"]')].map((el) => {
-              const br = el.getBoundingClientRect();
+              const nameEl = el.querySelector("[data-layer-name-text]");
+              const range = document.createRange();
+              if (nameEl) range.selectNodeContents(nameEl);
+              const br = nameEl ? range.getBoundingClientRect() : el.getBoundingClientRect();
               return { x: br.left - cRect.left, y: br.top - cRect.top, w: br.width, h: br.height };
             }),
           ],
@@ -1004,6 +1007,10 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
   };
 
   const renderLayerName = (layer: RefArchLayer, className: string, style?: React.CSSProperties) => {
+    const isPillar = layer.kind === "pillar";
+    const displayClass = isPillar
+      ? "line-clamp-2 w-full min-w-0 whitespace-normal break-words"
+      : "min-w-0 truncate";
     if (canEdit && editingLayerId === layer.id) {
       return (
         <input
@@ -1038,7 +1045,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
     }
     if (!canEdit) {
       return (
-        <span data-testid={"layer-name-" + layer.id} className={cn(className, "truncate")} style={style}>
+        <span data-testid={"layer-name-" + layer.id} data-layer-name-text="" className={cn(className, isPillar ? "w-full" : "flex-1", displayClass, "uppercase tracking-[0.06em]")} style={style}>
           {layer.name}
         </span>
       );
@@ -1057,10 +1064,11 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
         style={style}
         className={cn(
           className,
-          "group/rename inline-flex min-w-0 max-w-full items-center gap-1 truncate rounded-md px-1 -mx-1 py-0.5 text-left cursor-text hover:bg-slate-100/80 hover:underline hover:decoration-dotted hover:underline-offset-2 transition-colors"
+          "group/rename inline-flex min-w-0 items-center gap-1 rounded-md px-1 -mx-1 py-0.5 text-left cursor-text hover:bg-slate-100/80 hover:underline hover:decoration-dotted hover:underline-offset-2 transition-colors",
+          isPillar ? "w-full" : "flex-1"
         )}
       >
-        <span className="truncate">{layer.name}</span>
+        <span data-layer-name-text="" className={cn(displayClass, "uppercase tracking-[0.06em]")}>{layer.name}</span>
         <Pencil className="w-3 h-3 shrink-0 text-slate-400 opacity-0 group-hover/rename:opacity-100 transition-opacity" aria-hidden />
       </button>
     );
@@ -2953,7 +2961,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           )}
                           <div className="space-y-3">
                             <div className="flex items-start justify-between gap-2">
-                              <div>
+                              <div className="flex-1 min-w-0">
                                 <div
                                   className="text-[10px] font-bold tracking-wider uppercase"
                                   style={{ color: PILLAR_SURFACE.eyebrow }}
@@ -3129,7 +3137,7 @@ export function ReferenceArchitectureDetail({ patternId }: Props) {
                           )}
                           <span
                             data-testid={`layer-badge-${layer.id}`}
-                            className="inline-flex items-center min-w-0"
+                            className="flex flex-1 items-center min-w-0"
                           >
                             {renderLayerName(layer, "text-[13px] font-bold tracking-tight whitespace-nowrap", {
                               color: layerAccent(idx).badgeText,

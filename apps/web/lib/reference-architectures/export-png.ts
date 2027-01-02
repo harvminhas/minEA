@@ -122,6 +122,48 @@ function trunc(text: string, max: number): string {
 
 const EXPORT_FONT = "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
 
+function layerNameWidth(text: string, fontSize: number): number {
+  let w = 0;
+  for (const ch of text) {
+    if (ch === " ") w += 0.32;
+    else if (/[MW@%]/.test(ch)) w += 0.95;
+    else if (/[I.,'’:;!]/.test(ch)) w += 0.34;
+    else if (/[JLT/-]/.test(ch)) w += 0.66;
+    else if (/[0-9]/.test(ch)) w += 0.68;
+    else w += 0.75;
+  }
+  return w * fontSize + Array.from(text).length * fontSize * 0.06;
+}
+
+/** Fit a layer name to the available width, cutting it only when it really doesn't fit. */
+function fitLayerName(text: string, available: number, fontSize: number): string {
+  if (layerNameWidth(text, fontSize) <= available) return text;
+  const chars = Array.from(text);
+  while (chars.length > 0 && layerNameWidth(chars.join("") + "…", fontSize) > available) chars.pop();
+  return chars.join("").trimEnd() + "…";
+}
+
+function pillarNameLines(name: string, pillarWidth: number): string[] {
+  const text = name.toUpperCase();
+  const available = Math.max(20, pillarWidth - 28);
+  if (layerNameWidth(text, 13) <= available) return [text];
+  const words = text.split(/\s+/);
+  let first = "";
+  while (words.length > 0) {
+    const next = first ? first + " " + words[0] : words[0]!;
+    if (layerNameWidth(next, 13) > available) break;
+    first = next;
+    words.shift();
+  }
+  if (!first) {
+    const chars = Array.from(text);
+    let n = 1;
+    while (n < chars.length && layerNameWidth(chars.slice(0, n + 1).join(""), 13) <= available) n++;
+    return [chars.slice(0, n).join(""), fitLayerName(chars.slice(n).join(""), available, 13)];
+  }
+  return [first, fitLayerName(words.join(" "), available, 13)];
+}
+
 function iconSvg(paths: readonly string[], x: number, y: number, size: number, color: string, extra = ""): string {
   return '<g transform="translate(' + r2(x) + ' ' + r2(y) + ') scale(' + (size / 24) + ')" fill="none" stroke="' + color + '" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">' +
     extra + paths.map((p) => '<path d="' + p + '"/>').join("") + '</g>';
@@ -192,9 +234,28 @@ function packItems(widths: readonly number[], available: number, itemH: number, 
   return { items, height: widths.length ? y + itemH : 0 };
 }
 
+export interface MeasuredDiagramRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface MeasuredDiagramLayout {
+  width: number;
+  height: number;
+  layers: Record<string, MeasuredDiagramRect>;
+  roles: Record<string, MeasuredDiagramRect>;
+}
+
 export interface ExportPatternPngOptions {
   /** Use the distinct data store, data entity and connection shapes of system architecture. */
   systemArchitecture?: boolean;
+  /**
+   * System architecture: geometry measured from the live canvas (canvas-relative CSS px),
+   * so the PNG matches resized boxes, moved boxes, pillar width and layer heights.
+   */
+  measuredLayout?: MeasuredDiagramLayout;
   name: string;
   orgName?: string;
   spec: ReferenceArchitectureSpec;
@@ -301,7 +362,7 @@ function buildPatternExportParts(
   // role cards instead of overlapping either card (widens for longer labels).
   const colGap = roleColumnGap(spec.flows, layerOfRole, showFlows);
   const mainW = 860;
-  const width = pad * 2 + pillarW + pillarGap + mainW + 88;
+  let width = pad * 2 + pillarW + pillarGap + mainW + 88;
 
   const layerGap = 28;
   const layerPadX = 16;
@@ -452,8 +513,9 @@ function buildPatternExportParts(
   if (pillars.length > 0) {
     const py = pad + headerH;
     const p = pillars[0]!;
+    const pillarHeaderH = 54 + (pillarNameLines(p.name, pillarW).length - 1) * 16;
     const pillarContentH =
-      54 +
+      pillarHeaderH +
       p.roles.reduce(
         (acc, r) => acc + (r.min_height ? Math.max(roleCardH, Math.round(r.min_height)) : roleCardH) + 14,
         0
@@ -461,7 +523,7 @@ function buildPatternExportParts(
     const eachPillarH = Math.max(mainStackH, pillarContentH);
     const filledCount = p.roles.filter((r) => r.object_ids.some((id) => objectById.has(id))).length;
     pillarBoxes.push({ layer: p, x: pad, y: py, w: pillarW, h: eachPillarH, filledCount });
-    let ry = py + 54;
+    let ry = py + pillarHeaderH;
     for (const role of p.roles) {
       const isGap = !role.object_ids.some((id) => objectById.has(id));
       const cardH = role.min_height ? Math.max(roleCardH, Math.round(role.min_height)) : roleCardH;
@@ -480,7 +542,41 @@ function buildPatternExportParts(
     pillarStackH = eachPillarH;
   }
 
-  const contentH = Math.max(mainStackH, pillarStackH);
+  let contentH = Math.max(mainStackH, pillarStackH);
+  let measuredWidth: number | null = null;
+  const measured = distinct ? opts.measuredLayout : undefined;
+  if (measured && measured.width > 0 && measured.height > 0) {
+    // Reuse the on-screen geometry instead of the export's own grid.
+    const dx = pad;
+    const dy = pad + headerH;
+    for (const lb of layerBoxes) {
+      const m = measured.layers[lb.layer.id];
+      if (!m) continue;
+      lb.x = m.x + dx;
+      lb.y = m.y + dy;
+      lb.w = m.w;
+      lb.h = m.h;
+    }
+    for (const pb of pillarBoxes) {
+      const m = measured.layers[pb.layer.id];
+      if (!m) continue;
+      pb.x = m.x + dx;
+      pb.y = m.y + dy;
+      pb.w = m.w;
+      pb.h = m.h;
+    }
+    for (const [roleId, rect] of roleRects) {
+      const m = measured.roles[roleId];
+      if (!m) continue;
+      rect.x = m.x + dx;
+      rect.y = m.y + dy;
+      rect.w = m.w;
+      rect.h = m.h;
+    }
+    contentH = measured.height;
+    measuredWidth = measured.width;
+  }
+  if (measuredWidth !== null) width = Math.ceil(pad * 2 + measuredWidth);
   const height = pad + headerH + contentH + 22 + footerH + (distinct ? 30 : 0);
 
   const parts: string[] = [];
@@ -517,18 +613,22 @@ function buildPatternExportParts(
 
   // Pillars
   for (const pb of pillarBoxes) {
-    parts.push(`<rect ${distinct ? 'data-export-header="' + [pb.x, pb.y, pb.w, 54].join(",") + '"' : ""} x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12" fill="${PILLAR_SURFACE.fill}" stroke="${PILLAR_SURFACE.border}" stroke-width="1.2"/>`);
+    parts.push(`<rect ${distinct ? 'data-export-header="' + [pb.x, pb.y, pb.w, 54 + (pillarNameLines(pb.layer.name, pb.w).length - 1) * 16].join(",") + '"' : ""} x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12" fill="${PILLAR_SURFACE.fill}" stroke="${PILLAR_SURFACE.border}" stroke-width="1.2"/>`);
     // Bold violet top accent bar, clipped to the rounded pillar corners.
     parts.push(`<clipPath id="ra-clip-pillar"><rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12"/></clipPath>`);
     parts.push(`<rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${PILLAR_SURFACE.topBar}" fill="${PILLAR_ACCENT.accent}" clip-path="url(#ra-clip-pillar)"/>`);
     parts.push(`<text x="${pb.x + 14}" y="${pb.y + 20}" font-family="${font}" font-size="9.5" font-weight="700" letter-spacing="0.06em" fill="${PILLAR_SURFACE.eyebrow}">CROSS-CUTTING</text>`);
-    parts.push(`<text x="${pb.x + 14}" y="${pb.y + 36}" font-family="${font}" font-size="13" font-weight="700" fill="${PILLAR_SURFACE.title}">${esc(trunc(pb.layer.name, 24))}</text>`);
+    const pillarLines = pillarNameLines(pb.layer.name, pb.w);
+    const pillarExtra = (pillarLines.length - 1) * 16;
+    pillarLines.forEach((line, i) => {
+      parts.push(`<text x="${pb.x + 14}" y="${pb.y + 36 + i * 16}" font-family="${font}" font-size="13" font-weight="700" letter-spacing="0.06em" fill="${PILLAR_SURFACE.title}">${esc(line)}</text>`);
+    });
     const pMissing = pb.layer.roles.length - pb.filledCount;
     const pCountText = isCurrentState
       ? (pMissing > 0 ? `${pMissing} missing` : "")
       : `${pb.filledCount} of ${pb.layer.roles.length} filled`;
     if (pCountText) {
-      parts.push(`<text x="${pb.x + 14}" y="${pb.y + 49}" font-family="${font}" font-size="10.5" fill="#64748b">${pCountText}</text>`);
+      parts.push(`<text x="${pb.x + 14}" y="${pb.y + 49 + pillarExtra}" font-family="${font}" font-size="10.5" fill="#64748b">${pCountText}</text>`);
     }
   }
 
@@ -538,11 +638,12 @@ function buildPatternExportParts(
     parts.push(`<rect ${distinct ? 'data-export-header="' + [lb.x, lb.y, lb.w, layerHeaderH].join(",") + '"' : ""} x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12" fill="${LAYER_SURFACE.fill}" stroke="${LAYER_SURFACE.border}" stroke-width="1.2"/>`);
     parts.push(`<clipPath id="ra-clip-layer-${lb.idx}"><rect x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12"/></clipPath>`);
     parts.push(`<rect x="${lb.x}" y="${lb.y}" width="${LAYER_SURFACE.stripe}" height="${lb.h}" fill="${acc.accent}" clip-path="url(#ra-clip-layer-${lb.idx})"/>`);
-    parts.push(`<text x="${lb.x + 16}" y="${lb.y + 20}" font-family="${font}" font-size="12" font-weight="700" fill="${acc.badgeText}">${esc(trunc(lb.layer.name, 56))}</text>`);
     const missingCount = lb.layer.roles.length - lb.filledCount;
     const rightMeta = isCurrentState
       ? (missingCount > 0 ? `${missingCount} missing` : "")
       : `${lb.filledCount} of ${lb.layer.roles.length} filled`;
+    const layerNameAvailable = lb.w - 16 - 14 - (rightMeta ? estimateHeadingWidth(rightMeta) + 12 : 0);
+    parts.push(`<text x="${lb.x + 16}" y="${lb.y + 20}" font-family="${font}" font-size="12" font-weight="700" letter-spacing="0.06em" fill="${acc.badgeText}">${esc(fitLayerName(lb.layer.name.toUpperCase(), layerNameAvailable, 12))}</text>`);
     if (rightMeta) {
       parts.push(`<text x="${lb.x + lb.w - 14}" y="${lb.y + 19.5}" text-anchor="end" font-family="${font}" font-size="10.5" font-weight="500" fill="#64748b">${rightMeta}</text>`);
     }
@@ -793,7 +894,7 @@ function buildPatternExportParts(
             ...layerBoxes.map((lb) => ({
               x: lb.x + 16,
               y: lb.y + 6,
-              w: Math.min(260, lb.layer.name.length * 7.5 + 12),
+              w: Math.min(lb.w - 30, layerNameWidth(lb.layer.name.toUpperCase(), 12) + 12),
               h: 18,
             })),
           ],
@@ -815,7 +916,7 @@ function buildPatternExportParts(
           cards: [...roleRects.values()],
           headers: [
             ...layerBoxes.map((lb) => ({ x: lb.x, y: lb.y, w: lb.w, h: layerHeaderH })),
-            ...pillarBoxes.map((pb) => ({ x: pb.x, y: pb.y, w: pb.w, h: 54 })),
+            ...pillarBoxes.map((pb) => ({ x: pb.x, y: pb.y, w: pb.w, h: 54 + (pillarNameLines(pb.layer.name, pb.w).length - 1) * 16 })),
           ],
           bounds: {
             x: 4,

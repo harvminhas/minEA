@@ -431,6 +431,8 @@ export function mergeSystemDiagramWithLayout(input: {
   savedLayout: SystemArchitectureLayout | null;
   /** Entity-to-store links read from the data model. */
   entityStoreLinks?: readonly EntityStoreLink[];
+  /** Store links are still loading: leave shown data entities off the diagram until they resolve. */
+  holdShownEntities?: boolean;
 }): MergedSystemDiagramResult | null {
   const base = buildSystemDiagramSpec({
     selectedId: input.selectedId,
@@ -559,7 +561,9 @@ export function mergeSystemDiagramWithLayout(input: {
 
   // Shown data entities: chips inside their data stores, or their own small box in Data.
   const hiddenEntities = new Set(saved.hiddenEntityIds ?? []);
-  const shownEntities = uniqueStrings(saved.shownEntityIds).filter((id) => !hiddenEntities.has(id));
+  const shownEntities = input.holdShownEntities
+    ? []
+    : uniqueStrings(saved.shownEntityIds).filter((id) => !hiddenEntities.has(id));
   const storeIdsOnDiagram = new Set(visibleNodes.filter((n) => n.type === "data_store").map((n) => n.id));
   const entityPlacement = placeShownEntities(shownEntities, objectsById, storeIdsOnDiagram, input.entityStoreLinks ?? []);
   const looseEntityIds = new Set(entityPlacement.loose.map((e) => e.id));
