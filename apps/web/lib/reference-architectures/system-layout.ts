@@ -164,6 +164,8 @@ export interface SystemArchitectureLayout {
   hiddenConnectionIds?: string[];
   /** Picked data entities hidden from this diagram (restorable). */
   hiddenEntityIds?: string[];
+  /** Show unmapped placeholders and missing-link counts. Hidden by default. */
+  showGaps?: boolean;
 }
 
 export interface SystemBoxSize {
@@ -272,6 +274,7 @@ export function parseSystemArchitectureLayout(
       shownEntityIds: uniqueStrings(rec.shownEntityIds),
       hiddenConnectionIds: uniqueStrings(rec.hiddenConnectionIds),
       hiddenEntityIds: uniqueStrings(rec.hiddenEntityIds),
+      ...(typeof rec.showGaps === "boolean" ? { showGaps: rec.showGaps } : {}),
     };
   }
 
@@ -699,6 +702,7 @@ export function mergeSystemDiagramWithLayout(input: {
     shownEntityIds: uniqueStrings(saved.shownEntityIds).filter((id) => objectsById.has(id)),
     hiddenConnectionIds: uniqueStrings(saved.hiddenConnectionIds).filter((id) => objectsById.has(id)),
     hiddenEntityIds: uniqueStrings(saved.hiddenEntityIds).filter((id) => objectsById.has(id)),
+    ...(typeof saved.showGaps === "boolean" ? { showGaps: saved.showGaps } : {}),
   };
 
   return {
@@ -1019,4 +1023,21 @@ export function hideItemInLayout(layout: SystemArchitectureLayout, kind: ShownKi
 export function restoreItemInLayout(layout: SystemArchitectureLayout, kind: ShownKind, id: string): SystemArchitectureLayout {
   const k = shownKeys(kind);
   return { ...layout, [k.hidden]: (layout[k.hidden] ?? []).filter((x) => x !== id) };
+}
+
+/** An unmapped placeholder in a system architecture diagram. */
+export function isSystemGapRole(role: Pick<RefArchRole, "gap" | "object_ids">): boolean {
+  return Boolean(role.gap) || !role.object_ids || role.object_ids.length === 0;
+}
+
+export function countSystemGaps(layers: readonly Pick<RefArchLayer, "roles">[]): number {
+  return layers.reduce((n, layer) => n + layer.roles.filter(isSystemGapRole).length, 0);
+}
+
+export function filterSystemGaps<T extends Pick<RefArchLayer, "roles">>(layers: readonly T[], showGaps: boolean): T[] {
+  return layers.map((layer) => (showGaps ? layer : { ...layer, roles: layer.roles.filter((r) => !isSystemGapRole(r)) }));
+}
+
+export function setShowGapsInLayout(layout: SystemArchitectureLayout, showGaps: boolean): SystemArchitectureLayout {
+  return { ...layout, showGaps };
 }

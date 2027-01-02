@@ -12,6 +12,7 @@ import {
 import { isPlannedObject } from "./slot-create";
 import { formatLifecycleLabel } from "./system-diagram";
 import { layoutFlows, pillarGap as computePillarGap, roleColumnGap } from "./flow-routing";
+import { placeSystemLabels } from "./label-placement";
 import {
   CONNECTION_SHAPES,
   ENTITY_ICON_PATHS,
@@ -273,7 +274,16 @@ function buildPatternExportParts(
     const type = objectById.get(role.object_ids[0]!)?.type;
     return type === "data_store" ? "cylinder" : type === "data_object" ? "entity" : undefined;
   };
-  let spec = sourceSpec;
+  // System architecture exports never include unmapped placeholders, whatever the live toggle says.
+  let spec: typeof sourceSpec = distinct
+    ? {
+        ...sourceSpec,
+        layers: sourceSpec.layers.map((layer) => ({
+          ...layer,
+          roles: layer.roles.filter((role) => !role.gap && role.object_ids.some((id) => objectById.has(id))),
+        })),
+      }
+    : sourceSpec;
   let pillars = spec.layers.filter((l) => l.kind === "pillar");
   let hLayers = spec.layers.filter((l) => l.kind !== "pillar");
   const stats = computePatternStats(spec, new Set(objectById.keys()));
@@ -328,8 +338,8 @@ function buildPatternExportParts(
       return needed > (role.min_height ?? 0) ? { ...role, min_height: needed } : role;
     };
     spec = {
-      ...sourceSpec,
-      layers: sourceSpec.layers.map((layer) => {
+      ...spec,
+      layers: spec.layers.map((layer) => {
         if (layer.kind === "pillar") {
           return { ...layer, roles: layer.roles.map((role) => resizeRole(role, pillarW - 28)) };
         }
@@ -507,7 +517,7 @@ function buildPatternExportParts(
 
   // Pillars
   for (const pb of pillarBoxes) {
-    parts.push(`<rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12" fill="${PILLAR_SURFACE.fill}" stroke="${PILLAR_SURFACE.border}" stroke-width="1.2"/>`);
+    parts.push(`<rect ${distinct ? 'data-export-header="' + [pb.x, pb.y, pb.w, 54].join(",") + '"' : ""} x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12" fill="${PILLAR_SURFACE.fill}" stroke="${PILLAR_SURFACE.border}" stroke-width="1.2"/>`);
     // Bold violet top accent bar, clipped to the rounded pillar corners.
     parts.push(`<clipPath id="ra-clip-pillar"><rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${pb.h}" rx="12"/></clipPath>`);
     parts.push(`<rect x="${pb.x}" y="${pb.y}" width="${pb.w}" height="${PILLAR_SURFACE.topBar}" fill="${PILLAR_ACCENT.accent}" clip-path="url(#ra-clip-pillar)"/>`);
@@ -525,7 +535,7 @@ function buildPatternExportParts(
   // Horizontal layers
   for (const lb of layerBoxes) {
     const acc = layerAccent(lb.idx);
-    parts.push(`<rect x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12" fill="${LAYER_SURFACE.fill}" stroke="${LAYER_SURFACE.border}" stroke-width="1.2"/>`);
+    parts.push(`<rect ${distinct ? 'data-export-header="' + [lb.x, lb.y, lb.w, layerHeaderH].join(",") + '"' : ""} x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12" fill="${LAYER_SURFACE.fill}" stroke="${LAYER_SURFACE.border}" stroke-width="1.2"/>`);
     parts.push(`<clipPath id="ra-clip-layer-${lb.idx}"><rect x="${lb.x}" y="${lb.y}" width="${lb.w}" height="${lb.h}" rx="12"/></clipPath>`);
     parts.push(`<rect x="${lb.x}" y="${lb.y}" width="${LAYER_SURFACE.stripe}" height="${lb.h}" fill="${acc.accent}" clip-path="url(#ra-clip-layer-${lb.idx})"/>`);
     parts.push(`<text x="${lb.x + 16}" y="${lb.y + 20}" font-family="${font}" font-size="12" font-weight="700" fill="${acc.badgeText}">${esc(trunc(lb.layer.name, 56))}</text>`);
@@ -546,6 +556,7 @@ function buildPatternExportParts(
     for (const role of layer.roles) {
       const rect = roleRects.get(role.id);
       if (!rect) continue;
+      if (distinct) parts.push(`<g data-export-card="${rect.x},${rect.y},${rect.w},${rect.h}">`);
       const slotted = role.object_ids.map((id) => objectById.get(id)).filter((o): o is MinEAObject => Boolean(o));
       const maxTitleChars = Math.max(12, Math.floor((rect.w - 20) / 7.2));
       const acc = rect.accent;
@@ -714,6 +725,7 @@ function buildPatternExportParts(
           parts.push(`<text x="${r2(rect.x + 17)}" y="${r2(by + 12)}" font-family="${font}" font-size="9.5" font-weight="600" fill="#6d28d9">${esc(ssoBadge)}</text>`);
         }
       }
+      if (distinct) parts.push('</g>');
     }
   }
 
@@ -787,6 +799,37 @@ function buildPatternExportParts(
           ],
         }
     );
+    if (distinct) {
+      const placedLabels = placeSystemLabels(
+        drawable.map((flow, i) => ({
+          d: laidOut[i]!.d,
+          labelX: laidOut[i]!.labelX,
+          labelY: laidOut[i]!.labelY,
+          label: flow.label
+            ? flow.connection_kind
+              ? { w: connectionLabelWidth(flow.label, true), h: 22 }
+              : { w: Math.max(36, flow.label.length * 6.2 + 12), h: 18 }
+            : undefined,
+        })),
+        {
+          cards: [...roleRects.values()],
+          headers: [
+            ...layerBoxes.map((lb) => ({ x: lb.x, y: lb.y, w: lb.w, h: layerHeaderH })),
+            ...pillarBoxes.map((pb) => ({ x: pb.x, y: pb.y, w: pb.w, h: 54 })),
+          ],
+          bounds: {
+            x: 4,
+            y: pad + headerH,
+            w: width - 8,
+            h: contentH,
+          },
+        }
+      );
+      laidOut.forEach((routed, i) => {
+        routed.labelX = placedLabels[i]!.labelX;
+        routed.labelY = placedLabels[i]!.labelY;
+      });
+    }
     drawable.forEach((flow, i) => {
       const a = roleRects.get(flow.from_role_id)!;
       const b = roleRects.get(flow.to_role_id)!;
@@ -801,6 +844,7 @@ function buildPatternExportParts(
         const lw = Math.max(36, flow.label.length * 6.2 + 12);
         const lx = routed.labelX;
         const ly = routed.labelY;
+        if (distinct) parts.push('<g data-export-edge-label="true">');
         if (distinct && flow.connection_kind) {
           const cw = connectionLabelWidth(flow.label, true);
           parts.push(connectionTagSvg(flow.label, flow.connection_kind, lx - cw / 2, ly - 11, cw, 22, true));
@@ -808,6 +852,7 @@ function buildPatternExportParts(
         parts.push(`<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" filter="url(#ra-lbl-shadow)"/>`);
         parts.push(`<text x="${lx}" y="${ly + 3.5}" text-anchor="middle" font-family="${font}" font-size="9.5" font-weight="600" fill="${stroke}">${esc(flow.label)}</text>`);
         }
+        if (distinct) parts.push('</g>');
       }
     });
   }

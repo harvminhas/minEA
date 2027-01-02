@@ -33,6 +33,7 @@ import {
   type FlowRect,
 } from "@/lib/reference-architectures/flow-routing";
 import { downloadPatternPng } from "@/lib/reference-architectures/export-png";
+import { placeSystemLabels } from "@/lib/reference-architectures/label-placement";
 import {
   collapseSharedSignIn,
   formatLifecycleLabel,
@@ -44,6 +45,9 @@ import {
 import {
   addLayerToLayout,
   deleteLayerFromLayout,
+  countSystemGaps,
+  filterSystemGaps,
+  setShowGapsInLayout,
   hideSystemInLayout,
   insertLayerInLayout,
   moveHorizontalLayerStep,
@@ -290,8 +294,18 @@ export function SystemDiagramPreview({
     height: 0,
   });
 
-  const pillars = useMemo(() => spec.layers.filter((l) => l.kind === "pillar"), [spec.layers]);
-  const hLayers = useMemo(() => spec.layers.filter((l) => l.kind !== "pillar"), [spec.layers]);
+  const [localGaps, setLocalGaps] = useState<{ systemId: string; show: boolean } | null>(null);
+  const showGaps =
+    !editable && localGaps?.systemId === selectedObject.id ? localGaps.show : effectiveLayout.showGaps === true;
+  const gapCount = useMemo(() => countSystemGaps(spec.layers), [spec.layers]);
+  const displayedLayers = useMemo(() => filterSystemGaps(spec.layers, showGaps), [spec.layers, showGaps]);
+  const pillars = useMemo(() => displayedLayers.filter((l) => l.kind === "pillar"), [displayedLayers]);
+  const hLayers = useMemo(() => displayedLayers.filter((l) => l.kind !== "pillar"), [displayedLayers]);
+  const toggleGaps = () => {
+    const next = !showGaps;
+    if (editable && onSaveLayout) onSaveLayout(setShowGapsInLayout(layoutRef.current, next));
+    else setLocalGaps({ systemId: selectedObject.id, show: next });
+  };
 
   const pillarRoleIds = useMemo(() => {
     const s = new Set<string>();
@@ -373,6 +387,37 @@ export function SystemDiagramPreview({
       }
     );
 
+    const headers = Array.from(container.querySelectorAll<HTMLElement>("[data-diagram-layer-header]")).flatMap((el) => {
+      const layer = el.closest<HTMLElement>('[data-testid^="sys-layer-"]');
+      const h = el.getBoundingClientRect();
+      if (!layer || h.width === 0 || h.height === 0) return [];
+      const l = box(layer.getBoundingClientRect());
+      const hr = box(h);
+      return [{ x: l.x, y: l.y, w: l.w, h: hr.y + hr.h + 2 - l.y }];
+    });
+    const placedLabels = placeSystemLabels(
+      drawable.map((flow, i) => ({
+        d: laidOut[i]!.d,
+        labelX: laidOut[i]!.labelX,
+        labelY: laidOut[i]!.labelY,
+        label: flow.label
+          ? flow.connection_kind
+            ? { w: connectionLabelWidth(flow.label), h: 24 }
+            : { w: Math.max(44, flow.label.length * 6.6 + 16), h: 18 }
+          : undefined,
+      })),
+      {
+        cards: [...rectMap.values()],
+        headers,
+        bounds: {
+          x: 0,
+          y: 0,
+          w: transformed && layoutW > 0 ? layoutW : cRect.width,
+          h: transformed && layoutH > 0 ? layoutH : cRect.height,
+        },
+      }
+    );
+
     const next: MeasuredFlow[] = drawable.map((flow, i) => {
       const a = rectMap.get(flow.from_role_id)!;
       const b = rectMap.get(flow.to_role_id)!;
@@ -380,13 +425,13 @@ export function SystemDiagramPreview({
       return {
         flow,
         d: routed.d,
-        labelX: routed.labelX,
-        labelY: routed.labelY,
+        labelX: placedLabels[i]!.labelX,
+        labelY: placedLabels[i]!.labelY,
         isPillar: a.isPillar || b.isPillar,
       };
     });
     setMeasuredFlows(next);
-  }, [visibleFlows, pillarRoleIds]);
+  }, [visibleFlows, pillarRoleIds, showGaps]);
 
   useLayoutEffect(() => {
     recomputeFlows();
@@ -1122,13 +1167,30 @@ export function SystemDiagramPreview({
       active = false;
       ro.disconnect();
     };
-  }, [compact, spec, objectsById, pGap, colGap, canEdit, addingRoleLayerId]);
+  }, [compact, spec, objectsById, pGap, colGap, canEdit, addingRoleLayerId, showGaps]);
 
   useLayoutEffect(() => {
     recomputeFlows();
   }, [fit.width, fit.scale, recomputeFlows]);
 
   const fitted = fit.width !== null;
+  const gapsToggle = gapCount > 0 ? (
+    <button
+      type="button"
+      data-testid="sys-show-gaps"
+      aria-pressed={showGaps}
+      title={showGaps ? "Hide unmapped links" : "Show unmapped links"}
+      onClick={toggleGaps}
+      className={cn(
+        "px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap",
+        showGaps
+          ? "border-amber-300 bg-amber-50 text-amber-800"
+          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+      )}
+    >
+      Show gaps ({gapCount})
+    </button>
+  ) : null;
   const depthToggle = (
     <div
       role="radiogroup"
@@ -1225,7 +1287,10 @@ export function SystemDiagramPreview({
     <div className="w-full min-w-0 space-y-3" data-testid="system-diagram-preview">
       {compact && (
         <div className="flex flex-wrap items-center justify-between gap-2" data-testid="system-compact-toolbar">
-          {depthToggle}
+          <div className="flex items-center gap-2">
+            {depthToggle}
+            {gapsToggle}
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -1279,7 +1344,7 @@ export function SystemDiagramPreview({
               {summary.itemCount} {summary.itemCount === 1 ? "system" : "systems"} ·{" "}
               {summary.connectionCount}{" "}
               {summary.connectionCount === 1 ? "connection" : "connections"}
-              {summary.gapCount > 0
+              {showGaps && summary.gapCount > 0
                 ? " · " + summary.gapCount + " missing " + (summary.gapCount === 1 ? "link" : "links")
                 : ""}
               {editable && (
@@ -1351,7 +1416,10 @@ export function SystemDiagramPreview({
           ) : (
             <span />
           )}
-          <div className="ml-auto">{depthToggle}</div>
+            <div className="ml-auto flex items-center gap-2">
+            {gapsToggle}
+            {depthToggle}
+          </div>
         </div>
       )}
 
@@ -1416,7 +1484,7 @@ export function SystemDiagramPreview({
                       })(),
                     }}
                   >
-                    <div className="flex items-start justify-between gap-1">
+                    <div data-diagram-layer-header className="flex items-start justify-between gap-1">
                       <div>
                         <div
                           className="text-[9.5px] font-bold uppercase tracking-wider"
@@ -1764,7 +1832,7 @@ export function SystemDiagramPreview({
                         </span>
                       )}
 
-                      <div className="flex items-center justify-between gap-2 text-xs">
+                      <div data-diagram-layer-header className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-1.5 min-w-0">
                           {editable && (
                             <span
@@ -2461,10 +2529,10 @@ export function SystemDiagramPreview({
             <span className="w-4 border-t-[1.5px] border-dashed border-violet-600" />
             Sign-in
           </span>
-          <span className="inline-flex items-center gap-1.5">
+          {showGaps && (<span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-[3px] border border-dashed border-amber-500 bg-amber-50" />
             Not mapped yet
-          </span>
+          </span>)}
           <span className="inline-flex items-center gap-1.5"><ShapeLegendIcon shape="store" />Data store</span>
           <span className="inline-flex items-center gap-1.5"><ShapeLegendIcon shape="entity" />Data entity</span>
           <span className="inline-flex items-center gap-1.5"><ShapeLegendIcon shape="platform" />Integration platform</span>
