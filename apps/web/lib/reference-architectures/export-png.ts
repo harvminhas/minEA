@@ -12,6 +12,16 @@ import {
 import { isPlannedObject } from "./slot-create";
 import { formatLifecycleLabel } from "./system-diagram";
 import { layoutFlows, pillarGap as computePillarGap, roleColumnGap } from "./flow-routing";
+import {
+  CONNECTION_SHAPES,
+  ENTITY_ICON_PATHS,
+  ENTITY_ROW_WIDTHS,
+  chevronPoints,
+  connectionLabelWidth,
+  connectionShapeKind,
+  cylinderGeometry,
+  entityCardWidth,
+} from "./diagram-shapes";
 
 /**
  * Estimated rendered width of a layer heading (10.5px, weight 600), used to keep
@@ -109,7 +119,81 @@ function trunc(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+const EXPORT_FONT = "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+
+function iconSvg(paths: readonly string[], x: number, y: number, size: number, color: string, extra = ""): string {
+  return '<g transform="translate(' + r2(x) + ' ' + r2(y) + ') scale(' + (size / 24) + ')" fill="none" stroke="' + color + '" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">' +
+    extra + paths.map((p) => '<path d="' + p + '"/>').join("") + '</g>';
+}
+
+function connectionTagSvg(label: string, rawKind: string, x: number, y: number, w: number, h: number, line = false): string {
+  const kind = connectionShapeKind(rawKind);
+  const c = CONNECTION_SHAPES[kind];
+  // Estimate proportional character widths; shorten only when the card itself is too narrow.
+  const charWidth = (ch: string) =>
+    " ilIjtf.,:;'|!·".includes(ch) ? 3.1 : "mwMW@".includes(ch) ? 8.6 : /[A-Z0-9]/.test(ch) ? 7 : 5.6;
+  const textWidth = (value: string) => Array.from(value).reduce((sum, ch) => sum + charWidth(ch), 0);
+  const available = Math.max(10, w - 41);
+  let text = label;
+  if (textWidth(label) > available) {
+    const chars = Array.from(label);
+    while (chars.length > 1 && textWidth(chars.join("") + "…") > available) chars.pop();
+    text = chars.join("").trimEnd() + "…";
+  }
+  return '<g data-connection-tag="' + kind + '">' +
+    '<polygon points="' + chevronPoints(w, h, x, y) + '" fill="' + (line ? "#ffffff" : c.fill) + '" stroke="' + c.stroke + '" stroke-width="1.3" stroke-linejoin="round"/>' +
+    iconSvg(c.paths, x + 13, y + (h - 13) / 2, 13, c.icon) +
+    '<text x="' + r2((x + 30 + x + w - 11) / 2) + '" y="' + r2(y + h / 2 + 3.5) + '" text-anchor="middle" font-family="' + EXPORT_FONT + '" font-size="10" font-weight="600" fill="#334155">' + esc(text) + '</text>' +
+    '</g>';
+}
+
+function entityTableSvg(name: string, x: number, y: number, w: number, h: number, standalone: boolean, selected = false): string {
+  const head = standalone ? 30 : 22;
+  const rows = standalone ? Math.max(4, Math.min(8, Math.floor((h - head) / 15))) : 3;
+  const rowH = (h - head) / rows;
+  const stroke = selected ? "#5b4ce6" : "#d4a85f";
+  let out = '<g data-shape="' + (standalone ? "entity" : "entity-in-store") + '">';
+  if (selected) out += '<rect x="' + r2(x - 3) + '" y="' + r2(y - 3) + '" width="' + r2(w + 6) + '" height="' + r2(h + 6) + '" rx="6" fill="none" stroke="#5b4ce6" stroke-opacity=".24" stroke-width="4"/>';
+  out += '<rect x="' + r2(x) + '" y="' + r2(y) + '" width="' + r2(w) + '" height="' + r2(h) + '" rx="4" fill="#ffffff" stroke="' + stroke + '" stroke-width="' + (selected ? 1.8 : 1.1) + '"/>';
+  out += '<path d="M ' + r2(x + 4) + ' ' + r2(y + .6) + ' H ' + r2(x + w - 4) + ' Q ' + r2(x + w - .6) + ' ' + r2(y + .6) + ' ' + r2(x + w - .6) + ' ' + r2(y + 4) + ' V ' + r2(y + head) + ' H ' + r2(x + .6) + ' V ' + r2(y + 4) + ' Q ' + r2(x + .6) + ' ' + r2(y + .6) + ' ' + r2(x + 4) + ' ' + r2(y + .6) + ' Z" fill="' + (standalone ? "#fcd995" : "#fde7b8") + '" stroke="#e8cf9f" stroke-width=".8"/>';
+  out += iconSvg(ENTITY_ICON_PATHS, x + 7, y + (head - 12) / 2, 12, "#b45309", '<rect x="3" y="4" width="18" height="16" rx="2"/>');
+  const showType = standalone && w >= 190;
+  const chars = Math.max(5, Math.floor((w - 30 - (showType ? 58 : 0)) / 6.2));
+  out += '<text x="' + r2(x + 23) + '" y="' + r2(y + head / 2 + 3.5) + '" font-family="' + EXPORT_FONT + '" font-size="' + (standalone ? 12 : 10.5) + '" font-weight="600" fill="#78350f">' + esc(trunc(name, chars)) + '</text>';
+  if (standalone) {
+    out += showType
+      ? '<text x="' + r2(x + w - 8) + '" y="' + r2(y + head / 2 + 3) + '" text-anchor="end" font-family="' + EXPORT_FONT + '" font-size="9" fill="#92400e">Data entity</text>'
+      : '';
+  }
+  for (let i = 0; i < rows; i++) {
+    const ry = y + head + i * rowH;
+    if (i > 0) out += '<line x1="' + r2(x + 1) + '" y1="' + r2(ry) + '" x2="' + r2(x + w - 1) + '" y2="' + r2(ry) + '" stroke="#ece5d9"/>';
+    out += '<rect x="' + r2(x + 8) + '" y="' + r2(ry + rowH / 2 - 1.5) + '" width="8" height="3" rx="1.5" fill="#e7e1d7"/>';
+    out += '<rect x="' + r2(x + w * .22 + 8) + '" y="' + r2(ry + rowH / 2 - 1.5) + '" width="' + r2(Math.max(4, (w * .78 - 18) * ENTITY_ROW_WIDTHS[i % ENTITY_ROW_WIDTHS.length]! / 100)) + '" height="3" rx="1.5" fill="#e7e1d7"/>';
+  }
+  out += '<line x1="' + r2(x + w * .22) + '" y1="' + r2(y + head) + '" x2="' + r2(x + w * .22) + '" y2="' + r2(y + h - 1) + '" stroke="#ece5d9"/>';
+  return out + '</g>';
+}
+
+function packItems(widths: readonly number[], available: number, itemH: number, gap = 6) {
+  let x = 0;
+  let y = 0;
+  const items = widths.map((raw) => {
+    const w = Math.min(raw, Math.max(30, available));
+    if (x > 0 && x + w > available + .5) {
+      x = 0;
+      y += itemH + gap;
+    }
+    const item = { x, y, w };
+    x += w + gap;
+    return item;
+  });
+  return { items, height: widths.length ? y + itemH : 0 };
+}
+
 export interface ExportPatternPngOptions {
+  /** Use the distinct data store, data entity and connection shapes of system architecture. */
+  systemArchitecture?: boolean;
   name: string;
   orgName?: string;
   spec: ReferenceArchitectureSpec;
@@ -182,9 +266,16 @@ function buildPatternExportParts(
   height: number;
   footer: FooterTaglineLayout;
 } {
-  const { name, orgName, spec, objectById, showFlows, alignedCount } = opts;
-  const pillars = spec.layers.filter((l) => l.kind === "pillar");
-  const hLayers = spec.layers.filter((l) => l.kind !== "pillar");
+  const { name, orgName, spec: sourceSpec, objectById, showFlows, alignedCount } = opts;
+  const distinct = Boolean(opts.systemArchitecture);
+  const shapeOf = (role: ReferenceArchitectureSpec["layers"][number]["roles"][number]): "cylinder" | "entity" | undefined => {
+    if (!distinct || role.object_ids.length !== 1) return undefined;
+    const type = objectById.get(role.object_ids[0]!)?.type;
+    return type === "data_store" ? "cylinder" : type === "data_object" ? "entity" : undefined;
+  };
+  let spec = sourceSpec;
+  let pillars = spec.layers.filter((l) => l.kind === "pillar");
+  let hLayers = spec.layers.filter((l) => l.kind !== "pillar");
   const stats = computePatternStats(spec, new Set(objectById.keys()));
 
   const pad = 28;
@@ -208,10 +299,63 @@ function buildPatternExportParts(
   const roleCardH = 78;
   const layerBottomPad = 14;
 
+  const packedContents = (role: ReferenceArchitectureSpec["layers"][number]["roles"][number], cardW: number) => ({
+    connections: packItems(
+      (role.interfaces ?? []).map((i) => connectionLabelWidth(i.name + " · " + i.kind, true)),
+      cardW - (shapeOf(role) === "cylinder" ? 32 : 20),
+      24
+    ),
+    entities: packItems(
+      (role.entity_chips ?? []).map((c) => entityCardWidth(c.name)),
+      cardW - (shapeOf(role) === "cylinder" ? 32 : 20),
+      56
+    ),
+  });
+  const shapedHeight = (role: ReferenceArchitectureSpec["layers"][number]["roles"][number], cardW: number): number => {
+    const shape = shapeOf(role);
+    const packed = packedContents(role, cardW);
+    let h = 0;
+    if (shape === "cylinder") h = 96 + packed.connections.height + (packed.connections.height ? 8 : 0) + packed.entities.height + 25;
+    else if (shape === "entity") h = 90;
+    else if (role.interfaces?.length) h = 68 + packed.connections.height + 10;
+    return h;
+  };
+  if (distinct) {
+    // Export cards grow to fit the curved edges, entity tables and wrapped connection tags.
+    const resizeRole = (role: ReferenceArchitectureSpec["layers"][number]["roles"][number], cardW: number) => {
+      if (!shapeOf(role) && !role.interfaces?.length) return role;
+      const needed = Math.ceil(shapedHeight(role, cardW));
+      return needed > (role.min_height ?? 0) ? { ...role, min_height: needed } : role;
+    };
+    spec = {
+      ...sourceSpec,
+      layers: sourceSpec.layers.map((layer) => {
+        if (layer.kind === "pillar") {
+          return { ...layer, roles: layer.roles.map((role) => resizeRole(role, pillarW - 28)) };
+        }
+        const roles = layer.roles;
+        const cols = Math.max(1, Math.min(roles.length, 4));
+        const availW = mainW - layerPadX * 2 - colGap * (cols - 1);
+        return {
+          ...layer,
+          roles: roles.map((role, i) => {
+            const row = roles.slice(Math.floor(i / cols) * cols, Math.floor(i / cols) * cols + cols);
+            const total = row.reduce((sum, r) => sum + (r.width_weight ?? 1), 0) + Math.max(0, cols - row.length);
+            return resizeRole(role, (availW * (role.width_weight ?? 1)) / total);
+          }),
+        };
+      }),
+    };
+  }
+  if (distinct) {
+    hLayers = spec.layers.filter((l) => l.kind !== "pillar");
+    pillars = spec.layers.filter((l) => l.kind === "pillar");
+  }
+
   // Layout horizontal layers
   const roleRects = new Map<
     string,
-    { x: number; y: number; w: number; h: number; isGap: boolean; isPillar: boolean; accent: LayerAccent }
+    { x: number; y: number; w: number; h: number; isGap: boolean; isPillar: boolean; accent: LayerAccent; cylinder?: boolean }
   >();
   const layerBoxes: {
     layer: (typeof hLayers)[number];
@@ -272,6 +416,7 @@ function buildPatternExportParts(
           isGap,
           isPillar: false,
           accent: layerAccent(idx),
+          cylinder: shapeOf(role) === "cylinder",
         });
         rx += cardW + colGap;
       });
@@ -318,6 +463,7 @@ function buildPatternExportParts(
         isGap,
         isPillar: true,
         accent: PILLAR_ACCENT,
+        cylinder: shapeOf(role) === "cylinder",
       });
       ry += cardH + 14;
     }
@@ -325,7 +471,7 @@ function buildPatternExportParts(
   }
 
   const contentH = Math.max(mainStackH, pillarStackH);
-  const height = pad + headerH + contentH + 22 + footerH;
+  const height = pad + headerH + contentH + 22 + footerH + (distinct ? 30 : 0);
 
   const parts: string[] = [];
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`);
@@ -413,7 +559,21 @@ function buildPatternExportParts(
         parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9" fill="${gapFill}" fill-opacity="0.92" stroke="${gapStroke}" stroke-width="1.2" stroke-dasharray="4 3"/>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="${role.gap ? "#57534e" : "#0f172a"}">${esc(trunc(role.name, maxTitleChars))}</text>`);
         parts.push(`<text x="${rect.x + 10}" y="${rect.y + 44}" font-family="${font}" font-size="10.5" fill="#78716c">${esc(trunc(gapSub, maxTitleChars + 6))}</text>`);
+      } else if (shapeOf(role) === "entity") {
+        parts.push(entityTableSvg(role.name, rect.x, rect.y, rect.w, rect.h, true, isSelectedSystem));
       } else {
+        if (shapeOf(role) === "cylinder") {
+          const g = cylinderGeometry(rect.x, rect.y, rect.w, rect.h);
+          const stroke = isSelectedSystem ? "#5b4ce6" : "#c99a45";
+          parts.push('<g data-shape="cylinder">');
+          if (isSelectedSystem) {
+            parts.push('<path d="' + g.body + '" fill="none" stroke="#5b4ce6" stroke-opacity=".25" stroke-width="7"/>');
+            parts.push('<ellipse cx="' + g.cx + '" cy="' + g.cy + '" rx="' + g.rx + '" ry="' + g.ry + '" fill="none" stroke="#5b4ce6" stroke-opacity=".25" stroke-width="7"/>');
+          }
+          parts.push('<path d="' + g.body + '" fill="#ffffff" stroke="' + stroke + '" stroke-width="' + (isSelectedSystem ? 2 : 1.5) + '" filter="url(#ra-card-shadow)"/>');
+          parts.push('<ellipse cx="' + g.cx + '" cy="' + g.cy + '" rx="' + g.rx + '" ry="' + g.ry + '" fill="' + (isSelectedSystem ? "#ede9fe" : "#fde7b8") + '" stroke="' + stroke + '" stroke-width="' + (isSelectedSystem ? 2 : 1.5) + '"/>');
+          parts.push('</g>');
+        } else {
         if (isSelectedSystem) {
           parts.push(`<rect x="${rect.x - 3}" y="${rect.y - 3}" width="${rect.w + 6}" height="${rect.h + 6}" rx="11" fill="none" stroke="#5b4ce6" stroke-opacity="0.24" stroke-width="4"/>`);
         }
@@ -421,7 +581,10 @@ function buildPatternExportParts(
         const clipId = `ra-clip-role-${clipSeq++}`;
         parts.push(`<clipPath id="${clipId}"><rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}" rx="9"/></clipPath>`);
         parts.push(`<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${LAYER_SURFACE.roleTopBar + 0.5}" fill="${isSelectedSystem ? "#5b4ce6" : acc.accent}" clip-path="url(#${clipId})"/>`);
-        parts.push(`<text x="${rect.x + 10}" y="${rect.y + 22}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
+        }
+        const isCylinder = shapeOf(role) === "cylinder";
+        const inset = isCylinder ? 16 : 10;
+        parts.push(`<text x="${rect.x + inset}" y="${rect.y + (isCylinder ? 54 : 22)}" font-family="${font}" font-size="12" font-weight="600" fill="#0f172a">${esc(trunc(role.name, maxTitleChars))}</text>`);
         const chips: Array<{ name: string; planned: boolean; cue?: string; retiring?: boolean }> = slotted
           .slice(0, 2)
           .map((o) => {
@@ -431,7 +594,9 @@ function buildPatternExportParts(
                 ? o.properties.category.trim()
                 : "";
               const cat =
-                o.type === "data_object"
+                isCylinder
+                  ? "Data store"
+                  : o.type === "data_object"
                   ? "Data entity"
                   : o.type === "tool" || /^integration infra(structure)?$/i.test(rawCat)
                     ? "Integration"
@@ -443,11 +608,11 @@ function buildPatternExportParts(
             return { name: o.name, planned: isPlannedObject(o), cue: isPlannedObject(o) ? PLANNED_CUE_TEXT : undefined };
           });
         if (slotted.length > 2) chips.push({ name: `+${slotted.length - 2}`, planned: false });
-        let cx = rect.x + 10;
-        let chipY = rect.y + 36;
+        let cx = rect.x + inset;
+        let chipY = rect.y + (isCylinder ? 63 : 36);
         let rowH = 24;
-        const chipRight = rect.x + rect.w - 8;
-        const chipsLeft = rect.x + 10;
+        const chipRight = rect.x + rect.w - (isCylinder ? 16 : 8);
+        const chipsLeft = rect.x + inset;
         for (const chip of chips) {
           // Full product names (no ellipsis up to ~30 chars). When the card is too
           // narrow for the name on one line, the chip wraps onto more lines.
@@ -500,6 +665,19 @@ function buildPatternExportParts(
           }
           cx += cw + 6;
         }
+        if (distinct && ((role.interfaces?.length ?? 0) > 0 || isCylinder)) {
+          const packed = packedContents(role, rect.w);
+          let contentY = isCylinder ? Math.max(rect.y + 96, chipY + rowH + 9) : Math.max(rect.y + 68, chipY + rowH + 8);
+          (role.interfaces ?? []).forEach((iface, i) => {
+            const item = packed.connections.items[i]!;
+            parts.push(connectionTagSvg(iface.name + " · " + iface.kind, iface.kind, rect.x + inset + item.x, contentY + item.y, item.w, 24));
+          });
+          if (packed.connections.height) contentY += packed.connections.height + 8;
+          (role.entity_chips ?? []).forEach((chip, i) => {
+            const item = packed.entities.items[i]!;
+            parts.push(entityTableSvg(chip.name, rect.x + inset + item.x, contentY + item.y, item.w, 56, false));
+          });
+        } else {
         if (role.interfaces && role.interfaces.length > 0) {
           let iy = Math.max(chipY + rowH + 10, rect.y + 62);
           parts.push(`<line x1="${rect.x + 10}" y1="${r2(iy)}" x2="${rect.x + rect.w - 10}" y2="${r2(iy)}" stroke="#f1f5f9" stroke-width="1"/>`);
@@ -526,6 +704,7 @@ function buildPatternExportParts(
             parts.push(`<text x="${r2(ex + 8)}" y="${r2(ey + 14)}" font-family="${font}" font-size="11" font-weight="600" fill="#334155">${esc(chip.name)}</text>`);
             ex += cw + 6;
           }
+        }
         }
         const ssoBadge = isCurrentState ? sharedSignIn.badges.get(role.id) : undefined;
         if (ssoBadge) {
@@ -588,7 +767,11 @@ function buildPatternExportParts(
         from: roleRects.get(flow.from_role_id)!,
         to: roleRects.get(flow.to_role_id)!,
         label: flow.label,
-        labelWidth: flow.label ? Math.max(36, flow.label.length * 6.2 + 12) : 12,
+        labelWidth: flow.label
+          ? distinct && flow.connection_kind
+            ? connectionLabelWidth(flow.label, true)
+            : Math.max(36, flow.label.length * 6.2 + 12)
+          : 12,
       })),
       {
           clearTopX,
@@ -618,10 +801,35 @@ function buildPatternExportParts(
         const lw = Math.max(36, flow.label.length * 6.2 + 12);
         const lx = routed.labelX;
         const ly = routed.labelY;
+        if (distinct && flow.connection_kind) {
+          const cw = connectionLabelWidth(flow.label, true);
+          parts.push(connectionTagSvg(flow.label, flow.connection_kind, lx - cw / 2, ly - 11, cw, 22, true));
+        } else {
         parts.push(`<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" filter="url(#ra-lbl-shadow)"/>`);
         parts.push(`<text x="${lx}" y="${ly + 3.5}" text-anchor="middle" font-family="${font}" font-size="9.5" font-weight="600" fill="${stroke}">${esc(flow.label)}</text>`);
+        }
       }
     });
+  }
+
+  if (distinct) {
+    const ly = height - footerH - 29;
+    let lx = pad;
+    const text = (label: string, iconWidth: number) => {
+      parts.push('<text x="' + r2(lx + iconWidth + 5) + '" y="' + r2(ly + 10) + '" font-family="' + font + '" font-size="10.5" fill="#64748b">' + esc(label) + '</text>');
+      lx += iconWidth + 5 + label.length * 5.7 + 20;
+    };
+    parts.push('<g transform="translate(' + lx + ' ' + ly + ')"><path d="M1 3v8c0 2 11 2 11 0V3" fill="#fff" stroke="#c99a45"/><ellipse cx="6.5" cy="3" rx="5.5" ry="2" fill="#fde7b8" stroke="#c99a45"/></g>');
+    text("Data store", 13);
+    parts.push('<g transform="translate(' + r2(lx) + ' ' + ly + ')"><rect x=".75" y=".75" width="12.5" height="11.5" rx="1" fill="#fff" stroke="#c99a45"/><path d="M1 1h12v3.5H1z" fill="#fcd995"/><path d="M1 8.5h12M5 4.5V12" stroke="#d6cbbc"/></g>');
+    text("Data entity", 13);
+    parts.push('<rect x="' + r2(lx) + '" y="' + r2(ly + 1) + '" width="14" height="10" rx="2" fill="#fff" stroke="#94a3b8"/><line x1="' + r2(lx) + '" y1="' + r2(ly + 1) + '" x2="' + r2(lx + 14) + '" y2="' + r2(ly + 1) + '" stroke="#4f46e5" stroke-width="2"/>');
+    text("Integration platform", 14);
+    for (const kind of ["Flow", "API", "Event"] as const) {
+      const c = CONNECTION_SHAPES[kind];
+      parts.push('<polygon points="' + [ [0,1],[15,1],[19,6.5],[15,12],[0,12],[4,6.5] ].map(([x,y]) => r2(lx+x!) + "," + r2(ly+y!)).join(" ") + '" fill="' + c.fill + '" stroke="' + c.stroke + '"/>');
+      text(kind, 19);
+    }
   }
 
   // Branded footer

@@ -636,6 +636,7 @@ export function mergeSystemDiagramWithLayout(input: {
         from_role_id: roleIdFor(hop.fromObjectId),
         to_role_id: roleIdFor(hop.toObjectId),
         label: hop.label,
+        connection_kind: conn.kind,
       });
       flowLinks.push({
         flowId: hop.id,

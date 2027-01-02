@@ -1,3 +1,4 @@
+import { attachToCylinder } from "./diagram-shapes";
 /**
  * Shared flow routing + gap sizing for Reference Architecture diagrams.
  *
@@ -19,6 +20,8 @@ export interface FlowRect {
   w: number;
   h: number;
   isPillar: boolean;
+  /** Data store drawn as a cylinder; lines meet its curved top and bottom. */
+  cylinder?: boolean;
 }
 
 export interface RoutedFlow {
@@ -1281,6 +1284,16 @@ export function layoutFlows(flows: readonly LayoutFlowInput[], opts: LayoutFlows
     existing.push(existingRoute(pathPoints(r.d)));
     routed[i] = { ...r, id: f.id };
   }
+
+  flows.forEach((f, i) => {
+    if (!f.from.cylinder && !f.to.cylinder) return;
+    const pts = pathPoints(routed[i]!.d);
+    if (pts.length < 2) return;
+    if (f.from.cylinder) pts[0] = attachToCylinder(pts[0]!, pts[1]!, f.from);
+    const last = pts.length - 1;
+    if (f.to.cylinder) pts[last] = attachToCylinder(pts[last]!, pts[last - 1]!, f.to);
+    routed[i]!.d = pts.map((p, j) => `${j === 0 ? "M" : "L"} ${r1(p.x)} ${r1(p.y)}`).join(" ");
+  });
 
   const allPaths = routed.map((r) => pathPoints(r.d));
   const items: LabelItem[] = [];

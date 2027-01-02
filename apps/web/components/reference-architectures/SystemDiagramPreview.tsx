@@ -62,6 +62,18 @@ import {
 } from "@/lib/reference-architectures/system-layout";
 import type { RefArchFlow, RefArchRoleGap } from "@/lib/reference-architectures/types";
 import {
+  ConnectionLegendIcon,
+  ConnectionLineLabel,
+  ConnectionTag,
+  ConnectionTypeIcon,
+  CylinderShape,
+  EntityCardContent,
+  EntityIcon,
+  EntityRows,
+  ShapeLegendIcon,
+} from "./DiagramShapes";
+import { connectionLabelWidth, connectionShapeKind, cylinderHit } from "@/lib/reference-architectures/diagram-shapes";
+import {
   connectionInvolves,
   connectionKindLabel,
   isConnectionObject,
@@ -327,7 +339,7 @@ export function SystemDiagramPreview({
     for (const [roleId, el] of roleRefs.current.entries()) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) continue;
-      rectMap.set(roleId, { ...box(r), isPillar: pillarRoleIds.has(roleId) });
+      rectMap.set(roleId, { ...box(r), isPillar: pillarRoleIds.has(roleId), cylinder: el.dataset.shape === "cylinder" });
     }
 
     const avoidZones: Array<{ x: number; y: number; w: number; h: number }> = [];
@@ -349,7 +361,11 @@ export function SystemDiagramPreview({
         from: rectMap.get(flow.from_role_id)!,
         to: rectMap.get(flow.to_role_id)!,
         label: flow.label,
-        labelWidth: flow.label ? Math.max(44, flow.label.length * 6.6 + 16) : 12,
+        labelWidth: flow.label
+          ? flow.connection_kind
+            ? connectionLabelWidth(flow.label)
+            : Math.max(44, flow.label.length * 6.6 + 16)
+          : 12,
       })),
       {
         obstacles: [...rectMap.values()],
@@ -393,6 +409,7 @@ export function SystemDiagramPreview({
     try {
       await downloadPatternPng({
         name: selectedObject.name + " architecture",
+        systemArchitecture: true,
         spec,
         objectById: objectsById,
         alignedCount: 0,
@@ -630,8 +647,9 @@ export function SystemDiagramPreview({
 
   const renderBoxResizeHandles = (systemId: string, name: string, pillar: boolean) => {
     if (!editable) return null;
+    const cylinder = objectsById.get(systemId)?.type === "data_store";
     const show = hoveredRoleId === "sys-" + systemId || (resizePreview?.kind === "box" && resizePreview.systemId === systemId);
-    const vis = show ? "opacity-100" : "opacity-0 pointer-events-none";
+    const vis = show ? (cylinder ? "opacity-100 pointer-events-auto" : "opacity-100") : "opacity-0 pointer-events-none";
     return (
       <>
         {!pillar && (
@@ -650,7 +668,8 @@ export function SystemDiagramPreview({
             }}
             style={{ touchAction: "none" }}
             className={cn(
-              "absolute z-20 -right-[3px] top-[calc(50%+8px)] bottom-[16px] w-[7px] flex items-center justify-center cursor-ew-resize",
+              "absolute z-20 -right-[3px] w-[7px] flex items-center justify-center cursor-ew-resize",
+              cylinder ? "top-[calc(50%-14px)] h-[28px]" : "top-[calc(50%+8px)] bottom-[16px]",
               vis
             )}
           >
@@ -672,7 +691,9 @@ export function SystemDiagramPreview({
           }}
           style={{ touchAction: "none" }}
           className={cn(
-            "absolute z-20 -bottom-[3px] left-[14px] right-[calc(50%+10px)] h-[7px] flex items-center justify-center cursor-ns-resize",
+            cylinder
+              ? "absolute z-20 -bottom-[3px] left-[38%] right-[38%] h-[7px] flex items-center justify-center cursor-ns-resize"
+              : "absolute z-20 -bottom-[3px] left-[14px] right-[calc(50%+10px)] h-[7px] flex items-center justify-center cursor-ns-resize",
             vis
           )}
         >
@@ -695,7 +716,12 @@ export function SystemDiagramPreview({
             }
           }}
           style={{ touchAction: "none" }}
-          className={cn("absolute z-30 right-[2px] bottom-[2px] w-[14px] h-[14px] flex items-end justify-end", pillar ? "cursor-ns-resize" : "cursor-nwse-resize", vis)}
+          className={cn(
+            "absolute z-30 w-[14px] h-[14px] flex items-end justify-end",
+            cylinder ? "right-[8px] bottom-[12px] rounded-sm bg-white/90 text-amber-700" : "right-[2px] bottom-[2px]",
+            pillar ? "cursor-ns-resize" : "cursor-nwse-resize",
+            vis
+          )}
         >
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
             <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
@@ -709,6 +735,13 @@ export function SystemDiagramPreview({
     if (!editable || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("button, a, input, select, textarea, [data-resize-handle]")) return;
+    const card = e.currentTarget as HTMLElement;
+    if (card.dataset.shape === "cylinder") {
+      const rect = card.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / (rect.width || 1)) * card.offsetWidth;
+      const y = ((e.clientY - rect.top) / (rect.height || 1)) * card.offsetHeight;
+      if (!cylinderHit(x, y, card.offsetWidth, card.offsetHeight)) return;
+    }
     e.preventDefault();
     const prevUserSelect = document.body.style.userSelect;
     document.body.style.userSelect = "none";
@@ -1480,6 +1513,7 @@ export function SystemDiagramPreview({
                               else roleRefs.current.delete(role.id);
                             }}
                             data-testid={"sys-node-" + obj.id}
+                            data-shape={obj.type === "data_store" ? "cylinder" : obj.type === "data_object" ? "entity" : undefined}
                             onPointerDown={(e) => startCardDrag(e, obj.id)}
                             onMouseEnter={() => setHoveredRoleId(role.id)}
                             onMouseLeave={() => setHoveredRoleId(null)}
@@ -1487,6 +1521,10 @@ export function SystemDiagramPreview({
                             style={{
                               borderTopWidth: LAYER_SURFACE.roleTopBar,
                               borderTopColor: PILLAR_ACCENT.accent,
+                              ...(obj.type === "data_store"
+                                ? { borderWidth: 0, borderTopWidth: 0, padding: "43px 14px 25px", background: "transparent", boxShadow: "none", pointerEvents: "none" as const }
+                                : {}),
+                              ...(obj.type === "data_object" ? { borderTopWidth: 1, borderTopColor: "#d4a85f", borderColor: "#d4a85f" } : {}),
                               ...(editable ? { touchAction: "none" } : {}),
                               ...(boxSizeOf(obj.id)?.min_height ? { minHeight: boxSizeOf(obj.id)!.min_height } : {}),
                             }}
@@ -1496,7 +1534,8 @@ export function SystemDiagramPreview({
                               isDraggingThis && "opacity-40"
                             )}
                           >
-                            <div className="flex items-start justify-between gap-1.5">
+                            {obj.type === "data_store" && <CylinderShape selected={obj.id === selectedObject.id} />}
+                            <div className={cn("relative flex items-start justify-between gap-1.5", obj.type === "data_store" && "pointer-events-auto")}>
                               <div className="text-[13px] font-semibold text-slate-900 leading-snug break-normal flex items-center gap-1.5 flex-wrap">
                                 <span>{obj.name}</span>
                                 {isNew && (
@@ -1530,7 +1569,7 @@ export function SystemDiagramPreview({
                                 </div>
                               )}
                             </div>
-                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <div className={cn("relative mt-1.5 flex flex-wrap items-center gap-1.5", obj.type === "data_store" && "pointer-events-auto")}>
                               <span
                                 data-diagram-chip
                                 className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
@@ -1900,6 +1939,8 @@ export function SystemDiagramPreview({
                             const lifecycle = formatLifecycleLabel(obj);
                             const isRetiring = lifecycle === "Retiring";
                             const category = diagramKindLabel(obj, true);
+                            const isStore = obj.type === "data_store";
+                            const isEntity = obj.type === "data_object";
 
                             return (
                               <div
@@ -1910,32 +1951,61 @@ export function SystemDiagramPreview({
                                 }}
                                 data-testid={"sys-node-" + obj.id}
                                 data-selected={isSelected ? "true" : undefined}
+                                data-shape={isStore ? "cylinder" : isEntity ? "entity" : undefined}
                                 onPointerDown={(e) => startCardDrag(e, obj.id)}
                                 onMouseEnter={() => setHoveredRoleId(role.id)}
                                 onMouseLeave={() => setHoveredRoleId(null)}
                                 {...boxClickProps(obj)}
                                 className={cn(
                                   "relative z-10 rounded-xl border bg-white px-3 py-2.5 shadow-xs transition-all",
+                                  isStore && "!rounded-none !border-0 !bg-transparent !shadow-none",
+                                  isEntity && "!rounded-[5px] !border-[#d4a85f] !p-0 flex flex-col",
                                   editable
                                     ? "cursor-grab active:cursor-grabbing hover:border-indigo-300"
                                     : canEdit && "cursor-pointer hover:border-indigo-300",
                                   isSelected
-                                    ? "border-[#5b4ce6] ring-2 ring-[#5b4ce6]/25"
+                                    ? isStore
+                                      ? "border-[#5b4ce6]"
+                                      : "border-[#5b4ce6] ring-2 ring-[#5b4ce6]/25"
                                     : "border-slate-200",
                                   isDraggingThis && "opacity-40"
                                 )}
                                 style={{
                                   borderTopWidth: LAYER_SURFACE.roleTopBar,
                                   borderTopColor: isSelected ? "#5b4ce6" : acc.accent,
+                                  ...(isStore
+                                    ? {
+                                        borderWidth: 0,
+                                        borderTopWidth: 0,
+                                        padding: "43px 20px 25px",
+                                        pointerEvents: "none" as const,
+                                      }
+                                    : {}),
+                                  ...(isEntity
+                                    ? {
+                                        borderTopWidth: 1,
+                                        borderTopColor: isSelected ? "#5b4ce6" : "#d4a85f",
+                                      }
+                                    : {}),
                                   ...(editable ? { touchAction: "none" } : {}),
                                   ...(boxSizeOf(obj.id)?.width_px
                                     ? { width: boxSizeOf(obj.id)!.width_px, flex: "0 0 auto" }
-                                    : { flex: "1 1 0", minWidth: 140 }),
+                                    : isEntity
+                                      ? { flex: "0 1 230px", width: 230, minWidth: 140 }
+                                      : isStore
+                                      ? { flex: "1 1 0", minWidth: 140, maxWidth: 440 }
+                                      : { flex: "1 1 0", minWidth: 140 }),
                                   ...(boxSizeOf(obj.id)?.min_height ? { minHeight: boxSizeOf(obj.id)!.min_height } : {}),
                                 }}
                               >
-                                <div className="flex items-start justify-between gap-1.5">
-                                  <div className="text-[13px] font-semibold text-slate-900 leading-snug break-normal flex items-center gap-1.5 flex-wrap">
+                                {isStore && <CylinderShape selected={isSelected} />}
+                                <div
+                                  className={isEntity
+                                    ? "relative flex items-start justify-between gap-1.5 rounded-t-[4px] border-b border-[#e8cf9f] bg-[#fcd995] px-2.5 py-1.5 text-[#78350f]"
+                                    : isStore ? "relative flex items-start justify-between gap-1.5 pointer-events-auto" : "flex items-start justify-between gap-1.5"}
+                                >
+                                  <div className={cn("text-[13px] font-semibold leading-snug break-normal flex items-center gap-1.5 flex-wrap min-w-0", isEntity ? "text-[#78350f] flex-1" : "text-slate-900")}>
+                                    {isEntity && <EntityIcon size={14} />}
                                     <span>{obj.name}</span>
                                     {isNew && (
                                       <span
@@ -1947,6 +2017,8 @@ export function SystemDiagramPreview({
                                       </span>
                                     )}
                                   </div>
+                                  <div className={cn("ml-auto flex items-center gap-1 shrink-0", isEntity && "[&_svg]:text-[#92400e]")}>
+                                  {isEntity && <span data-diagram-chip className="whitespace-nowrap text-[10.5px] font-medium text-[#92400e]">Data entity</span>}
                                   {editable && (
                                     <div className="flex items-center gap-0.5 shrink-0">
                                       <GripVertical className="w-3.5 h-3.5 text-slate-300" aria-hidden />
@@ -1971,8 +2043,22 @@ export function SystemDiagramPreview({
                                       )}
                                     </div>
                                   )}
+
+                                  </div>
                                 </div>
-                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                {isEntity ? (
+                                  <>
+                                    {(isSelected || roleLabel || signIn.badges.get(role.id)) && (
+                                    <div className="flex items-center gap-1.5 border-b border-[#ece5d9] bg-[#fffbeb] px-2.5 py-0.5 text-[10.5px] font-medium text-[#92400e]">
+                                      {isSelected && <span className="font-semibold text-[#5b4ce6]">Selected</span>}
+                                      {roleLabel && <span className="text-slate-500">{roleLabel}</span>}
+                                      {ssoBadge(role.id)}
+                                    </div>
+                                    )}
+                                    <EntityRows standalone />
+                                  </>
+                                ) : (
+                                <div className={cn("mt-1.5 flex flex-wrap items-center gap-1.5", isStore && "relative pointer-events-auto")}>
                                   <span
                                     data-diagram-chip
                                     className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
@@ -2005,41 +2091,43 @@ export function SystemDiagramPreview({
                                   )}
                                   {ssoBadge(role.id)}
                                 </div>
+                                )}
                                 {role.interfaces && role.interfaces.length > 0 && (
-                                  <div className="mt-2 border-t border-slate-100" data-testid={"sys-interfaces-" + obj.id}>
+                                  <div className="relative mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5 pointer-events-auto" data-testid={"sys-interfaces-" + obj.id}>
                                     {role.interfaces.map((iface) => (
                                       <button
                                         key={iface.id}
                                         type="button"
+                                        title={iface.name + " · " + iface.kind}
                                         data-testid={"sys-interface-" + iface.id}
                                         onPointerDown={(e) => e.stopPropagation()}
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           setOpenConnectionId(iface.id);
                                         }}
-                                        className="w-full flex items-center justify-between gap-2 border-b border-slate-50 py-1.5 text-left text-xs text-slate-700 hover:text-indigo-700"
+                                        className="max-w-full rounded text-left hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
                                       >
-                                        <span className="truncate">{iface.name}</span>
-                                        <span className="text-[11px] text-slate-500 shrink-0">{iface.kind}</span>
+                                        <ConnectionTag name={iface.name} kind={iface.kind} />
                                       </button>
                                     ))}
                                   </div>
                                 )}
                                 {role.entity_chips && role.entity_chips.length > 0 && (
-                                  <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5" data-testid={"sys-entity-chips-" + obj.id}>
+                                  <div className="relative mt-3 flex flex-wrap gap-1.5 pointer-events-auto" data-testid={"sys-entity-chips-" + obj.id}>
                                     {role.entity_chips.map((chip) => (
                                       <button
                                         key={chip.id}
                                         type="button"
+                                        title={chip.name}
                                         data-testid={"sys-entity-chip-" + chip.id}
                                         onPointerDown={(e) => e.stopPropagation()}
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           setOpenEntityId(chip.id);
                                         }}
-                                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:border-teal-400"
+                                        className="inline-flex max-w-full min-w-[88px] flex-col rounded-[5px] border border-[#d6b98c] bg-white text-left shadow-xs hover:border-amber-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
                                       >
-                                        {chip.name}
+                                        <EntityCardContent name={chip.name} />
                                       </button>
                                     ))}
                                   </div>
@@ -2323,6 +2411,10 @@ export function SystemDiagramPreview({
                                 : undefined
                             }
                           >
+                            {flow.connection_kind ? (
+                              <ConnectionLineLabel label={flow.label} kind={connectionShapeKind(flow.connection_kind)} x={labelX} y={labelY} highlighted={isHighlighted} />
+                            ) : (
+                            <>
                             <rect
                               x={labelX - Math.max(22, flow.label.length * 3.3 + 8)}
                               y={labelY - 9}
@@ -2343,7 +2435,9 @@ export function SystemDiagramPreview({
                             >
                               {flow.label}
                             </text>
-                          </g>
+                            </>
+                            )}
+                            </g>
                         )}
                       </g>
                     );
@@ -2354,7 +2448,7 @@ export function SystemDiagramPreview({
           </div>
         </div>
 
-        <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500", compact ? "px-3 pb-3" : "px-5 pb-3")}>
+        <div data-testid="system-diagram-legend" className={cn("flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500", compact ? "px-3 pb-3" : "px-5 pb-3")}>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-[3px] border-2 border-[#5b4ce6] bg-white" />
             Selected system
@@ -2370,6 +2464,15 @@ export function SystemDiagramPreview({
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-[3px] border border-dashed border-amber-500 bg-amber-50" />
             Not mapped yet
+          </span>
+          <span className="inline-flex items-center gap-1.5"><ShapeLegendIcon shape="store" />Data store</span>
+          <span className="inline-flex items-center gap-1.5"><ShapeLegendIcon shape="entity" />Data entity</span>
+          <span className="inline-flex items-center gap-1.5"><ShapeLegendIcon shape="platform" />Integration platform</span>
+          <span className="inline-flex items-center gap-1.5">
+            <ConnectionLegendIcon />
+            <ConnectionTypeIcon kind="Flow" size={12} />Flow
+            <ConnectionTypeIcon kind="API" size={12} />API
+            <ConnectionTypeIcon kind="Event" size={12} />Event
           </span>
         </div>
 

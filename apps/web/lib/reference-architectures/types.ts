@@ -64,6 +64,8 @@ export interface RefArchFlow {
   from_role_id: string;
   to_role_id: string;
   label?: string;
+  /** System architecture: this line is part of a shown connection, drawn with a chevron label. */
+  connection_kind?: "Flow" | "API" | "Event";
   dashed?: boolean;
   bidirectional?: boolean;
 }
